@@ -58,7 +58,8 @@ interface MemoryProps {
   showSearch: () => void;
   showGuide: () => void;
   showConnections: () => void;
-  connectGithub: () => void;
+  githubRepo?: string;
+  openGithub: () => void;
   clearSamples: () => Promise<boolean>;
   vaultBusy: boolean;
   tab: MemoryTab;
@@ -91,7 +92,8 @@ export function Memory({
   showSearch,
   showGuide,
   showConnections,
-  connectGithub,
+  githubRepo,
+  openGithub,
   clearSamples,
   vaultBusy,
   tab,
@@ -221,6 +223,24 @@ export function Memory({
     onConversationChange(scopeKey, id, currentId);
     requestAnimationFrame(() => input.current?.focus());
   }
+  function toggleReaction(
+    index: number,
+    reaction: NonNullable<Exchange["reaction"]>,
+  ) {
+    setThreads((previous) => {
+      const list = previous[scopeKey].map((thread) => {
+        if (thread.id !== currentId) return thread;
+        const messages = [...thread.messages];
+        const message = messages[index];
+        messages[index] = {
+          ...message,
+          reaction: message.reaction === reaction ? undefined : reaction,
+        };
+        return { ...thread, messages };
+      });
+      return { ...previous, [scopeKey]: list };
+    });
+  }
   function startConversation() {
     const hasMessages = conversations.some(
       (thread) => thread.id === currentId && thread.messages.length,
@@ -283,8 +303,15 @@ export function Memory({
       gemini: "Gemini думает…",
       local: "Ищу в вашей памяти…",
     }[provider.id];
+    const createdAt = new Date().toISOString();
     if (!saving) {
-      setPending({ scope: scopeKey, id: currentId, question, label });
+      setPending({
+        scope: scopeKey,
+        id: currentId,
+        createdAt,
+        question,
+        label,
+      });
       if (tab !== "chat") onTabChange("chat");
     }
     try {
@@ -305,6 +332,8 @@ export function Memory({
         // Saving succeeded even if refreshing the local snapshot fails.
         await reload().catch((cause) => report(errorMessage(cause)));
         exchange = {
+          createdAt,
+          answeredAt: new Date().toISOString(),
           question: question || attachment!.name,
           answer,
           sources: [{ id: target, title: note.title, note: note.id }],
@@ -320,6 +349,8 @@ export function Memory({
         try {
           const result = await request;
           exchange = {
+            createdAt,
+            answeredAt: new Date().toISOString(),
             question,
             answer: result.answer,
             sources: result.sources,
@@ -332,6 +363,8 @@ export function Memory({
           };
         } catch (cause) {
           exchange = {
+            createdAt,
+            answeredAt: new Date().toISOString(),
             question,
             answer: errorMessage(cause),
             sources: [],
@@ -719,7 +752,8 @@ export function Memory({
             showCalendar={showCalendar}
             prepare={(question) => void ask(question)}
             harvest={() => setHarvestOpen(true)}
-            github={connectGithub}
+            github={openGithub}
+            githubRepo={githubRepo}
             clearSamples={async () => {
               if (await clearSamples()) report("Примеры очищены");
             }}
@@ -750,6 +784,11 @@ export function Memory({
             conversations={conversations}
             currentId={currentId}
             pending={thinking}
+            report={report}
+            saveTarget={topics.find(
+              (topic) => topic.id === (askScope || "today"),
+            )}
+            reactTo={toggleReaction}
             changeConversation={changeConversation}
             start={startConversation}
             select={(topicId, noteId) =>

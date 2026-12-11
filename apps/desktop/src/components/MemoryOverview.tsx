@@ -60,6 +60,7 @@ export function MemoryOverview({
   canPrepare,
   harvest,
   github,
+  githubRepo,
   clearSamples,
   showConnections,
   showGuide,
@@ -80,6 +81,7 @@ export function MemoryOverview({
   prepare: (question: string) => void;
   canPrepare: boolean;
   harvest: () => void;
+  githubRepo?: string;
   github: () => void;
   clearSamples: () => void;
   showConnections: () => void;
@@ -187,13 +189,15 @@ export function MemoryOverview({
             </button>
           </div>
           <SourceFilters value={filter} change={setFilter} />
-          {recent.map((entry) => (
-            <NoteRow
-              key={entry.topic.id + "/" + entry.note.id}
-              entry={entry}
-              choose={() => select(entry.topic.id, entry.note.id)}
-            />
-          ))}
+          <div className="memory-overview-list">
+            {recent.map((entry) => (
+              <NoteRow
+                key={entry.topic.id + "/" + entry.note.id}
+                entry={entry}
+                choose={() => select(entry.topic.id, entry.note.id)}
+              />
+            ))}
+          </div>
           {!recent.length && (
             <div className="mh-empty">
               <NotebookPen size={22} />
@@ -317,7 +321,9 @@ export function MemoryOverview({
             </button>
             <button type="button" disabled={busy} onClick={github}>
               <BrandIcon id="github" size={18} />
-              <span>Подключить GitHub</span>
+              <span title={githubRepo}>
+                {githubRepo ? `GitHub · ${githubRepo} ✓` : "Подключить GitHub"}
+              </span>
               <ArrowUpRight size={14} />
             </button>
           </div>

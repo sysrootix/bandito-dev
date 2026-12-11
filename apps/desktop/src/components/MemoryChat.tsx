@@ -1,6 +1,11 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUpRight,
+  BookmarkPlus,
+  Check,
+  Copy,
+  ThumbsUp,
+  ThumbsDown,
   CheckCheck,
   ChevronDown,
   FileText,
@@ -13,9 +18,14 @@ import type { MemoryAnswer, Topic } from "../lib/model";
 import { MarkdownView, plainSnippet } from "./MarkdownView";
 import { MemoryReader, type MemoryMutation } from "./MemoryNotes";
 import { SelectDropdown } from "./SelectDropdown";
-import { Mark } from "./shared";
+import { backend } from "../lib/backend";
+import { errorMessage, Mark } from "./shared";
 
+type Reaction = "up" | "down";
 export interface Exchange {
+  createdAt: string;
+  answeredAt: string;
+  reaction?: Reaction;
   question: string;
   answer: string;
   sources: MemoryAnswer["sources"];
@@ -27,10 +37,63 @@ export interface Conversation {
   messages: Exchange[];
 }
 export interface Pending {
+  createdAt: string;
   scope: string;
   id: string;
   question: string;
   label: string;
+}
+
+const clock = new Intl.DateTimeFormat("ru-RU", {
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+function MessageTime({ iso }: { iso: string }) {
+  const date = new Date(iso);
+  return (
+    <time dateTime={iso} title={date.toLocaleString("ru-RU")}>
+      {clock.format(date)}
+    </time>
+  );
+}
+
+function CopyMessage({
+  text,
+  report,
+}: {
+  text: string;
+  report: (message: string) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const label = copied ? "Скопировано" : "Скопировать";
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          setCopied(true);
+          clearTimeout(timer.current);
+          timer.current = setTimeout(() => setCopied(false), 1800);
+        } catch (cause) {
+          report(errorMessage(cause));
+        }
+      }}
+    >
+      {copied ? (
+        <>
+          <Check size={13} /> Скопировано
+        </>
+      ) : (
+        <Copy size={13} />
+      )}
+    </button>
+  );
 }
 
 export function MemoryChat({
@@ -38,6 +101,9 @@ export function MemoryChat({
   conversations,
   currentId,
   pending,
+  report,
+  saveTarget,
+  reactTo,
   changeConversation,
   start,
   select,
@@ -53,6 +119,9 @@ export function MemoryChat({
   conversations: Conversation[];
   currentId: string;
   pending: Pending | null;
+  report: (message: string) => void;
+  saveTarget?: Topic;
+  reactTo: (index: number, reaction: Reaction) => void;
   changeConversation: (id: string) => void;
   start: () => void;
   select: (topicId: string, noteId: string) => void;
@@ -64,6 +133,22 @@ export function MemoryChat({
   busy: boolean;
   composer: ReactNode;
 }) {
+  async function saveAnswer(message: Exchange) {
+    if (!saveTarget) return;
+    const title = plainSnippet(message.question, 80) || "Ответ из диалога";
+    if (
+      await mutate(() =>
+        backend.createNote(
+          saveTarget.id,
+          title,
+          message.answer,
+          "Чат · " + message.author,
+        ),
+      )
+    ) {
+      report("Ответ сохранён в теме «" + saveTarget.title + "»");
+    }
+  }
   const messages = conversations.find(
     (thread) => thread.id === currentId,
   )?.messages;
@@ -135,13 +220,50 @@ export function MemoryChat({
               </div>
             )}
             {messages?.map((message, index) => (
-              <article className="exchange" key={index}>
+              <article
+                className="exchange"
+                key={currentId + "/" + message.createdAt + "/" + index}
+              >
                 <div className="question">{message.question}</div>
+                <div className="mh-message-tools is-question">
+                  <MessageTime iso={message.createdAt} />
+                  <CopyMessage text={message.question} report={report} />
+                </div>
                 <div className="answer-name">
                   <Mark size={19} />
                   {message.author}
                 </div>
                 <MarkdownView markdown={message.answer} />
+                <div className="mh-message-tools">
+                  <MessageTime iso={message.answeredAt} />
+                  <CopyMessage text={message.answer} report={report} />
+                  <button
+                    type="button"
+                    title="Сохранить в память"
+                    aria-label="Сохранить в память"
+                    disabled={busy || !saveTarget}
+                    onClick={() => void saveAnswer(message)}
+                  >
+                    <BookmarkPlus size={14} />
+                  </button>
+                  {(["up", "down"] as const).map((reaction) => {
+                    const Icon = reaction === "up" ? ThumbsUp : ThumbsDown;
+                    const label =
+                      reaction === "up" ? "Полезный ответ" : "Неполезный ответ";
+                    return (
+                      <button
+                        type="button"
+                        key={reaction}
+                        aria-label={label}
+                        title={label}
+                        aria-pressed={message.reaction === reaction}
+                        onClick={() => reactTo(index, reaction)}
+                      >
+                        <Icon size={14} />
+                      </button>
+                    );
+                  })}
+                </div>
                 {!!message.sources.length && (
                   <div className="mh-sources" aria-label="Источники ответа">
                     {message.sources.map((source) => {
@@ -195,6 +317,10 @@ export function MemoryChat({
             {pending && (
               <article className="exchange">
                 <div className="question">{pending.question}</div>
+                <div className="mh-message-tools is-question">
+                  <MessageTime iso={pending.createdAt} />
+                  <CopyMessage text={pending.question} report={report} />
+                </div>
                 <div className="memory-thinking" role="status">
                   <span />
                   {pending.label}

@@ -183,7 +183,7 @@ export function FolderTree({
             title={topic.title}
           >
             <TopicIcon topic={topic} />
-            <span>{topic.title}</span>
+            <span className="folder-title">{topic.title}</span>
             {topic.unread > 0 ? (
               <i>{topic.unread}</i>
             ) : (

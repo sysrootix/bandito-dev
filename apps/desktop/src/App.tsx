@@ -370,26 +370,66 @@ function Workspace({
   }, [narrow]);
   const canBack = navigation.backStack.length > 0;
   const canForward = navigation.forwardStack.length > 0;
+  const workspace = useRef<HTMLDivElement>(null);
+  const swipeIndicator = useRef<HTMLDivElement>(null);
+  const slideFrom = useRef(0);
+  useLayoutEffect(() => {
+    const offset = slideFrom.current;
+    slideFrom.current = 0;
+    if (
+      !offset ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    )
+      return;
+    const animations = Array.from(workspace.current?.children ?? [])
+      .filter((child) => !child.matches("header, [hidden], dialog"))
+      .map((child) =>
+        child.animate(
+          [
+            { transform: `translateX(${offset}px)`, opacity: 0.7 },
+            { transform: "translateX(0)", opacity: 1 },
+          ],
+          { duration: 160, easing: "cubic-bezier(.32,.72,0,1)" },
+        ),
+      );
+    return () => animations.forEach((animation) => animation.cancel());
+  }, [navigation.current]);
   const move = useCallback(
     (forward: boolean) => {
       if (forward ? !canForward : !canBack) return false;
+      slideFrom.current = forward ? 14 : -14;
       dispatch({ type: forward ? "forward" : "back" });
       setDrawer(false);
       return true;
     },
     [canBack, canForward],
   );
-  const swipeMove = useRef(move);
+  const swipeMove = useRef({ move, canBack, canForward });
   useLayoutEffect(() => {
-    swipeMove.current = move;
-  }, [move]);
+    swipeMove.current = { move, canBack, canForward };
+  }, [move, canBack, canForward]);
   useEffect(
     () =>
-      listenForHistorySwipe((forward) => {
-        if (!swipeMove.current(forward)) return false;
-        playSound("nav");
-        return true;
-      }),
+      listenForHistorySwipe(
+        (forward) => {
+          if (!swipeMove.current.move(forward)) return false;
+          playSound("nav");
+          return true;
+        },
+        (forward, progress) => {
+          const indicator = swipeIndicator.current;
+          if (!indicator) return;
+          if (
+            progress &&
+            (forward ? swipeMove.current.canForward : swipeMove.current.canBack)
+          ) {
+            indicator.dataset.edge = forward ? "right" : "left";
+            indicator.style.setProperty("--progress", String(progress));
+          } else {
+            indicator.style.setProperty("--progress", "0");
+          }
+        },
+      ),
     [],
   );
   useEffect(() => {
@@ -724,7 +764,7 @@ function Workspace({
           onOpen={() => openSettings("profile")}
         />
       </aside>
-      <div className="workspace">
+      <div ref={workspace} className="workspace">
         <header className="topbar" data-tauri-drag-region>
           <div className="crumb">
             <button
@@ -870,7 +910,10 @@ function Workspace({
                 calendarRevision={calendarRevision}
                 topics={topics}
                 showConnections={() => go("links")}
-                connectGithub={() => openGithub("connect")}
+                githubRepo={linked.repos[0]?.slug}
+                openGithub={() =>
+                  openGithub(linked.repos.length ? "manage" : "connect")
+                }
                 showGuide={() => setGuide(true)}
                 clearSamples={() => act(backend.clearSampleData)}
                 vaultBusy={busy}
@@ -966,6 +1009,14 @@ function Workspace({
             )}
           </>
         )}
+      </div>
+      <div
+        ref={swipeIndicator}
+        className="history-swipe-indicator"
+        data-edge="left"
+        aria-hidden="true"
+      >
+        <ChevronLeft size={19} />
       </div>
       {githubModal && (
         <GitHubRepoModal

@@ -8,7 +8,19 @@
   padding-left: 4px;
   border-left: 1px solid var(--line);
 }
+.folder-tree li {
+  container-type: inline-size;
+}
+@container (max-width: 185px) {
+  .folder-tree .folder-children {
+    margin-left: 0;
+    padding-left: 0;
+    border: 0;
+  }
+}
 .folder-row {
+  min-width: 0;
+  padding-right: 4px;
   display: flex;
   align-items: center;
   border-radius: 8px;
@@ -28,6 +40,13 @@
   min-height: 38px;
   text-align: left;
 }
+.folder-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .folder-row .topic-link:hover {
   background: transparent;
 }
@@ -43,6 +62,7 @@
 .folder-toggle,
 .folder-add,
 .folder-action {
+  width: 20px;
   height: 27px;
   padding: 0;
   display: grid;
@@ -68,6 +88,7 @@
 .folder-delete-actions {
   display: flex;
   align-items: center;
+  flex: none;
   gap: 2px;
 }
 .folder-delete-actions span {
