@@ -846,3 +846,268 @@ async fn legacy_db_without_feedback_status_migrates_safely() {
 
     server.task.abort();
 }
+
+#[tokio::test]
+async fn seo_assets_og_image_sitemap_robots_and_structured_data() {
+    let server = Server::new().await;
+
+    let og = server
+        .http
+        .get(format!("{}/og-image.jpg", server.origin))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(og.status(), StatusCode::OK);
+    assert_eq!(og.headers()["content-type"], "image/jpeg");
+    assert_eq!(og.headers()["cache-control"], "public, max-age=86400");
+    let og_bytes = og.bytes().await.unwrap();
+    assert!(og_bytes.len() > 10_000);
+    assert!(og_bytes.starts_with(b"\xff\xd8\xff"));
+
+    let sitemap = server
+        .http
+        .get(format!("{}/sitemap.xml", server.origin))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sitemap.status(), StatusCode::OK);
+    assert_eq!(
+        sitemap.headers()["content-type"],
+        "application/xml; charset=utf-8"
+    );
+    let sitemap_body = sitemap.text().await.unwrap();
+    for loc in [
+        "https://bandito.dev/",
+        "https://bandito.dev/llms.txt",
+        "https://bandito.dev/llms-full.txt",
+        "https://bandito.dev/policy",
+        "https://bandito.dev/service",
+    ] {
+        assert!(sitemap_body.contains(loc), "sitemap missing {loc}");
+    }
+
+    let robots = server
+        .http
+        .get(format!("{}/robots.txt", server.origin))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(robots.status(), StatusCode::OK);
+    let robots_body = robots.text().await.unwrap();
+    assert!(robots_body.contains("Sitemap: https://bandito.dev/sitemap.xml"));
+
+    let home = server
+        .http
+        .get(format!("{}/", server.origin))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    for marker in [
+        r#"rel="canonical" href="https://bandito.dev/""#,
+        r#"hreflang="en""#,
+        r#"hreflang="ru""#,
+        r#"hreflang="x-default""#,
+        r##"name="theme-color" content="#0d0d10""##,
+        r#"property="og:image" content="https://bandito.dev/og-image.jpg""#,
+        r#"name="twitter:card" content="summary_large_image""#,
+        r#"name="twitter:image" content="https://bandito.dev/og-image.jpg""#,
+        r#"type="application/ld+json""#,
+        r#""@type": "SoftwareApplication""#,
+        r#""@type": "FAQPage""#,
+    ] {
+        assert!(home.contains(marker), "index.html missing {marker}");
+    }
+
+    server.task.abort();
+}
+
+#[tokio::test]
+async fn privacy_first_visit_analytics_separates_humans_and_bots_and_computes_funnel() {
+    let admin_token = "analytics-secret-token-0123456789";
+    let server =
+        Server::open_with_admin(TempDir::new().unwrap(), Some(admin_token.into())).await;
+
+    // Human visitor #1 (macOS, Russian, utm_source=twitter) visits / and /policy.
+    let mac_ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 Safari/605.1.15";
+    let resp = server
+        .http
+        .get(format!("{}/?utm_source=Twitter&utm_campaign=launch", server.origin))
+        .header("x-forwarded-for", "203.0.113.11, 10.0.0.1")
+        .header("user-agent", mac_ua)
+        .header("referer", "https://t.co/xyz123")
+        .header("accept-language", "ru-RU,ru;q=0.9,en-US;q=0.8")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let resp = server
+        .http
+        .get(format!("{}/policy", server.origin))
+        .header("x-forwarded-for", "203.0.113.11")
+        .header("user-agent", mac_ua)
+        .header("accept-language", "ru-RU,ru;q=0.9")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // Human visitor #2 (Windows, English, referer=github.com) visits /.
+    let win_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0";
+    let resp = server
+        .http
+        .get(format!("{}/", server.origin))
+        .header("x-real-ip", "198.51.100.22")
+        .header("user-agent", win_ua)
+        .header("referer", "https://www.github.com/sysrootix/bandito-dev")
+        .header("accept-language", "en-US,en;q=0.9")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // Human visitor #3 (iOS, English, direct) visits /llms.txt.
+    let ios_ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15";
+    let resp = server
+        .http
+        .get(format!("{}/llms.txt", server.origin))
+        .header("x-real-ip", "198.51.100.33")
+        .header("user-agent", ios_ua)
+        .header("accept-language", "en-GB,en;q=0.8")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // AI bots & crawlers: must NOT pollute human counts or funnel.
+    for (path, ua) in [
+        ("/", "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2)"),
+        ("/llms.txt", "ClaudeBot/1.0; +claudebot@anthropic.com"),
+        ("/llms-full.txt", "ClaudeBot/1.0; +claudebot@anthropic.com"),
+        ("/", "Twitterbot/1.0"),
+    ] {
+        let resp = server
+            .http
+            .get(format!("{}{path}", server.origin))
+            .header("x-real-ip", "192.0.2.99")
+            .header("user-agent", ua)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    // 2 downloads + 1 registered user to verify funnel percentages:
+    // 4 human visits -> 2 downloads = 50.0%
+    // 2 downloads -> 1 user = 50.0%
+    let no_redirect = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    for _ in 0..2 {
+        let dl = no_redirect
+            .get(format!("{}/download", server.origin))
+            .header("referer", "https://bandito.dev/")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(dl.status(), StatusCode::FOUND);
+    }
+    server.register("funnel@example.org").await;
+
+    // Verify raw IP addresses are NEVER stored anywhere in page_views.
+    {
+        let db = Connection::open(server.dir.path().join("bandito-cloud.sqlite3")).unwrap();
+        let leaked: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM page_views WHERE visitor_hash LIKE '%203.0.113.11%' OR visitor_hash LIKE '%198.51.100.%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(leaked, 0);
+        let hash_len: i64 = db
+            .query_row("SELECT LENGTH(visitor_hash) FROM page_views LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(hash_len, 64);
+    }
+
+    let stats = check(
+        server
+            .api(Method::GET, "admin/stats")
+            .bearer_auth(admin_token),
+        StatusCode::OK,
+    )
+    .await;
+
+    assert_eq!(stats["overview"]["total_visits"], 4);
+    assert_eq!(stats["overview"]["visits_today"], 4);
+    assert_eq!(stats["overview"]["visits_7d"], 4);
+    assert_eq!(stats["overview"]["unique_visitors_today"], 3);
+    assert_eq!(stats["overview"]["unique_visitors_7d"], 3);
+    assert_eq!(stats["overview"]["bot_visits_7d"], 4);
+    assert_eq!(stats["overview"]["visit_to_download_pct"], 50.0);
+    assert_eq!(stats["overview"]["download_to_reg_pct"], 50.0);
+
+    // Last entry of daily_14d is today.
+    let today_point = stats["daily_14d"].as_array().unwrap().last().unwrap();
+    assert_eq!(today_point["visits"], 4);
+    assert_eq!(today_point["unique_visitors"], 3);
+    assert_eq!(today_point["downloads"], 2);
+    assert_eq!(today_point["registrations"], 1);
+
+    // UTM overrides t.co referer cleanly.
+    let traffic_sources: Vec<(&str, i64)> = stats["traffic_sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["source"].as_str().unwrap(), r["count"].as_i64().unwrap()))
+        .collect();
+    assert!(traffic_sources.contains(&("twitter", 1)));
+    assert!(traffic_sources.contains(&("github.com", 1)));
+    assert!(traffic_sources.contains(&("direct", 2)));
+
+    let os_breakdown: Vec<(&str, i64)> = stats["os_breakdown"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["os"].as_str().unwrap(), r["count"].as_i64().unwrap()))
+        .collect();
+    assert!(os_breakdown.contains(&("macOS", 2)));
+    assert!(os_breakdown.contains(&("Windows", 1)));
+    assert!(os_breakdown.contains(&("iOS", 1)));
+
+    let lang_breakdown: Vec<(&str, i64)> = stats["lang_breakdown"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["lang"].as_str().unwrap(), r["count"].as_i64().unwrap()))
+        .collect();
+    assert!(lang_breakdown.contains(&("ru", 2)));
+    assert!(lang_breakdown.contains(&("en", 2)));
+
+    let top_pages: Vec<(&str, i64)> = stats["top_pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["path"].as_str().unwrap(), r["count"].as_i64().unwrap()))
+        .collect();
+    assert!(top_pages.contains(&("/", 2)));
+    assert!(top_pages.contains(&("/policy", 1)));
+    assert!(top_pages.contains(&("/llms.txt", 1)));
+
+    let ai_bots: Vec<(&str, i64)> = stats["ai_bots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["bot"].as_str().unwrap(), r["count"].as_i64().unwrap()))
+        .collect();
+    assert!(ai_bots.contains(&("ClaudeBot", 2)));
+    assert!(ai_bots.contains(&("GPTBot", 1)));
+    assert!(ai_bots.contains(&("Twitterbot", 1)));
+
+    server.task.abort();
+}

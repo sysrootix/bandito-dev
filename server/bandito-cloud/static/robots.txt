@@ -1,6 +1,8 @@
 User-agent: *
 Allow: /
 
+Sitemap: https://bandito.dev/sitemap.xml
+
 # AI Agent & LLM Documentation
 # https://bandito.dev/llms.txt
 # https://bandito.dev/llms-full.txt

@@ -44,4 +44,18 @@ CREATE TABLE IF NOT EXISTS downloads (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS downloads_created ON downloads(created_at);
+CREATE TABLE IF NOT EXISTS page_views (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    path TEXT NOT NULL,
+    visitor_hash TEXT NOT NULL,
+    referer TEXT NOT NULL DEFAULT 'direct',
+    utm_source TEXT,
+    os TEXT NOT NULL DEFAULT 'other',
+    lang TEXT NOT NULL DEFAULT 'other',
+    is_bot INTEGER NOT NULL DEFAULT 0,
+    bot_name TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS page_views_created ON page_views(created_at);
+CREATE INDEX IF NOT EXISTS page_views_bot_created ON page_views(is_bot, created_at);
 COMMIT;

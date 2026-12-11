@@ -4,13 +4,118 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0d0d10" />
     <meta
       name="description"
       content="Bandito unifies your notes, AI chats, email, calendar, and encrypted passwords into one local memory on your Mac."
     />
+    <meta
+      name="keywords"
+      content="Bandito, local AI memory, MCP server, Claude MCP, Codex MCP, Cursor MCP, Windsurf MCP, Antigravity, macOS productivity, local-first second brain, Obsidian sync, Touch ID password vault"
+    />
+    <link rel="canonical" href="https://bandito.dev/" />
+    <link rel="alternate" hreflang="en" href="https://bandito.dev/" />
+    <link rel="alternate" hreflang="ru" href="https://bandito.dev/" />
+    <link rel="alternate" hreflang="x-default" href="https://bandito.dev/" />
     <link rel="icon" href="/bandito-avatar.png" />
     <link rel="alternate" type="text/markdown" href="/llms.txt" title="Bandito LLM Documentation" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Bandito" />
+    <meta property="og:url" content="https://bandito.dev/" />
+    <meta property="og:title" content="Bandito — Personal Memory for Your AI Tools" />
+    <meta
+      property="og:description"
+      content="Bandito unifies your notes, AI chats, email, calendar, and encrypted passwords into one local memory on your Mac."
+    />
+    <meta property="og:image" content="https://bandito.dev/og-image.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="675" />
+    <meta
+      property="og:image:alt"
+      content="Bandito — Local AI Memory and MCP Server for macOS"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Bandito — Personal Memory for Your AI Tools" />
+    <meta
+      name="twitter:description"
+      content="Bandito unifies your notes, AI chats, email, calendar, and encrypted passwords into one local memory on your Mac."
+    />
+    <meta name="twitter:image" content="https://bandito.dev/og-image.jpg" />
     <title>Bandito — Personal Memory for Your AI Tools</title>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "SoftwareApplication",
+            "name": "Bandito",
+            "url": "https://bandito.dev/",
+            "image": "https://bandito.dev/og-image.jpg",
+            "description": "Bandito unifies your notes, AI chats, email, calendar, and encrypted passwords into one local memory on your Mac.",
+            "operatingSystem": "macOS",
+            "applicationCategory": "ProductivityApplication",
+            "downloadUrl": "https://bandito.dev/download",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            },
+            "featureList": [
+              "Local-first Markdown notes and indexed SQLite memory",
+              "Built-in local MCP server for Claude, Codex, Cursor, Windsurf, and Antigravity",
+              "Encrypted password and API key vault protected by ChaCha20-Poly1305 and Touch ID",
+              "Offline-ready sync with Gmail, Google Calendar, GitHub, and Obsidian",
+              "Optional end-to-end encrypted cloud sync"
+            ]
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "Where is my data stored?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Everything lives locally on your Mac in an indexed SQLite database and plain Markdown files. Optional cloud sync is encrypted before leaving your device, and you can disable it completely."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Does Bandito work offline?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Your notes, local search, password vault, cached mail, and local MCP server all work offline. Syncing with Gmail, Google Calendar, or GitHub resumes automatically when you reconnect."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How does MCP work with Claude, Codex, Cursor, Windsurf & Antigravity?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Bandito runs a local MCP server on your Mac and writes the client config with one click. Once connected, your AI tools can search your notes, meeting transcripts, and calendar on demand without copy-pasting context into every prompt."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How are passwords and API keys protected?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Secrets are encrypted with ChaCha20-Poly1305 using a key stored in your macOS Keychain and gated by Touch ID. AI tools never see raw secrets unless you explicitly approve access."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Is Bandito free during beta?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes — Bandito for macOS is completely free during public beta, including local MCP, integrations, and updates. You can send bugs or feature ideas straight from the app."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
     <style>
       :root {
         color-scheme: dark;
