@@ -709,12 +709,32 @@ export function UsageView({
   } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const key = String(agent) + "/" + days;
   const report = result?.key === key ? result.report : null;
-  const codex = (dockAgents ?? report?.monthlyAgents)?.find(
-    (a) => a.id === "codex",
-  );
-  const quotas = !agent || agent === "codex" ? activeQuotaWindows(codex) : [];
+  const quotaCards = agents
+    .filter((a) => !agent || agent === a.id)
+    .flatMap((a) => {
+      const fromDock = dockAgents?.find((item) => item.id === a.id);
+      const fromReport = report?.monthlyAgents.find((item) => item.id === a.id);
+      const dockWindows = activeQuotaWindows(fromDock, now);
+      const windows = dockWindows.length
+        ? dockWindows
+        : activeQuotaWindows(fromReport, now);
+      if (!windows.length) return [];
+      return [
+        {
+          id: a.id,
+          name: fromDock?.name || fromReport?.name || a.name,
+          brand: a.brand,
+          windows,
+        },
+      ];
+    });
   useEffect(() => {
     let current = true;
     setLoading(true);
@@ -796,20 +816,59 @@ export function UsageView({
           </button>
         </div>
       </header>
-      {quotas.length > 0 && (
-        <section className="usage-quotas usage-panel" aria-label="Квота Codex">
+      {quotaCards.map((card) => (
+        <section
+          key={card.id}
+          className="usage-quotas usage-panel"
+          data-agent={card.id}
+          aria-label={`Квота ${card.name}`}
+        >
           <h2>
-            <BrandIcon id="codex" size={18} /> Квота Codex
+            <BrandIcon id={card.brand} size={18} /> Квота {card.name}
           </h2>
-          {quotas.map((quota, index) => (
-            <div key={index}>
-              <span>{quota.windowLabel}</span>
-              <strong>Осталось {percent(quota.remainingPercent)}</strong>
-              {quota.resetsAtIso && <small>{getQuotaCountdown(quota)}</small>}
-            </div>
-          ))}
+          {card.windows.map((quota, index) => {
+            const remaining = Math.max(0, Math.min(100, quota.remainingPercent));
+            const color =
+              remaining > 40
+                ? "#22c55e"
+                : remaining >= 15
+                  ? "#eb8728"
+                  : "#ef4444";
+            const countdown = getQuotaCountdown(quota, now);
+            return (
+              <div key={index}>
+                <span>{quota.windowLabel}</span>
+                <div
+                  role="progressbar"
+                  aria-label={`${card.name} · ${quota.windowLabel}`}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(remaining)}
+                  style={{
+                    width: 84,
+                    height: 5,
+                    borderRadius: 99,
+                    background: "#353539",
+                    overflow: "hidden",
+                    alignSelf: "center",
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${remaining}%`,
+                      height: "100%",
+                      borderRadius: "inherit",
+                      background: color,
+                    }}
+                  />
+                </div>
+                <strong>Осталось {percent(remaining)}</strong>
+                {countdown && <small>{countdown}</small>}
+              </div>
+            );
+          })}
         </section>
-      )}
+      ))}
       <Plans report={report} plans={plans} />
       {failure && (
         <div className="usage-message" role="alert">
