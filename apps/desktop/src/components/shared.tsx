@@ -1,4 +1,10 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  type KeyboardEventHandler,
+  type ReactNode,
+} from "react";
 import {
   Mic,
   Plane,
@@ -116,10 +122,12 @@ export function Toggle({
 export function Modal({
   title,
   close,
+  onKeyDown,
   children,
 }: {
   title: string;
   close: () => void;
+  onKeyDown?: KeyboardEventHandler<HTMLDialogElement>;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -136,6 +144,7 @@ export function Modal({
       ref={ref}
       className="modal"
       aria-labelledby={id}
+      onKeyDown={onKeyDown}
       onCancel={(event) => {
         event.preventDefault();
         close();

@@ -1,4 +1,11 @@
-import { DEFAULT_VAULT_DIR } from "../config/brand";
+import type {
+  DiscoveredTool,
+  DiscoveryReport,
+  GranolaImportReport,
+  CloudSessionStatus,
+  CloudSyncResult,
+} from "./model";
+import { DEFAULT_CLOUD_SERVER, DEFAULT_VAULT_DIR } from "../config/brand";
 import type { SecretMeta, SyncStatus, Topic, VaultSnapshot } from "./model";
 
 const now = Date.now();
@@ -87,6 +94,23 @@ const topics = [
       ],
     ],
     ["Назначить два интервью"],
+  ),
+  topic(
+    "calls",
+    "Созвоны",
+    "Работа",
+    "🎙",
+    "teal",
+    "Итоги встреч и следующие шаги.",
+    [
+      [
+        "Встреча команды",
+        "Договорились собрать отзывы о сайте.",
+        "Granola",
+        180,
+      ],
+    ],
+    [],
   ),
   topic(
     "ideas",
@@ -212,3 +236,190 @@ export const demoSync: SyncStatus = {
   synced: false,
 };
 export const demoSecrets: SecretMeta[] = [];
+
+function demoTool(
+  id: string,
+  name: string,
+  kind: "ai" | "app",
+  automatic: boolean,
+): DiscoveredTool {
+  return {
+    id,
+    name,
+    kind,
+    installed: true,
+    connected: false,
+    detected_path: null,
+    detail: "Найден на Mac",
+    can_auto_connect: automatic,
+  };
+}
+export const demoDiscovery: DiscoveryReport = {
+  ai_tools: [
+    demoTool("claude-code", "Claude Code", "ai", true),
+    demoTool("codex", "Codex CLI", "ai", true),
+    demoTool("cursor", "Cursor", "ai", true),
+    demoTool("ollama", "Ollama", "ai", false),
+  ],
+  apps: [
+    demoTool("granola", "Granola", "app", true),
+    demoTool("apple-notes", "Apple Notes", "app", false),
+  ],
+  github: {
+    gh_installed: true,
+    authenticated: true,
+    username: "demo",
+    repos: ["demo/personal-memory"],
+  },
+  ssh_hosts: [
+    {
+      alias: "personal",
+      hostname: "memory.example.org",
+      user: "demo",
+      port: null,
+    },
+  ],
+};
+export function demoConnect(toolId: string, connected: boolean) {
+  const tool = demoDiscovery.ai_tools.find(
+    (t) => t.id === toolId && t.can_auto_connect,
+  );
+  if (!tool)
+    throw new Error("У этого приложения пока нет подключения в один клик.");
+  tool.connected = connected;
+  return connected ? "Подключено" : "Отключено";
+}
+export function demoImport(
+  vault: VaultSnapshot,
+  dir?: string,
+): GranolaImportReport {
+  const calls = vault.topics.find((t) => t.id === "calls")!;
+  const imported = calls.notes.some((n) => n.id === "demo-meeting") ? 0 : 1;
+  if (imported) {
+    const time = new Date().toISOString();
+    calls.notes.unshift({
+      id: "demo-meeting",
+      topic_id: calls.id,
+      title: "Обсуждение нового сайта",
+      body: "На встрече выбрали обложку и договорились показать первый экран в пятницу.",
+      created_at: time,
+      updated_at: time,
+      source: "Granola",
+    });
+    calls.tasks.push({
+      id: "demo-followup",
+      text: "Показать первый экран в пятницу",
+      done: false,
+      source: "Granola",
+    });
+    calls.updated_at = time;
+    calls.unread++;
+  }
+  return {
+    scanned_files: 1,
+    imported_notes: imported,
+    imported_tasks: imported,
+    source_dir: dir || "~/Documents/Granola",
+  };
+}
+const demoAccounts = new Map<
+  string,
+  { verifier: string; status: CloudSessionStatus; snapshot?: string }
+>();
+let currentAccount = "";
+export function demoCloudStatus(): CloudSessionStatus {
+  return (
+    demoAccounts.get(currentAccount)?.status ?? {
+      signed_in: false,
+      server_url: DEFAULT_CLOUD_SERVER,
+      email: null,
+      display_name: null,
+      devices: [],
+      sync_version: 0,
+      updated_at: null,
+    }
+  );
+}
+export async function demoAuth(
+  serverUrl: string,
+  email: string,
+  password: string,
+  register: boolean,
+  displayName?: string | null,
+) {
+  const endpoint = new URL(serverUrl);
+  if (
+    !["https:", "http:"].includes(endpoint.protocol) ||
+    (endpoint.protocol === "http:" &&
+      !["127.0.0.1", "[::1]", "localhost"].includes(endpoint.hostname)) ||
+    endpoint.username ||
+    endpoint.password ||
+    endpoint.pathname !== "/" ||
+    endpoint.search ||
+    endpoint.hash
+  )
+    throw new Error("Проверьте адрес сервера.");
+  email = email.trim().toLowerCase();
+  const key = endpoint.origin + "/" + email;
+  const verifier = Array.from(
+    new Uint8Array(
+      await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(key + "\u0000" + password),
+      ),
+    ),
+  ).join(".");
+  const previous = demoAccounts.get(key);
+  if (register) {
+    if (previous) throw new Error("Аккаунт с такой почтой уже есть.");
+    if (!email.includes("@") || password.length < 8)
+      throw new Error("Введите почту и пароль из 8 или более символов.");
+    const time = new Date().toISOString();
+    demoAccounts.set(key, {
+      verifier,
+      status: {
+        signed_in: true,
+        server_url: endpoint.origin,
+        email,
+        display_name: displayName?.trim() || email.split("@")[0],
+        devices: [
+          {
+            device_name: "MacBook · демо",
+            platform: "macOS",
+            created_at: time,
+            last_seen_at: time,
+            is_current: true,
+          },
+        ],
+        sync_version: 0,
+        updated_at: null,
+      },
+    });
+  } else if (!previous || previous.verifier !== verifier) {
+    throw new Error(
+      "Проверьте почту и пароль. Для первого входа в демо создайте аккаунт.",
+    );
+  }
+  currentAccount = key;
+  return demoCloudStatus();
+}
+export function demoLogout() {
+  currentAccount = "";
+  return demoCloudStatus();
+}
+export function demoCloudSync(vault: VaultSnapshot): CloudSyncResult {
+  const account = demoAccounts.get(currentAccount);
+  if (!account) throw new Error("Сначала войдите в аккаунт.");
+  const snapshot = JSON.stringify(vault);
+  const changed = snapshot !== account.snapshot;
+  if (changed) {
+    account.snapshot = snapshot;
+    account.status.sync_version++;
+    account.status.updated_at = new Date().toISOString();
+  }
+  return {
+    version: account.status.sync_version,
+    updated_at: account.status.updated_at,
+    action: changed ? "pushed" : "up_to_date",
+  };
+}

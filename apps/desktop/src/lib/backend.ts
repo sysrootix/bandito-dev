@@ -1,6 +1,21 @@
 import { invoke } from "@tauri-apps/api/core";
-import { makeDemo, demoSecrets, demoSync } from "./demo";
+import {
+  makeDemo,
+  demoSecrets,
+  demoSync,
+  demoDiscovery,
+  demoConnect,
+  demoImport,
+  demoCloudStatus,
+  demoAuth,
+  demoLogout,
+  demoCloudSync,
+} from "./demo";
 import type {
+  DiscoveryReport,
+  GranolaImportReport,
+  CloudSessionStatus,
+  CloudSyncResult,
   Note,
   SearchHit,
   SecretMeta,
@@ -20,12 +35,65 @@ function topic(id: string) {
 async function call<T>(
   command: string,
   args: Record<string, unknown>,
-  preview: () => T,
+  preview: () => T | Promise<T>,
 ): Promise<T> {
-  return isDesktop ? invoke<T>(command, args) : structuredClone(preview());
+  return isDesktop
+    ? invoke<T>(command, args)
+    : structuredClone(await preview());
 }
 const now = () => new Date().toISOString();
 export const backend = {
+  discover: () =>
+    call<DiscoveryReport>("discover_environment", {}, () => demoDiscovery),
+  connectTool: (toolId: string, allowedTopics: string[]) =>
+    call<string>("connect_discovered_tool", { toolId, allowedTopics }, () =>
+      demoConnect(toolId, true),
+    ),
+  disconnectTool: (toolId: string) =>
+    call<string>("disconnect_discovered_tool", { toolId }, () =>
+      demoConnect(toolId, false),
+    ),
+  importGranola: (customDir?: string) =>
+    call<GranolaImportReport>("import_granola_now", { customDir }, () =>
+      demoImport(demo!, customDir),
+    ),
+  githubCreate: (repoName: string) =>
+    call<SyncStatus>("github_create_repo_and_attach", { repoName }, () => {
+      if (
+        !/^[a-z0-9_.][a-z0-9_.-]*$/i.test(repoName) ||
+        ["..", "."].includes(repoName)
+      )
+        throw new Error("Проверьте название репозитория.");
+      const slug = "demo/" + repoName;
+      if (demoDiscovery.github.repos.includes(slug))
+        throw new Error("Такой репозиторий уже существует.");
+      demoDiscovery.github.repos.unshift(slug);
+      demoSync.remote_url = "https://github.com/" + slug + ".git";
+      demoSync.synced = true;
+      return demoSync;
+    }),
+  cloudStatus: () =>
+    call<CloudSessionStatus>("cloud_status", {}, demoCloudStatus),
+  cloudRegister: (
+    serverUrl: string,
+    email: string,
+    password: string,
+    displayName: string | null,
+  ) =>
+    call<CloudSessionStatus>(
+      "cloud_register",
+      { serverUrl, email, password, displayName },
+      () => demoAuth(serverUrl, email, password, true, displayName),
+    ),
+  cloudLogin: (serverUrl: string, email: string, password: string) =>
+    call<CloudSessionStatus>(
+      "cloud_login",
+      { serverUrl, email, password },
+      () => demoAuth(serverUrl, email, password, false),
+    ),
+  cloudLogout: () => call<CloudSessionStatus>("cloud_logout", {}, demoLogout),
+  cloudSyncNow: () =>
+    call<CloudSyncResult>("cloud_sync_now", {}, () => demoCloudSync(demo!)),
   snapshot: () => call<VaultSnapshot>("get_snapshot", {}, () => demo!),
   status: () => call<SyncStatus>("get_sync_status", {}, () => demoSync),
   createNote: (topicId: string, title: string, body: string, source: string) =>
@@ -93,8 +161,8 @@ export const backend = {
     call<void>("save_settings", { settings }, () => {
       demo!.settings = structuredClone(settings);
     }),
-  sync: (remoteUrl?: string) =>
-    call<SyncStatus>("sync_now", { remoteUrl }, () => {
+  sync: (remoteUrl?: string, privateGithub = false) =>
+    call<SyncStatus>("sync_now", { remoteUrl, privateGithub }, () => {
       if (
         !/^(https:\/\/[^\s@]+\/|ssh:\/\/[^\s]+\/|git@github\.com:)[^\s]+/.test(
           remoteUrl || demoSync.remote_url || "",

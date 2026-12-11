@@ -1,8 +1,15 @@
+mod cloud;
+mod discovery;
+
 use kora_core::model::{Note, SearchHit, SyncStatus, TaskItem, VaultSettings, VaultSnapshot};
 use kora_core::Vault;
 use kora_secrets::{SecretMeta, SecretVault};
 use kora_sync::SyncEngine;
-use std::sync::{Arc, Mutex};
+use std::{
+    path::Path,
+    process::Command,
+    sync::{Arc, Mutex},
+};
 use tauri::State;
 
 const DEFAULT_VAULT_DIR: &str = "BanditoVault";
@@ -192,40 +199,89 @@ fn valid_remote(url: &str) -> bool {
     })
 }
 
+fn github_slug(url: &str) -> Option<&str> {
+    let slug = [
+        "https://github.com/",
+        "ssh://git@github.com/",
+        "git@github.com:",
+    ]
+    .iter()
+    .find_map(|prefix| url.strip_prefix(prefix))?;
+    Some(slug.strip_suffix(".git").unwrap_or(slug))
+}
+
+fn verify_git_destination(root: &Path, chosen: &str) -> Result<()> {
+    // An existing origin may have its own push URL or a global Git URL rewrite.
+    // Check every effective destination before syncing any vault contents.
+    for options in [vec!["--all"], vec!["--push", "--all"]] {
+        let output = Command::new("git")
+            .current_dir(root)
+            .args(["--git-dir=.git", "--work-tree=.", "remote", "get-url"])
+            .args(options)
+            .arg("origin")
+            .output()
+            .map_err(|_| "Не удалось проверить адрес хранилища.")?;
+        let urls = std::str::from_utf8(&output.stdout)
+            .map_err(|_| "Не удалось прочитать адрес хранилища.")?;
+        if !output.status.success()
+            || urls.lines().next().is_none()
+            || !urls.lines().all(|url| {
+                url == chosen
+                    || github_slug(chosen)
+                        .zip(github_slug(url))
+                        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+            })
+        {
+            return Err("В настройках Git указан другой адрес для этой копии. Проверьте адрес получения и отправки.".into());
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
-async fn sync_now(state: State<'_, Shared>, remote_url: Option<String>) -> Result<SyncStatus> {
+async fn sync_now(
+    state: State<'_, Shared>,
+    remote_url: Option<String>,
+    private_github: Option<bool>,
+) -> Result<SyncStatus> {
     with_services(state, move |s| {
-        let address = remote_url
-            .as_deref()
-            .map(str::trim)
-            .filter(|url| !url.is_empty());
-        let status = s.sync.status().map_err(|_| "Не удалось проверить копию")?;
-        let target = address
-            .or(status.remote_url.as_deref())
-            .ok_or("Укажите адрес хранилища")?;
-        if !valid_remote(target) {
-            return Err("Проверьте адрес хранилища. Используйте HTTPS или SSH.".into());
+        if private_github == Some(true) {
+            discovery::verify_private_repo(remote_url.as_deref().unwrap_or_default())?;
         }
-        if !status.is_git_repo {
-            s.sync
-                .init_repo()
-                .map_err(|_| "Не удалось подготовить папку")?;
-        }
-        if let Some(url) = address {
-            s.sync
-                .set_remote(url)
-                .map_err(|_| "Не удалось сохранить адрес")?;
-        }
-        let result = s
-            .sync
-            .sync_remote()
-            .map_err(|_| "Копия не отправлена. Проверьте сеть и доступ к хранилищу.")?;
-        if !result.is_git_repo || result.remote_url.is_none() || !result.synced {
-            return Err("Хранилище пока не подтвердило синхронизацию.".into());
-        }
-        Ok(result)
+        sync_vault(s, remote_url.as_deref())
     })
     .await
+}
+
+fn sync_vault(s: &Services, remote_url: Option<&str>) -> Result<SyncStatus> {
+    let address = remote_url.map(str::trim).filter(|url| !url.is_empty());
+    let status = s.sync.status().map_err(|_| "Не удалось проверить копию")?;
+    let target = address
+        .or(status.remote_url.as_deref())
+        .ok_or("Укажите адрес хранилища")?;
+    if !valid_remote(target) {
+        return Err("Проверьте адрес хранилища. Используйте HTTPS или SSH.".into());
+    }
+    if !status.is_git_repo {
+        s.sync
+            .init_repo()
+            .map_err(|_| "Не удалось подготовить папку")?;
+    }
+    cloud::verify_session_ignored(s.vault.root())?;
+    if let Some(url) = address {
+        s.sync
+            .set_remote(url)
+            .map_err(|_| "Не удалось сохранить адрес")?;
+    }
+    verify_git_destination(s.vault.root(), target)?;
+    let result = s
+        .sync
+        .sync_remote()
+        .map_err(|_| "Копия не отправлена. Проверьте сеть и доступ к хранилищу.")?;
+    if !result.is_git_repo || result.remote_url.is_none() || !result.synced {
+        return Err("Хранилище пока не подтвердило синхронизацию.".into());
+    }
+    Ok(result)
 }
 
 #[tauri::command]
@@ -291,6 +347,16 @@ pub fn run() {
             search_memory,
             save_settings,
             sync_now,
+            discovery::discover_environment,
+            discovery::connect_discovered_tool,
+            discovery::disconnect_discovered_tool,
+            discovery::import_granola_now,
+            discovery::github_create_repo_and_attach,
+            cloud::cloud_status,
+            cloud::cloud_register,
+            cloud::cloud_login,
+            cloud::cloud_logout,
+            cloud::cloud_sync_now,
             list_secrets,
             set_secret
         ])
@@ -322,6 +388,38 @@ mod tests {
         ] {
             assert!(!valid_remote(url));
         }
+    }
+
+    #[test]
+    fn changing_the_origin_does_not_push_to_an_old_destination() {
+        use super::{verify_git_destination, Command, SyncEngine};
+        let root = tempfile::tempdir().unwrap();
+        let git = SyncEngine::new(root.path());
+        git.init_repo().unwrap();
+        let previous = "https://github.com/example/old.git";
+        let selected = "https://github.com/example/new.git";
+        git.set_remote(previous).unwrap();
+        let status = Command::new("git")
+            .current_dir(root.path())
+            .args(["remote", "set-url", "--push", "origin", previous])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        git.set_remote(selected).unwrap();
+        assert!(verify_git_destination(root.path(), selected).is_err());
+        assert!(Command::new("git")
+            .current_dir(root.path())
+            .args([
+                "remote",
+                "set-url",
+                "--push",
+                "origin",
+                "git@github.com:example/new.git"
+            ])
+            .status()
+            .unwrap()
+            .success());
+        verify_git_destination(root.path(), selected).unwrap();
     }
 
     #[test]

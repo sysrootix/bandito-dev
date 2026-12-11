@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   Command,
+  Compass,
   Cpu,
   HardDrive,
   Layers3,
@@ -18,7 +19,12 @@ import {
 } from "lucide-react";
 import { APP_NAME } from "./config/brand";
 import { backend, isDesktop } from "./lib/backend";
-import type { VaultSettings, VaultSnapshot } from "./lib/model";
+import { Guide, showWelcome } from "./components/Guide";
+import type {
+  DiscoveryReport,
+  VaultSettings,
+  VaultSnapshot,
+} from "./lib/model";
 import { Memory } from "./components/Memory";
 import { Connections } from "./components/Connections";
 import { Protection } from "./components/Protection";
@@ -33,6 +39,8 @@ const sections = [
 ] as const;
 type Section = (typeof sections)[number]["id"];
 export default function App() {
+  const [guide, setGuide] = useState(showWelcome);
+  const [discovery, setDiscovery] = useState<DiscoveryReport | null>(null);
   const [snapshot, setSnapshot] = useState<VaultSnapshot | null>(null),
     [loadError, setLoadError] = useState("");
   const [view, setView] = useState<Section>("memory"),
@@ -51,6 +59,16 @@ export default function App() {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setNotice(""), 6500);
   }, []);
+  const discoveryGeneration = useRef(0);
+  const refreshDiscovery = useCallback(async () => {
+    const generation = ++discoveryGeneration.current;
+    const result = await backend.discover();
+    if (discoveryGeneration.current === generation) setDiscovery(result);
+  }, []);
+  useEffect(() => {
+    if (view === "links" || view === "protection")
+      void refreshDiscovery().catch((e) => report(errorMessage(e)));
+  }, [view, refreshDiscovery, report]);
   const reload = useCallback(async () => {
     const revision = ++generation.current;
     const latest = await backend.snapshot();
@@ -67,6 +85,7 @@ export default function App() {
   }, [reload]);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (guide) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSearch((value) => !value);
@@ -76,7 +95,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, []);
+  }, [guide]);
   const act = async (job: () => Promise<unknown>) => {
     if (saving.current) return false;
     saving.current = true;
@@ -146,6 +165,10 @@ export default function App() {
           ))}
         </div>
         <div className="rail-end">
+          <button className="rail-link" onClick={() => setGuide(true)}>
+            <Compass size={19} />
+            <span>Гид</span>
+          </button>
           <IconButton label="Быстрый поиск" onClick={() => setSearch(true)}>
             <Command size={18} />
           </IconButton>
@@ -299,6 +322,10 @@ export default function App() {
             )}
             {view === "links" && (
               <Connections
+                discovery={discovery}
+                refreshDiscovery={refreshDiscovery}
+                reload={reload}
+                report={report}
                 settings={snapshot.settings}
                 topics={topics}
                 save={save}
@@ -307,6 +334,9 @@ export default function App() {
             )}
             {view === "protection" && (
               <Protection
+                refreshDiscovery={refreshDiscovery}
+                discovery={discovery}
+                reload={reload}
                 settings={snapshot.settings}
                 save={save}
                 busy={busy}
@@ -316,6 +346,7 @@ export default function App() {
           </>
         )}
       </div>
+      {guide && <Guide close={() => setGuide(false)} navigate={go} />}
       {search && (
         <Search
           topics={topics}
