@@ -19,12 +19,31 @@ import type {
   MailThread,
   OutgoingMail,
 } from "../lib/mail";
+import {
+  cacheMailAccounts,
+  cacheMailBody,
+  cacheMailPage,
+  getCachedMailAccounts,
+  getCachedMailBody,
+  getCachedMailPage,
+  markCachedMailRead,
+  mergeMailMessages,
+  messageKey,
+  configureMailStorage,
+} from "../lib/mailCache";
+import {
+  cacheScopePending,
+  cacheScopeReady,
+  cacheStorageKey,
+} from "../lib/calendarCache";
 import { APP_NAME } from "../config/brand";
 import { BrandIcon } from "./BrandIcons";
 import { errorMessage, IconButton, Modal, when } from "./shared";
 import { MailDraftForm } from "./MailDraftForm";
 import { SelectDropdown } from "./SelectDropdown";
 import "./mail.css";
+
+configureMailStorage(cacheStorageKey);
 
 type Actions = {
   save: (message: MailSummary, text: string) => Promise<void>;
@@ -39,7 +58,6 @@ function AccountBadge({ email, color }: { email: string; color: string }) {
     </span>
   );
 }
-const messageKey = (m: MailSummary) => m.accountId + "/" + m.id;
 const timestamp = (date: number) =>
   new Date(date).toLocaleString("ru", {
     dateStyle: "medium",
@@ -145,7 +163,9 @@ function Reader({
   back: () => void;
   read: (accountId: string, id: string) => void;
 }) {
-  const [thread, setThread] = useState<MailThread | null>(null);
+  const [thread, setThread] = useState<MailThread | null>(() =>
+    getCachedMailBody(selected.accountId, selected.id),
+  );
   const [loadError, setLoadError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -164,6 +184,7 @@ function Reader({
           !result.messages.some((m) => m.id === id && m.accountId === accountId)
         )
           throw new Error("Не удалось открыть выбранное письмо.");
+        cacheMailBody(accountId, id, result);
         setThread(result);
         for (const message of result.messages.filter((m) => m.unread)) {
           if (!current) break;
@@ -214,6 +235,10 @@ function Reader({
     <article className="mail-reader">
       <button className="mail-back mail-plain" onClick={back}>
         <ArrowLeft size={14} />К письмам
+      </button>
+      <button className="mail-plain" onClick={() => setAttempt((v) => v + 1)}>
+        <RefreshCw size={13} />
+        Обновить переписку
       </button>
       <h2>{selected.subject || "Без темы"}</h2>
       <div className="mail-destination">
@@ -312,22 +337,29 @@ function InboxPanes({
   accounts,
   filter,
   query,
+  refreshing,
+  revision,
   ...actions
 }: Actions & {
   accounts: GoogleAccount[];
   filter: string;
   query: string;
+  refreshing: (value: boolean) => void;
+  revision: number;
 }) {
-  const [page, setPage] = useState<MailPage | null>(null);
+  const [page, setPage] = useState<MailPage | null>(() =>
+    getCachedMailPage(filter, query),
+  );
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<MailSummary | null>(null);
   const [loading, setLoading] = useState(false);
-  const running = useRef(false);
-  const active = useRef(false);
+  const request = useRef(0);
+  const attemptedTokens = useRef<Record<string, string> | undefined>(undefined);
   const load = async (tokens?: Record<string, string>) => {
-    if (running.current) return;
-    running.current = true;
+    const sequence = ++request.current;
+    attemptedTokens.current = tokens;
     setLoading(true);
+    refreshing(true);
     setError("");
     try {
       const next = await backend.listMailMessages({
@@ -336,59 +368,52 @@ function InboxPanes({
         maxResults: 25,
         pageTokens: tokens,
       });
-      if (active.current)
-        setPage((previous) => {
-          const rows = new Map(
-            (tokens ? (previous?.messages ?? []) : []).map((m) => [
-              messageKey(m),
-              m,
-            ]),
-          );
-          for (const m of next.messages) rows.set(messageKey(m), m);
-          return {
-            ...next,
-            messages: [...rows.values()].sort(
-              (a, b) =>
-                b.date - a.date || messageKey(a).localeCompare(messageKey(b)),
-            ),
-          };
-        });
+      if (request.current === sequence) {
+        const cached = cacheMailPage(filter, query, next);
+        setPage((previous) => ({
+          ...cached,
+          messages: mergeMailMessages(
+            previous?.messages ?? [],
+            cached.messages,
+          ),
+        }));
+      }
     } catch (e) {
-      if (active.current) setError(errorMessage(e));
+      if (request.current === sequence) setError(errorMessage(e));
     } finally {
-      running.current = false;
-      if (active.current) setLoading(false);
+      if (request.current === sequence) {
+        setLoading(false);
+        refreshing(false);
+      }
     }
   };
   useEffect(() => {
-    active.current = true;
     void load();
     return () => {
-      active.current = false;
+      request.current++;
     };
-  }, []); // Parent remounts on query, filter or refresh.
-  const read = useCallback(
-    (accountId: string, id: string) =>
-      setPage(
-        (p) =>
-          p && {
-            ...p,
-            messages: p.messages.map((m) =>
-              m.accountId === accountId && m.id === id
-                ? { ...m, unread: false }
-                : m,
-            ),
-          },
-      ),
-    [],
-  );
+  }, [revision]); // Parent remounts for a different account or search.
+  const read = useCallback((accountId: string, id: string) => {
+    markCachedMailRead(accountId, id);
+    setPage(
+      (p) =>
+        p && {
+          ...p,
+          messages: p.messages.map((m) =>
+            m.accountId === accountId && m.id === id
+              ? { ...m, unread: false }
+              : m,
+          ),
+        },
+    );
+  }, []);
   return (
     <div className={"mail-panes" + (selected ? " has-reader" : "")}>
       <div className="mail-list" aria-label="Список писем">
         {error && (
           <div className="mail-status" role="alert">
             {error}{" "}
-            <button onClick={() => load(page?.nextPageTokens)}>
+            <button onClick={() => load(attemptedTokens.current)}>
               Повторить
             </button>
           </div>
@@ -417,7 +442,7 @@ function InboxPanes({
             <AccountBadge color={m.accountColor} email={m.accountEmail} />
           </button>
         ))}
-        {loading && (
+        {loading && !page && (
           <p className="mail-status" role="status">
             Загружаем письма…
           </p>
@@ -462,29 +487,42 @@ function InboxPanes({
 }
 
 export function MailView(actions: Actions) {
-  const [accounts, setAccounts] = useState<GoogleAccount[] | null>(null);
+  const [accounts, setAccounts] = useState<GoogleAccount[] | null>(
+    getCachedMailAccounts,
+  );
   const [problem, setProblem] = useState("");
   const [filter, setFilter] = useState("");
   const [query, setQuery] = useState("");
   const [terms, setTerms] = useState("");
   const [revision, setRevision] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const [compose, setCompose] = useState(false);
   const [connecting, setConnecting] = useState(false);
   useEffect(() => {
     let current = true;
-    const fetch = () =>
-      backend
+    let latest = 0;
+    const fetch = () => {
+      const seq = ++latest;
+      return backend
         .listMailAccounts()
         .then((a) => {
-          if (current) {
+          if (current && seq === latest) {
+            cacheMailAccounts(a);
             setAccounts(a);
             setProblem("");
           }
         })
         .catch((e) => {
-          if (current) setProblem(errorMessage(e));
+          if (current && seq === latest) setProblem(errorMessage(e));
         });
-    void fetch();
+    };
+    const open = () => {
+      if (!current) return;
+      setAccounts(getCachedMailAccounts());
+      void fetch();
+    };
+    if (cacheScopePending()) void cacheScopeReady.then(open);
+    else open();
     window.addEventListener("google-accounts-changed", fetch);
     return () => {
       current = false;
@@ -505,7 +543,7 @@ export function MailView(actions: Actions) {
       setConnecting(false);
     }
   };
-  if (problem)
+  if (problem && !accounts?.length)
     return (
       <div className="mail-status" role="alert">
         {problem}{" "}
@@ -550,6 +588,11 @@ export function MailView(actions: Actions) {
           <Inbox size={23} />
           Входящие
         </h1>
+        {refreshing && (
+          <small role="status" style={{ color: "var(--muted)" }}>
+            Обновление…
+          </small>
+        )}
         <label className="mail-search">
           <Search size={15} />
           <input
@@ -571,9 +614,14 @@ export function MailView(actions: Actions) {
           Написать письмо
         </button>
       </div>
+      {problem && (
+        <div className="mail-status" role="alert">
+          {problem}
+        </div>
+      )}
       <div className="mail-filters" aria-label="Фильтр по ящику">
         <button aria-pressed={!selected} onClick={() => setFilter("")}>
-          Все почты
+          Все ящики
         </button>
         {accounts.map((a) => (
           <button
@@ -590,13 +638,10 @@ export function MailView(actions: Actions) {
         </button>
       </div>
       <InboxPanes
-        key={JSON.stringify([
-          accounts.map((a) => a.id),
-          selected,
-          terms,
-          revision,
-        ])}
+        key={JSON.stringify([accounts.map((a) => a.id), selected, terms])}
         accounts={accounts}
+        revision={revision}
+        refreshing={setRefreshing}
         filter={selected}
         query={terms}
         {...actions}
