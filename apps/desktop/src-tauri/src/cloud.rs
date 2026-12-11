@@ -17,7 +17,7 @@ use std::{
 };
 use tauri::State;
 
-const DEFAULT_SERVER: &str = "https://api.bandito.dev";
+const DEFAULT_SERVER: &str = "https://bandito.sysrootix.com";
 const SESSION: &str = ".kora/cloud-session.json";
 const SESSION_ERROR: &str = "Не удалось открыть данные входа в облако.";
 const CONFLICT: &str = "Копии памяти различаются. Изменения на этом устройстве и в облаке сохранены. Проверьте обе копии перед синхронизацией.";
