@@ -54,8 +54,9 @@ const heroPills = [
     <>
       <BrandIcon id="claude" size={13} />
       <BrandIcon id="codex" size={13} />
+      <BrandIcon id="gemini" size={13} />
     </>,
-    "Claude & Codex",
+    "Claude, Codex и Gemini",
   ],
   [<BrandIcon id="granola" size={14} />, "Granola"],
   ["☁", "Mac · iPhone · Windows"],

@@ -179,12 +179,12 @@ export function Memory({
           step: "Добавил заметку в выбранную тему.",
         };
       } else {
-        const label =
-          provider.id === "codex"
-            ? "Codex ищет в памяти и думает…"
-            : provider.id === "claude"
-              ? "Claude думает…"
-              : "Ищу в вашей памяти…";
+        const label = {
+          codex: "Codex ищет в памяти и думает…",
+          claude: "Claude думает…",
+          gemini: "Gemini думает…",
+          local: "Ищу в вашей памяти…",
+        }[provider.id];
         setPending({ scope: scopeKey, question, label });
         const result = await askMemory(question);
         reply = {
@@ -295,7 +295,7 @@ export function Memory({
                   <div className="harvest-intro-copy">
                     <h2>Наполнить память из ваших чатов</h2>
                     <p>
-                      {APP_NAME} аккуратно просмотрит чаты Codex и Claude на
+                      {APP_NAME} аккуратно просмотрит чаты Codex, Claude и Gemini на
                       этом Mac, выделит проекты, факты и задачи — а вы сами
                       выберете, что сохранить.
                     </p>

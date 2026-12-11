@@ -4,7 +4,12 @@ import { listen } from "@tauri-apps/api/event";
 import type { BrandId } from "../components/BrandIcons";
 import { isDesktop } from "./backend";
 
-export type UsageAgent = "codex" | "claude";
+export const usageAgents = [
+  { id: "codex", name: "Codex (ChatGPT)", brand: "codex" },
+  { id: "claude", name: "Claude", brand: "claude-code" },
+  { id: "gemini", name: "Gemini", brand: "gemini" },
+] as const;
+export type UsageAgent = (typeof usageAgents)[number]["id"];
 export type UsageDays = 7 | 30 | null;
 export type UsagePlans = Partial<Record<UsageAgent, number>>;
 
@@ -83,14 +88,19 @@ export const USAGE_PLAN_OPTIONS: Record<
   { label: string; price: number }[]
 > = {
   codex: [
-    { label: "Plus", price: 20 },
-    { label: "Pro", price: 200 },
+    { label: "ChatGPT Plus", price: 20 },
+    { label: "ChatGPT Pro", price: 200 },
     { label: "API", price: 0 },
   ],
   claude: [
-    { label: "Pro", price: 20 },
-    { label: "Max", price: 100 },
-    { label: "Max", price: 200 },
+    { label: "Claude Pro", price: 20 },
+    { label: "Claude Max", price: 100 },
+    { label: "Claude Max", price: 200 },
+    { label: "API", price: 0 },
+  ],
+  gemini: [
+    { label: "Google AI Pro", price: 20 },
+    { label: "Google AI Ultra", price: 250 },
     { label: "API", price: 0 },
   ],
 };
@@ -112,7 +122,7 @@ function decodePlans(value: string): UsagePlans {
   try {
     const parsed = JSON.parse(value);
     const plans: UsagePlans = {};
-    for (const id of ["codex", "claude"] as const) {
+    for (const { id } of usageAgents) {
       if (USAGE_PLAN_OPTIONS[id].some(({ price }) => price === parsed?.[id])) {
         plans[id] = parsed[id];
       }

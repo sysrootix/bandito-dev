@@ -1,4 +1,5 @@
 use super::{parser, quota_status, report, AgentUsageSummary, Totals, UsageReport};
+use crate::gemini_logs::{self, GeminiFormat};
 use chrono::{Local, NaiveDate};
 use parser::{ClaudeMessage, ParsedSession, QuotaSnapshot};
 use serde::{Deserialize, Serialize};
@@ -14,18 +15,37 @@ use tauri::{Emitter, Manager};
 
 // The cached files contain counters, dates, model names and opaque IDs only.
 // Changing parsing semantics requires a new index filename.
-const INDEX: &str = "sessions-v1.json";
-const DOCK: &str = "dock-v1.json";
-const SOURCES: [(&str, &str, u8); 2] = [
-    ("codex", ".codex/sessions", 3),
-    ("claude", ".claude/projects", 1),
+const INDEX: &str = "sessions-v3.json";
+const DOCK: &str = "dock-v3.json";
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Source {
+    Codex,
+    Claude,
+    Antigravity,
+    GeminiCli,
+    GeminiCliJsonl,
+}
+
+impl Source {
+    fn agent(self) -> &'static str {
+        match self {
+            Self::Codex => "codex",
+            Self::Claude => "claude",
+            Self::Antigravity | Self::GeminiCli | Self::GeminiCliJsonl => "gemini",
+        }
+    }
+}
+
+const SOURCES: [(Source, &str, u8); 2] = [
+    (Source::Codex, ".codex/sessions", 3),
+    (Source::Claude, ".claude/projects", 1),
 ];
 
 #[derive(Default)]
 pub(super) struct SessionDay {
     pub users: u64,
     pub assistants: u64,
-    pub models: BTreeMap<String, Totals>,
+    pub models: BTreeMap<(String, bool), Totals>,
 }
 
 pub(super) struct Session {
@@ -39,6 +59,7 @@ pub(super) type Sessions = Vec<Session>;
 
 #[derive(Serialize, Deserialize)]
 struct CachedFile {
+    source: Source,
     size: u64,
     mtime: SystemTime,
     parsed: ParsedSession,
@@ -48,6 +69,7 @@ type Files = BTreeMap<PathBuf, CachedFile>;
 
 #[derive(Default)]
 struct Index {
+    gemini: gemini_logs::Catalog,
     files: Files,
     sessions: Sessions,
     loaded: bool,
@@ -114,14 +136,13 @@ fn message_size(m: &ClaudeMessage) -> u128 {
         + u128::from(t.output)
 }
 
-fn normalize(files: &Files, home: &Path) -> Sessions {
-    let claude = home.join(".claude/projects");
+fn normalize(files: &Files) -> Sessions {
     let mut sessions = Vec::with_capacity(files.len());
     // Forks and resumed Claude chats can repeat a completed message across files.
     let mut winners = HashMap::<&str, (usize, &ClaudeMessage)>::new();
-    for (path, file) in files {
+    for file in files.values() {
         let parsed = &file.parsed;
-        let is_claude = path.starts_with(&claude);
+        let is_claude = file.source == Source::Claude;
         let mut days = BTreeMap::<String, SessionDay>::new();
         for (day, &(users, assistants)) in &parsed.messages_by_day {
             if users > 0 || (!is_claude && assistants > 0) {
@@ -140,15 +161,20 @@ fn normalize(files: &Files, home: &Path) -> Sessions {
                 }
             }
         } else {
-            for ((date, model), tokens) in &parsed.buckets {
-                days.entry(date.clone())
-                    .or_default()
-                    .models
-                    .insert(model.clone(), Totals::from_usage(tokens, model));
+            for (long_prompt, buckets) in [
+                (false, &parsed.buckets),
+                (true, &parsed.long_prompt_buckets),
+            ] {
+                for ((date, model), tokens) in buckets {
+                    days.entry(date.clone()).or_default().models.insert(
+                        (model.clone(), long_prompt),
+                        Totals::from_usage(tokens, model, date, long_prompt),
+                    );
+                }
             }
         }
         sessions.push(Session {
-            agent: if is_claude { "claude" } else { "codex" },
+            agent: file.source.agent(),
             days,
             started: parsed.started.clone(),
             quota: parsed.quota.clone(),
@@ -158,9 +184,9 @@ fn normalize(files: &Files, home: &Path) -> Sessions {
         let day = sessions[idx].days.entry(msg.day.clone()).or_default();
         day.assistants += 1;
         day.models
-            .entry(msg.model.clone())
+            .entry((msg.model.clone(), false))
             .or_default()
-            .add(&Totals::from_usage(&msg.usage, &msg.model));
+            .add(&Totals::from_usage(&msg.usage, &msg.model, &msg.day, false));
     }
     sessions
 }
@@ -178,46 +204,58 @@ impl Index {
         }
         let mut present = HashSet::new();
         let mut changed = false;
-        for (agent, rel, depth) in SOURCES {
-            visit_jsonl(&home.join(rel), depth, &mut |path| {
-                let Ok(meta) = fs::metadata(&path) else {
-                    return;
-                };
-                let Ok(mtime) = meta.modified() else { return };
-                let size = meta.len();
-                present.insert(path.clone());
-                if self
-                    .files
-                    .get(&path)
-                    .is_some_and(|c| c.size == size && c.mtime == mtime)
-                {
-                    return;
-                }
-                let Ok(file) = File::open(&path) else { return };
-                let reader = BufReader::with_capacity(128 * 1024, file);
-                let parsed = if agent == "codex" {
-                    parser::parse_codex(reader)
-                } else {
-                    parser::parse_claude(reader)
-                };
-                if let Ok(parsed) = parsed {
-                    self.files.insert(
-                        path,
-                        CachedFile {
-                            size,
-                            mtime,
-                            parsed,
-                        },
-                    );
-                    changed = true;
-                }
-            });
+        let mut visit = |source: Source, path: PathBuf| {
+            let Ok(meta) = fs::metadata(&path) else {
+                return;
+            };
+            let Ok(mtime) = meta.modified() else { return };
+            let size = meta.len();
+            present.insert(path.clone());
+            if self
+                .files
+                .get(&path)
+                .is_some_and(|c| c.source == source && c.size == size && c.mtime == mtime)
+            {
+                return;
+            }
+            let Ok(file) = File::open(&path) else { return };
+            let reader = BufReader::with_capacity(128 * 1024, file);
+            let parsed = match source {
+                Source::Codex => parser::parse_codex(reader),
+                Source::Claude => parser::parse_claude(reader),
+                Source::Antigravity => parser::parse_antigravity(reader),
+                Source::GeminiCli => parser::parse_gemini_cli(reader),
+                Source::GeminiCliJsonl => parser::parse_gemini_cli_jsonl(reader),
+            };
+            if let Ok(parsed) = parsed {
+                self.files.insert(
+                    path,
+                    CachedFile {
+                        source,
+                        size,
+                        mtime,
+                        parsed,
+                    },
+                );
+                changed = true;
+            }
+        };
+        for (source, rel, depth) in SOURCES {
+            visit_jsonl(&home.join(rel), depth, &mut |path| visit(source, path));
+        }
+        for chat in self.gemini.sessions(home) {
+            let source = match chat.format {
+                GeminiFormat::Antigravity => Source::Antigravity,
+                GeminiFormat::Cli => Source::GeminiCli,
+                GeminiFormat::CliJsonl => Source::GeminiCliJsonl,
+            };
+            visit(source, chat.path);
         }
         let before = self.files.len();
         self.files.retain(|path, _| present.contains(path));
         changed |= before != self.files.len();
         if changed || first {
-            self.sessions = normalize(&self.files, home);
+            self.sessions = normalize(&self.files);
             if changed {
                 let _ = write_json(dir, INDEX, &self.files);
             }
@@ -262,6 +300,7 @@ fn initial_dock(home: &Path) -> Vec<AgentUsageSummary> {
     [
         (has_codex, "codex", "Codex (ChatGPT)", quota),
         (has_claude, "claude", "Claude", None),
+        (gemini_logs::has_candidate(home), "gemini", "Gemini", None),
     ]
     .into_iter()
     .filter(|(found, ..)| *found)
@@ -409,6 +448,23 @@ mod tests {
         assert!(read_json::<Files>(&cache.path().join(INDEX))
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn gemini_dock_reports_pending_without_a_quota_until_counts_are_ready() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join(".gemini/tmp/project/chats");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("sample.json"),
+            r#"{"sessionId":"a","messages":[]}"#,
+        )
+        .unwrap();
+        let agents = initial_dock(home.path());
+        assert_eq!(agents.len(), 1);
+        assert_eq!(agents[0].id, "gemini");
+        assert!(agents[0].pending);
+        assert!(agents[0].quota.is_none());
     }
 
     #[test]

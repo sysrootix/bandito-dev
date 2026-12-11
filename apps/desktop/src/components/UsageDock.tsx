@@ -6,6 +6,7 @@ import {
   getQuotaCountdown,
   listenQuotaDock,
   useUsagePlans,
+  usageAgents,
   type AgentUsageSummary,
   type UsageAgent,
 } from "../lib/usageData";
@@ -50,7 +51,7 @@ function reading(
     const utilization = (100 * agent.costUsd) / plan;
     return {
       value: clamp(utilization),
-      tone: agent.id === "claude" ? "terra" : "spend",
+      tone: agent.id,
       label: "За 30 дней · по ценам API",
       detail: `${money.format(agent.costUsd)} / ${money.format(plan)}`,
       reset: `${percent(utilization)} от цены подписки`,
@@ -138,23 +139,17 @@ export function UsageDock({
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
-  const ids = new Set([...agents.map((agent) => agent.id), ...connected]);
-  const rows = Array.from(ids, (id) => {
+  const rows = usageAgents.flatMap(({ id, name, brand }) => {
     const agent = agents.find((item) => item.id === id);
-    return {
-      id,
-      name:
-        id === "codex"
-          ? "Codex"
-          : agent?.name || (id === "claude" ? "Claude" : id),
-      brand: agent?.brand ?? (id === "claude" ? "claude" : "codex"),
-      ...reading(
-        agent,
-        id === "codex" || id === "claude" ? plans[id] : undefined,
-        loading,
-        now,
-      ),
-    };
+    if (!agent && !connected.includes(id)) return [];
+    return [
+      {
+        id,
+        name: agent?.name || name,
+        brand: agent?.brand || brand,
+        ...reading(agent, plans[id], loading, now),
+      },
+    ];
   });
   const activeId = hoveredAgentId ?? focusedAgentId;
   if (!rows.length) return null;

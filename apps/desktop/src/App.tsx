@@ -268,6 +268,7 @@ function Workspace({
     [
       ["codex", "Codex (ChatGPT)", "codex", "chatgpt"],
       ["claude", "Claude", "claude-code", "claude"],
+      ["gemini", "Gemini", "gemini", "gemini"],
       ["local", "Локальный поиск", "", "local"],
     ] as const
   ).map(([id, name, toolId, settingsId]) => {
@@ -295,7 +296,7 @@ function Workspace({
   const provider =
     providers.find((p) => p.id === providerId && p.available) ??
     providers.find((p) => p.connected) ??
-    providers[2];
+    providers.find((p) => p.id === "local")!;
   const assistantChanged = (id: ChatProvider, connected: boolean) => {
     if (connected) setProviderId(id);
     else if (provider.id === id) setProviderId("");

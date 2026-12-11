@@ -232,6 +232,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "dirs 5.0.1",
+ "indexmap 2.14.2",
  "libc",
  "regex",
  "reqwest 0.12.28",

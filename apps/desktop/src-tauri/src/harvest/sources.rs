@@ -1,6 +1,9 @@
 use super::{HarvestCounts, HarvestSourceInfo};
+use crate::gemini_logs::{self, GeminiFormat};
 use chrono::{DateTime, Local, NaiveDate};
 use regex::Regex;
+use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use std::{
     fs::{self, File, OpenOptions},
@@ -25,7 +28,7 @@ struct Source {
     extension: &'static str,
 }
 
-const SOURCES: [Source; 3] = [
+const SOURCES: [Source; 4] = [
     Source {
         id: "codex",
         name: "Codex",
@@ -52,9 +55,17 @@ const SOURCES: [Source; 3] = [
         levels: &[],
         extension: "md",
     },
+    Source {
+        id: "gemini",
+        name: "Gemini",
+        // Both Gemini layouts are discovered and deduplicated by gemini_logs.
+        roots: &[],
+        levels: &[],
+        extension: "",
+    },
 ];
 
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub(super) struct Filter {
     cap: Option<usize>,
     from: Option<NaiveDate>,
@@ -81,17 +92,24 @@ impl Filter {
         Ok(Self { cap, from, to })
     }
 
-    fn matches(&self, modified: SystemTime) -> bool {
-        if self.from.is_none() && self.to.is_none() {
-            return true;
-        }
-        let day = DateTime::<Local>::from(modified).date_naive();
+    fn any_date(&self) -> bool {
+        self.from.is_none() && self.to.is_none()
+    }
+
+    fn matches(&self, day: NaiveDate) -> bool {
         self.from.is_none_or(|from| day >= from) && self.to.is_none_or(|to| day <= to)
     }
 }
 
+struct GeminiLog {
+    format: GeminiFormat,
+    start: Option<String>,
+}
+
 pub(super) struct SessionFile {
     source: &'static Source,
+    gemini: Option<GeminiLog>,
+    filter: Filter,
     modified: SystemTime,
     path: PathBuf,
 }
@@ -154,11 +172,36 @@ fn collect(
     }
 }
 
-fn visit_source(home: &Path, source: &Source, mut visit: impl FnMut(PathBuf, SystemTime)) {
+fn visit_source(
+    home: &Path,
+    source: &Source,
+    mut visit: impl FnMut(PathBuf, SystemTime, Option<GeminiLog>),
+) {
+    if source.id == "gemini" {
+        for session in gemini_logs::sessions(home) {
+            if let Ok(modified) = session
+                .path
+                .symlink_metadata()
+                .and_then(|meta| meta.modified())
+            {
+                visit(
+                    session.path,
+                    modified,
+                    Some(GeminiLog {
+                        format: session.format,
+                        start: session.start_time,
+                    }),
+                );
+            }
+        }
+        return;
+    }
     for root in source.roots {
         let dir = home.join(root);
         if directory_under(home, &dir) {
-            collect(&dir, source.levels, source, &mut visit);
+            collect(&dir, source.levels, source, &mut |path, time| {
+                visit(path, time, None)
+            });
         }
     }
 }
@@ -171,12 +214,21 @@ fn matching(
 ) -> HarvestCounts {
     let mut counts = HarvestCounts::default();
     for source in SOURCES.iter().filter(|s| ids.iter().any(|id| id == s.id)) {
-        visit_source(home, source, |path, modified| {
+        visit_source(home, source, |path, modified, gemini| {
             counts.total += 1;
-            if filter.matches(modified) {
+            let matches = filter.any_date()
+                || match &gemini {
+                    Some(format) => open_file(home, &path)
+                        .and_then(|file| gemini_excerpt(file, format, filter, 0, u64::MAX))
+                        .is_some_and(|(_, matched)| matched),
+                    None => filter.matches(DateTime::<Local>::from(modified).date_naive()),
+                };
+            if matches {
                 counts.matching += 1;
                 visit(SessionFile {
                     source,
+                    gemini,
+                    filter: *filter,
                     modified,
                     path,
                 });
@@ -234,7 +286,7 @@ pub(super) fn inventory(home: &Path) -> Vec<HarvestSourceInfo> {
         .iter()
         .map(|source| {
             let mut count = 0;
-            visit_source(home, source, |_, _| count += 1);
+            visit_source(home, source, |_, _, _| count += 1);
             HarvestSourceInfo {
                 id: source.id.into(),
                 name: source.name.into(),
@@ -278,7 +330,10 @@ pub(super) fn read_sessions(
     let snippets = (2400 / files.len().max(1)).clamp(3, 24);
     for selected in files {
         if let Some(file) = open_file(home, &selected.path) {
-            let session = if selected.source.id == "granola" {
+            let session = if let Some(format) = &selected.gemini {
+                gemini_excerpt(file, format, &selected.filter, snippets, bytes)
+                    .map(|(session, _)| session)
+            } else if selected.source.id == "granola" {
                 meeting(file, &selected.path, bytes.min(64 * 1024))
             } else {
                 chat(file, selected.source, bytes, snippets)
@@ -482,6 +537,48 @@ fn read_messages(
     session: &mut Session,
     limit: usize,
 ) -> Option<()> {
+    read_jsonl(reader, bytes, at_eof, |record| {
+        let msg = if codex {
+            let payload = &record["payload"];
+            if record["type"] == "session_meta" {
+                session.project = project(&payload["cwd"]);
+                return false;
+            }
+            if record["type"] != "response_item"
+                || payload["type"] != "message"
+                || payload["role"] != "user"
+            {
+                return false;
+            }
+            payload
+        } else {
+            if record["type"] != "user" || record["isMeta"] == true || record["isSidechain"] == true
+            {
+                return false;
+            }
+            if session.project.is_none() {
+                session.project = project(&record["cwd"]);
+            }
+            &record["message"]
+        };
+        if let Some(s) = user_text(&msg["content"], codex).and_then(|s| snippet(&s)) {
+            if !session.snippets.contains(&s) {
+                session.snippets.push(s);
+            }
+            if session.snippets.len() >= limit {
+                return true;
+            }
+        }
+        false
+    })
+}
+
+fn read_jsonl(
+    reader: impl Read,
+    bytes: u64,
+    at_eof: bool,
+    mut visit: impl FnMut(&Value) -> bool,
+) -> Option<()> {
     const LINE_BYTES: usize = 256 * 1024;
     let mut reader = BufReader::new(reader.take(bytes));
     let mut line = Vec::new();
@@ -503,39 +600,247 @@ fn read_messages(
         let Ok(record) = serde_json::from_slice::<Value>(&line) else {
             continue;
         };
-        let msg = if codex {
-            let payload = &record["payload"];
-            if record["type"] == "session_meta" {
-                session.project = project(&payload["cwd"]);
-                continue;
-            }
-            if record["type"] != "response_item"
-                || payload["type"] != "message"
-                || payload["role"] != "user"
-            {
-                continue;
-            }
-            payload
-        } else {
-            if record["type"] != "user" || record["isMeta"] == true || record["isSidechain"] == true
-            {
-                continue;
-            }
-            if session.project.is_none() {
-                session.project = project(&record["cwd"]);
-            }
-            &record["message"]
-        };
-        if let Some(s) = user_text(&msg["content"], codex).and_then(|s| snippet(&s)) {
-            if !session.snippets.contains(&s) {
-                session.snippets.push(s);
-            }
-            if session.snippets.len() >= limit {
-                break;
-            }
+        if visit(&record) {
+            break;
         }
     }
     Some(())
+}
+
+// Gemini CLI records a tool result as a synthetic user message. Text parts in
+// that same message belong to the tool as well.
+fn cli_tool_result(content: &Value) -> bool {
+    content
+        .as_array()
+        .is_some_and(|parts| parts.iter().any(|part| !part["functionResponse"].is_null()))
+}
+
+fn gemini_text(content: &Value) -> Option<String> {
+    // CLI may store expanded @file/MCP contents even without displayContent.
+    // Both its interactive and ACP paths append these sections after the prompt.
+    let parts = content
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|part| {
+            (part["type"].is_null() || part["type"] == "text") && part["thought"] != true
+        })
+        .filter_map(|part| part["text"].as_str());
+    let mut visible = Vec::new();
+    for text in content.as_str().into_iter().chain(parts) {
+        let stop = [
+            "--- Content from referenced files ---",
+            "--- Content from referenced context ---",
+        ]
+        .iter()
+        .filter_map(|marker| text.find(marker))
+        .min();
+        let prefix = &text[..stop.unwrap_or(text.len())];
+        if !prefix.is_empty() && !instruction_text(prefix) && !prefix.contains("<system_note>") {
+            visible.push(prefix);
+        }
+        if stop.is_some() {
+            break;
+        }
+    }
+    (!visible.is_empty()).then(|| visible.join("\n"))
+}
+
+// Each CLI file is a single JSON object. Visit messages individually, ignoring
+// unrelated fields (including tools and their output) and stop after the sample.
+#[derive(Deserialize)]
+struct CliMessage {
+    #[serde(rename = "type", default)]
+    kind: String,
+    #[serde(default)]
+    timestamp: Option<String>,
+    #[serde(default)]
+    content: Value,
+    #[serde(rename = "displayContent")]
+    display_content: Option<Value>,
+}
+
+struct CliReader<'a>(&'a mut dyn FnMut(Option<&str>, &Value) -> bool);
+
+impl<'de> DeserializeSeed<'de> for CliReader<'_> {
+    type Value = ();
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_seq(self)
+    }
+}
+
+impl<'de> Visitor<'de> for CliReader<'_> {
+    type Value = ();
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a Gemini chat or its messages")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while let Some(key) = map.next_key::<String>()? {
+            if key == "messages" {
+                map.next_value_seed(CliReader(self.0))?;
+            } else {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        while let Some(msg) = seq.next_element::<CliMessage>()? {
+            let visible = msg.display_content.as_ref().unwrap_or(&msg.content);
+            if msg.kind == "user"
+                && !cli_tool_result(&msg.content)
+                && (self.0)(msg.timestamp.as_deref(), visible)
+            {
+                return Err(serde::de::Error::custom("sample complete"));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn gemini_date_matches(filter: &Filter, time: Option<&str>, start: Option<&str>) -> bool {
+    filter.any_date()
+        || time
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .or_else(|| start.and_then(|s| DateTime::parse_from_rfc3339(s).ok()))
+            .is_some_and(|t| filter.matches(t.with_timezone(&Local).date_naive()))
+}
+
+// The journal stores the original prompt separately when the CLI has added
+// file contents or other context. Its display text survives patches to content.
+struct VisibleTurn {
+    time: Option<String>,
+    snippet: Option<String>,
+    has_display: bool,
+    tool_result: bool,
+}
+
+fn read_cli_journal(
+    file: File,
+    log: &GeminiLog,
+    filter: &Filter,
+    limit: usize,
+    session: &mut Session,
+) -> Option<bool> {
+    let extract = |content: &Value| {
+        if limit == 0 {
+            None
+        } else {
+            gemini_text(content).and_then(|text| snippet(&text))
+        }
+    };
+    let (start, turns) = gemini_logs::replay(
+        BufReader::new(file),
+        |msg| {
+            if msg["type"] != "user" {
+                return None;
+            }
+            let display = msg.get("displayContent").filter(|v| !v.is_null());
+            let tool_result = cli_tool_result(&msg["content"]);
+            let visible = display.or_else(|| (!tool_result).then_some(&msg["content"]));
+            Some(VisibleTurn {
+                time: msg["timestamp"].as_str().map(str::to_owned),
+                snippet: visible.and_then(extract),
+                has_display: display.is_some(),
+                tool_result,
+            })
+        },
+        |turn, patch| {
+            if let Some(turn) = turn {
+                if let Some(content) = patch.get("content") {
+                    turn.tool_result = cli_tool_result(content);
+                    if !turn.has_display {
+                        turn.snippet = (!turn.tool_result).then_some(content).and_then(extract);
+                    }
+                }
+            }
+        },
+    )
+    .ok()?;
+    let start = start.as_deref().or(log.start.as_deref());
+    let mut matched = false;
+    for turn in turns.into_iter().flatten() {
+        if turn.tool_result || !gemini_date_matches(filter, turn.time.as_deref(), start) {
+            continue;
+        }
+        matched = true;
+        if let Some(text) = turn.snippet {
+            if !session.snippets.contains(&text) {
+                session.snippets.push(text);
+            }
+        }
+        if session.snippets.len() >= limit {
+            break;
+        }
+    }
+    Some(matched)
+}
+
+// A zero limit is the date-only count pass, even if there is too
+// little text in a matching user turn to produce a memory card.
+fn gemini_excerpt(
+    file: File,
+    log: &GeminiLog,
+    filter: &Filter,
+    limit: usize,
+    bytes: u64,
+) -> Option<(Session, bool)> {
+    let mut matched = false;
+    let mut session = Session {
+        source: "Gemini",
+        project: None,
+        snippets: Vec::new(),
+    };
+    let mut complete = false;
+    let mut on_user = |time: Option<&str>, content: &Value| {
+        if !gemini_date_matches(filter, time, log.start.as_deref()) {
+            return false;
+        }
+        matched = true;
+        if limit > 0 {
+            if let Some(text) = gemini_text(content).and_then(|text| snippet(&text)) {
+                if !session.snippets.contains(&text) {
+                    session.snippets.push(text);
+                }
+            }
+        }
+        complete = session.snippets.len() >= limit;
+        complete
+    };
+    // A dated search must be able to reach a matching turn in the middle
+    // of a long conversation. Otherwise the normal per-chat budget applies.
+    let size = file.metadata().ok()?.len();
+    let bytes = if filter.any_date() {
+        size.min(bytes)
+    } else {
+        size
+    };
+    match log.format {
+        GeminiFormat::CliJsonl => {
+            // A later record may edit or remove any earlier turn.
+            matched = read_cli_journal(file, log, filter, limit, &mut session)?;
+        }
+        GeminiFormat::Antigravity => {
+            read_jsonl(file, bytes, bytes == size, |msg| {
+                msg["type"] == "USER_INPUT" && on_user(msg["created_at"].as_str(), &msg["content"])
+            })?;
+        }
+        GeminiFormat::Cli => {
+            let mut parser =
+                serde_json::Deserializer::from_reader(BufReader::new(file.take(bytes)));
+            let result = (&mut parser).deserialize_map(CliReader(&mut on_user));
+            if !complete {
+                match result {
+                    Ok(()) => parser.end().ok()?,
+                    Err(error) if bytes < size && error.is_eof() => (),
+                    Err(_) => return None,
+                }
+            }
+        }
+    }
+    Some((session, matched))
 }
 
 fn meeting(file: File, path: &Path, budget: u64) -> Option<Session> {
@@ -744,7 +1049,12 @@ mod tests {
             );
             let root = SOURCES[2].roots[i % 4];
             let granola = write(home, &format!("{root}/{name}.md"), &format!("# {title}"));
-            for path in [codex, claude, granola] {
+            let gemini = write(
+                home,
+                &format!(".gemini/tmp/sample/chats/{name}.json"),
+                &json!({"sessionId":name,"messages":[{"type":"user","content":title}]}).to_string(),
+            );
+            for path in [codex, claude, granola, gemini] {
                 File::open(path)
                     .unwrap()
                     .set_modified(UNIX_EPOCH + Duration::from_secs(1_000_000 + i as u64))
@@ -857,6 +1167,107 @@ mod tests {
                 "Утвердили финальный список растений."
             ]
         );
+    }
+
+    #[test]
+    fn bounded_gemini_cli_keeps_complete_messages_and_reaches_dated_turns() {
+        let home = tempfile::tempdir().unwrap();
+        let chat = json!({"messages":[
+            {"type":"user","content":"Первая договорённость перед встречей."},
+            {"type":"gemini","content":"x".repeat(1024)},
+            {"type":"user","timestamp":"2026-06-20T12:00:00Z","content":"Последняя договорённость по итогам встречи."}
+        ]});
+        let path = write(home.path(), "chat.json", &chat.to_string());
+        let log = GeminiLog {
+            format: GeminiFormat::Cli,
+            start: None,
+        };
+        let extract = |filter| {
+            gemini_excerpt(File::open(&path).unwrap(), &log, &filter, 2, 200)
+                .unwrap()
+                .0
+                .snippets
+        };
+        assert_eq!(
+            extract(Filter::default()),
+            ["Первая договорённость перед встречей."]
+        );
+        let dated = Filter::new(None, Some("2026-06-19"), Some("2026-06-21")).unwrap();
+        assert_eq!(
+            extract(dated),
+            ["Последняя договорённость по итогам встречи."]
+        );
+    }
+
+    #[test]
+    fn gemini_cli_harvest_preserves_the_displayed_prompt() {
+        let home = tempfile::tempdir().unwrap();
+        let chat = json!({"messages":[
+            {"type":"user", "displayContent":[{"text":"Изучи @brief перед встречей."}],
+             "content":[{"text":"Приватный текст из файла."}]},
+            {"type":"user", "displayContent":[], "content":"Ещё один закрытый фрагмент."},
+            {"type":"user", "content":[{"text":"Прочитай @memo перед обсуждением."},
+              {"text":"\n--- Content from referenced files ---"}, {"text":"Вложение пользователя."}]},
+            {"type":"user", "content":"Проверь ссылку на документ.\n--- Content from referenced context ---\nПриватные данные."},
+            {"type":"user", "content":[{"functionResponse":{"name":"read_file"}},{"text":"Закрытый вывод инструмента."}]}
+        ]});
+        let path = write(home.path(), "chat.json", &chat.to_string());
+        let log = GeminiLog {
+            format: GeminiFormat::Cli,
+            start: None,
+        };
+        let (session, matched) = gemini_excerpt(
+            File::open(path).unwrap(),
+            &log,
+            &Filter::default(),
+            10,
+            u64::MAX,
+        )
+        .unwrap();
+        assert!(matched);
+        assert_eq!(
+            session.snippets,
+            [
+                "Изучи @brief перед встречей.",
+                "Прочитай @memo перед обсуждением.",
+                "Проверь ссылку на документ."
+            ]
+        );
+    }
+
+    #[test]
+    fn gemini_cli_journal_harvest_uses_final_visible_turns_and_dates() {
+        let home = tempfile::tempdir().unwrap();
+        let rows = [
+            json!({"sessionId":"fixture","projectHash":"demo","startTime":"2026-06-20T12:00:00Z"}),
+            json!({"id":"a","type":"user","content":"Закрытое вложение из файла.","displayContent":"Проверь @brief перед встречей."}),
+            json!({"$patch":{"id":"a","content":"Обновлённое закрытое вложение."}}),
+            json!({"id":"b","type":"user","content":"Старое сообщение пользователя."}),
+            json!({"id":"b","type":"user","content":"Промежуточное сообщение пользователя."}),
+            json!({"$patch":{"updates":[{"id":"b","content":"Сохрани решение token=demo-fixture"}]}}),
+            json!({"id":"c","type":"user","timestamp":"2026-02-05T12:00:00Z","content":"Встреча за другой период."}),
+            json!({"id":"tool","type":"user","timestamp":"2026-03-05T12:00:00Z","content":[{"functionResponse":{"name":"shell"}},{"text":"Личный результат выполнения."}]}),
+            json!({"id":"d","type":"gemini","content":"Ответ модели."}),
+            json!({"id":"e","type":"user","timestamp":"2026-03-05T12:00:00Z","content":"Пользователь отменил эту запись."}),
+            json!({"$rewindTo":"d"}),
+        ];
+        let path = write(home.path(), "chat.jsonl", &jsonl(&rows));
+        let log = GeminiLog {
+            format: GeminiFormat::CliJsonl,
+            start: None,
+        };
+        let extract = |filter, limit| {
+            gemini_excerpt(File::open(&path).unwrap(), &log, &filter, limit, 10).unwrap()
+        };
+        let june = Filter::new(None, Some("2026-06-19"), Some("2026-06-21")).unwrap();
+        let (session, matched) = extract(june, 10);
+        assert!(matched);
+        assert_eq!(
+            session.snippets,
+            ["Проверь @brief перед встречей.", "Сохрани решение [скрыто]"]
+        );
+        let march = Filter::new(None, Some("2026-03-04"), Some("2026-03-06")).unwrap();
+        assert!(!extract(march, 0).1);
     }
 
     #[test]

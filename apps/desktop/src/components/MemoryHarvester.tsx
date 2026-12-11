@@ -30,6 +30,7 @@ const brands: Record<string, BrandId | undefined> = {
   codex: "codex",
   "claude code": "claude",
   claude: "claude",
+  gemini: "gemini",
   granola: "granola",
 };
 
@@ -361,7 +362,7 @@ export function MemoryHarvester({
                 <HarvestFilterControls state={selection} />
                 {!sources.some((s) => s.available && s.sessionCount > 0) && (
                   <p className="harvest-muted">
-                    Чаты пока не найдены. Начните разговор в Codex или Claude на
+                    Чаты пока не найдены. Начните разговор в Codex, Claude или Gemini на
                     этом Mac.
                   </p>
                 )}
@@ -384,7 +385,7 @@ export function MemoryHarvester({
               </div>
               <p>
                 {useAi
-                  ? "Ключи и пароли скрываются на этом Mac. Очищенные фрагменты получит Codex или Claude для поиска проектов, фактов и задач."
+                  ? "Ключи и пароли скрываются на этом Mac. Очищенные фрагменты получит Codex, Claude или Gemini для поиска проектов, фактов и задач."
                   : "Всё анализируется локально на вашем Mac. Ключи и пароли автоматически скрываются."}
               </p>
             </div>

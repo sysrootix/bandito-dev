@@ -6,7 +6,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::{HashSet, VecDeque};
 
-const SOURCES: [&str; 3] = ["Codex", "Claude Code", "Granola"];
+const SOURCES: [&str; 4] = ["Codex", "Claude Code", "Granola", "Gemini"];
 const GROUPS_PER_SOURCE: usize = 32;
 const EXCERPTS_PER_GROUP: usize = 24;
 const MAX_CARDS: usize = 14;
@@ -365,12 +365,7 @@ pub(super) fn extract(
                 return HarvestExtractResult {
                     candidates,
                     used_ai: true,
-                    provider_label: if context.binary == "codex" {
-                        "Codex (ChatGPT)"
-                    } else {
-                        "Claude Code"
-                    }
-                    .into(),
+                    provider_label: context.label.into(),
                     scanned_sessions: sessions.len(),
                     warning: None,
                 };
@@ -438,7 +433,7 @@ mod tests {
         let sessions: Vec<_> = (0..60)
             .map(|i| {
                 session(
-                    SOURCES[i % 3],
+                    SOURCES[i % SOURCES.len()],
                     &format!("Тест {i}"),
                     &format!("{word} {i} {test_key} {}", word.repeat(12)),
                 )
@@ -447,6 +442,7 @@ mod tests {
         let topic_title = format!("{}{test_key}", "т".repeat(85));
         let context = ProviderContext {
             binary: "codex",
+            label: "Codex (ChatGPT)",
             topics: (0..25)
                 .map(|i| (format!("id{i}"), topic_title.clone()))
                 .collect(),
@@ -479,6 +475,7 @@ mod tests {
             &groups,
             &ProviderContext {
                 binary: "codex",
+                label: "Codex (ChatGPT)",
                 topics: vec![],
                 existing_titles: vec![],
             },

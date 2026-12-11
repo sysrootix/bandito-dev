@@ -37,7 +37,7 @@ impl Fixture {
 
 fn json_round_trip(id: &str, filename: &str) -> Result<()> {
     let f = Fixture::new()?;
-    let original = r#"{ "keep": [1, null, "yes"], "mcpServers": {"other": {"env":{"A":"B"}}, "bandito":{"command":"bandito","args":["mcp","--topics",""],"env":{"EDITOR":"cat"}}}, "large": 123456789012345678901234567890 }"#;
+    let original = r#"{ "hooks":{"AfterAgent":[{"command":"notify"}]},"security":{"auth":{"selectedType":"oauth-personal"}},"keep": [1, null, "yes"], "mcpServers": {"other": {"env":{"A":"B"}}, "bandito":{"command":"bandito","args":["mcp","--topics",""],"env":{"EDITOR":"cat"}}}, "large": 123456789012345678901234567890 }"#;
     let path = f.file(filename, original)?;
     let backup = path.with_added_extension("bak");
     f.connect(id)?;
@@ -71,6 +71,62 @@ fn json_round_trip(id: &str, filename: &str) -> Result<()> {
 #[test]
 fn claude_preserves_configuration_and_rotates_backup_only_on_change() -> Result<()> {
     json_round_trip("claude-code", ".claude.json")
+}
+
+#[test]
+fn gemini_preserves_settings_and_rotates_backup_only_on_change() -> Result<()> {
+    json_round_trip("gemini", ".gemini/settings.json")
+}
+
+#[cfg(unix)]
+#[test]
+fn gemini_detection_uses_the_cli_or_antigravity_without_running_them() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    for name in [
+        ".npm-global/bin/gemini",
+        ".local/bin/agy",
+        "bin/gemini",
+        "bin/agy",
+        ".gemini/antigravity-cli",
+        ".gemini/settings.json",
+    ] {
+        let mut f = Fixture::new()?;
+        let path = f.dir.path().join(name);
+        if name.ends_with("antigravity-cli") {
+            fs::create_dir_all(&path)?;
+        } else {
+            f.file(name, "{}")?;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+        }
+        f.env.search_path = Some(f.dir.path().join("bin").into_os_string());
+        let report = f.env.discover_all("bandito");
+        let tool = report.ai_tools.iter().find(|t| t.id == "gemini").unwrap();
+        assert!(tool.installed && tool.can_auto_connect && !tool.connected);
+        assert_eq!(
+            tool.detected_path.as_deref().map(Path::new),
+            Some(path.as_path())
+        );
+        assert_eq!(
+            f.env.gemini_executable().is_some(),
+            name.ends_with("/gemini")
+        );
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn prefers_the_users_gemini_installation_over_a_stale_system_copy() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut f = Fixture::new()?;
+    let global = f.file("bin/gemini", "")?;
+    let user = f.file(".npm-global/bin/gemini", "")?;
+    f.env.search_path = Some(global.parent().unwrap().as_os_str().to_owned());
+    fs::set_permissions(&global, fs::Permissions::from_mode(0o700))?;
+    assert_eq!(f.env.gemini_executable(), Some(global));
+    fs::set_permissions(&user, fs::Permissions::from_mode(0o700))?;
+    assert_eq!(f.env.gemini_executable(), Some(user));
+    Ok(())
 }
 
 #[test]
@@ -112,7 +168,8 @@ fn codex_preserves_comments_and_handles_inline_and_dotted_tables() -> Result<()>
     Ok(())
 }
 
-const CLIENTS: [(&str, &str); 3] = [
+const CLIENTS: [(&str, &str); 4] = [
+    ("gemini", ".gemini/settings.json"),
     ("claude-code", ".claude.json"),
     ("cursor", ".cursor/mcp.json"),
     ("codex", ".codex/config.toml"),
@@ -349,6 +406,7 @@ fn refuses_to_overwrite_malformed_or_incompatible_config() -> Result<()> {
     let f = Fixture::new()?;
     for (id, filename, data) in [
         ("claude-code", ".claude.json", "{"),
+        ("gemini", ".gemini/settings.json", "{"),
         ("cursor", ".cursor/mcp.json", r#"{"mcpServers":null}"#),
         ("codex", ".codex/config.toml", "[user"),
         ("codex", ".codex/config.toml", "mcp_servers = 'wrong'"),
@@ -365,11 +423,7 @@ fn refuses_to_overwrite_malformed_or_incompatible_config() -> Result<()> {
 #[test]
 fn creates_missing_config_without_granting_all_topics() -> Result<()> {
     let f = Fixture::new()?;
-    for (id, file) in [
-        ("claude-code", ".claude.json"),
-        ("cursor", ".cursor/mcp.json"),
-        ("codex", ".codex/config.toml"),
-    ] {
+    for (id, file) in CLIENTS {
         f.env.disconnect_tool(id)?;
         let path = f.dir.path().join(file);
         assert!(!path.exists());
@@ -400,7 +454,12 @@ fn isolated_discovery_uses_local_evidence_and_requested_server_id() -> Result<()
     assert!(!blank.github.gh_installed);
     f.file(".claude.json", r#"{"mcpServers":{"demo":{}}}"#)?;
     f.file(".codex/config.toml", "[mcp_servers.demo]\n")?;
-    for folder in [".cursor", ".ollama", "Documents/Granola"] {
+    for folder in [
+        ".cursor",
+        ".ollama",
+        ".gemini/antigravity-cli",
+        "Documents/Granola",
+    ] {
         fs::create_dir_all(f.dir.path().join(folder))?;
     }
     let report = f.env.discover_all("demo");

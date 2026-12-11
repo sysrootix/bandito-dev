@@ -66,6 +66,13 @@ type Buckets = BTreeMap<(String, String), TokenUsage>;
 pub(super) struct ParsedSession {
     #[serde(with = "bucket_rows")]
     pub buckets: Buckets,
+    /// Kept separate because Google selects the Pro price per request, before aggregation.
+    #[serde(
+        default,
+        with = "bucket_rows",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub long_prompt_buckets: Buckets,
     /// Claude aggregates above and below include each assistant ID once per file.
     /// Merge claude_messages across files before computing provider-wide totals.
     #[serde(default)]
@@ -301,6 +308,203 @@ pub(super) fn parse_codex<R: BufRead>(reader: R) -> io::Result<ParsedSession> {
         },
     )?;
     Ok(result)
+}
+
+fn gemini_message(
+    session: &mut ParsedSession,
+    time: Option<DateTime<FixedOffset>>,
+    role: &str,
+    model: Option<&str>,
+    usage: TokenUsage,
+) {
+    let Some(date) = time.map(day) else {
+        return;
+    };
+    session.activity(&date);
+    session.message(date.clone(), role);
+    if role == "assistant" && usage != TokenUsage::default() {
+        let model = model.filter(|name| !name.is_empty()).unwrap_or("unknown");
+        let buckets = if usage.input.saturating_add(usage.cached_input) > 200_000 {
+            &mut session.long_prompt_buckets
+        } else {
+            &mut session.buckets
+        };
+        buckets
+            .entry((date, model.to_owned()))
+            .or_default()
+            .accumulate(usage);
+    }
+}
+
+#[derive(Deserialize)]
+struct PlannerRow<'a> {
+    #[serde(rename = "type")]
+    kind: &'a str,
+    created_at: Option<&'a str>,
+    model: Option<&'a str>,
+    input_tokens: Option<u64>,
+    cache_read_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+}
+
+pub(super) fn parse_antigravity<R: BufRead>(reader: R) -> io::Result<ParsedSession> {
+    let mut session = ParsedSession::default();
+    for_rows(
+        reader,
+        |kind| matches!(kind, b"USER_INPUT" | b"PLANNER_RESPONSE"),
+        |line| {
+            let Ok(row) = serde_json::from_slice::<PlannerRow>(line) else {
+                return;
+            };
+            let role = match row.kind {
+                "USER_INPUT" => "user",
+                "PLANNER_RESPONSE" => "assistant",
+                _ => return,
+            };
+            // Antigravity reports uncached input and cache reads as disjoint counters.
+            let usage = TokenUsage {
+                input: row.input_tokens.unwrap_or_default(),
+                cached_input: row.cache_read_tokens.unwrap_or_default(),
+                output: row.output_tokens.unwrap_or_default(),
+                ..Default::default()
+            };
+            gemini_message(
+                &mut session,
+                parse_time(row.created_at),
+                role,
+                row.model,
+                usage,
+            );
+        },
+    )?;
+    Ok(session)
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct GeminiCliTokens {
+    input: u64,
+    cached: u64,
+    output: u64,
+    thoughts: u64,
+    tool: u64,
+}
+
+// Gemini stores tool output under the user role. Keep just the classification,
+// including when a function response has an adjacent text part.
+fn gemini_tool_result<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    let content = Value::deserialize(d)?;
+    Ok(content
+        .as_array()
+        .is_some_and(|parts| parts.iter().any(|part| !part["functionResponse"].is_null())))
+}
+
+#[derive(Deserialize)]
+struct GeminiCliMessage {
+    #[serde(rename = "content", default, deserialize_with = "gemini_tool_result")]
+    tool_result: bool,
+    #[serde(rename = "type")]
+    kind: String,
+    timestamp: Option<String>,
+    model: Option<String>,
+    tokens: Option<GeminiCliTokens>,
+}
+
+#[derive(Deserialize)]
+struct GeminiCliSession {
+    #[serde(rename = "startTime")]
+    start: Option<String>,
+    messages: Vec<GeminiCliMessage>,
+}
+
+pub(super) fn parse_gemini_cli<R: BufRead>(reader: R) -> io::Result<ParsedSession> {
+    let chat: GeminiCliSession = serde_json::from_reader(reader)?;
+    Ok(gemini_cli_usage(chat.start.as_deref(), chat.messages))
+}
+
+pub(super) fn parse_gemini_cli_jsonl<R: BufRead>(reader: R) -> io::Result<ParsedSession> {
+    let mut start = None;
+    let mut calls = BTreeMap::<String, GeminiCliMessage>::new();
+    // A rewind or removal changes the visible chat, but does not refund billed usage.
+    // Keep only accounting fields and replace a call's snapshot when the CLI re-emits its ID.
+    let mut observe = |record: &Value| {
+        let Some(id) = record.get("id").and_then(Value::as_str) else {
+            return;
+        };
+        let Ok(mut message) = GeminiCliMessage::deserialize(record) else {
+            return;
+        };
+        if !matches!(message.kind.as_str(), "user" | "gemini") {
+            return;
+        }
+        if let Some(previous) = calls.get_mut(id) {
+            message.tokens = message.tokens.or_else(|| previous.tokens.take());
+            message.model = message.model.or_else(|| previous.model.take());
+            message.timestamp = message.timestamp.or_else(|| previous.timestamp.take());
+            *previous = message;
+        } else {
+            calls.insert(id.to_owned(), message);
+        }
+    };
+    for_rows(
+        reader,
+        |kind| matches!(kind, b"user" | b"gemini"),
+        |line| {
+            let Ok(record) = serde_json::from_slice::<Value>(line) else {
+                return;
+            };
+            if record.get("id").is_some() {
+                observe(&record);
+            } else {
+                let metadata = record.get("$set").unwrap_or(&record);
+                if let Some(date) = metadata.get("startTime").and_then(Value::as_str) {
+                    start = Some(date.to_owned());
+                }
+                if let Some(messages) = metadata.get("messages").and_then(Value::as_array) {
+                    for message in messages {
+                        observe(message);
+                    }
+                }
+            }
+        },
+    )?;
+    Ok(gemini_cli_usage(start.as_deref(), calls.into_values()))
+}
+
+fn gemini_cli_usage(
+    start: Option<&str>,
+    messages: impl IntoIterator<Item = GeminiCliMessage>,
+) -> ParsedSession {
+    let mut session = ParsedSession::default();
+    let start = parse_time(start);
+    if let Some(start) = start {
+        session.activity(&day(start));
+    }
+    for message in messages {
+        let role = match message.kind.as_str() {
+            "user" if !message.tool_result => "user",
+            "gemini" => "assistant",
+            _ => continue,
+        };
+        let t = message.tokens.unwrap_or_default();
+        // Gemini CLI input includes cached prompt tokens. Tool-use prompt tokens
+        // and thinking tokens are separate from prompt and candidate counts.
+        let cached_input = t.cached.min(t.input);
+        let usage = TokenUsage {
+            input: (t.input - cached_input).saturating_add(t.tool),
+            cached_input,
+            output: t.output.saturating_add(t.thoughts),
+            ..Default::default()
+        };
+        gemini_message(
+            &mut session,
+            parse_time(message.timestamp.as_deref()).or(start),
+            role,
+            message.model.as_deref(),
+            usage,
+        );
+    }
+    session
 }
 
 fn quota_window(v: &Value, minutes: Option<u64>) -> Option<QuotaWindow> {
@@ -550,6 +754,31 @@ mod tests {
 
     const T1: &str = "2025-03-01T12:00:00Z";
     const T2: &str = "2025-03-05T12:00:00Z";
+
+    #[test]
+    fn gemini_cli_uses_session_start_when_messages_have_no_timestamp() {
+        let chat = json!({
+            "sessionId": "gemini-cli", "startTime": T1,
+            "messages": [
+                {"type": "user", "content": "hello"},
+                {"type": "user", "content": [{"text": "tool text"}, {"functionResponse":{"response":{"result":"ok"}}}]},
+                {"type": "gemini", "model": "gemini-2.5-pro",
+                 "tokens": {"input": 100, "cached": 60, "output": 20, "thoughts": 5, "total": 125}}
+            ]
+        });
+        let session = parse_gemini_cli(Cursor::new(chat.to_string())).unwrap();
+        let date = day(parse_time(Some(T1)).unwrap());
+        assert_eq!(session.messages_by_day[&date], (1, 1));
+        assert_eq!(
+            session.buckets[&(date, "gemini-2.5-pro".into())],
+            TokenUsage {
+                input: 40,
+                cached_input: 60,
+                output: 25,
+                ..Default::default()
+            }
+        );
+    }
 
     #[test]
     fn codex_cumulative_high_water_survives_model_change_and_repeated_snapshots() {

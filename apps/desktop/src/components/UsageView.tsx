@@ -12,23 +12,20 @@ import {
   fetchUsageReport,
   setUsagePlan,
   USAGE_PLAN_OPTIONS,
+  usageAgents as agents,
   useUsagePlans,
   type AgentUsageSummary,
   type UsageAgent,
   type UsageDays,
   type UsageReport,
 } from "../lib/usageData";
-import { BrandIcon, type BrandId } from "./BrandIcons";
+import { BrandIcon } from "./BrandIcons";
 import { SelectDropdown } from "./SelectDropdown";
 import "./usage.css";
 
 type Metric = "cost" | "tokens";
 type Group = "model" | "agent" | "day";
 type Daily = UsageReport["daily"][number];
-const agents: { id: UsageAgent; name: string; brand: BrandId }[] = [
-  { id: "codex", name: "Codex (ChatGPT)", brand: "codex" },
-  { id: "claude", name: "Claude", brand: "claude-code" },
-];
 const periods: { days: UsageDays; label: string }[] = [
   { days: 7, label: "7 дней" },
   { days: 30, label: "30 дней" },
@@ -114,8 +111,7 @@ function Plans({ report }: { report: UsageReport | null }) {
                   ...USAGE_PLAN_OPTIONS[a.id].map((plan) => ({
                     value: String(plan.price),
                     label: plan.price
-                      ? (a.id === "codex" ? "ChatGPT " : "Claude ") +
-                        plan.label +
+                      ? plan.label +
                         " · " +
                         integer.format(plan.price) +
                         " $/мес."
@@ -542,7 +538,7 @@ function About({ report }: { report: UsageReport }) {
           <ChevronDown size={13} />
         </summary>
         <p>
-          Оценка рассчитана на этом Mac по локальным журналам Codex и Claude.
+          Оценка рассчитана на этом Mac по локальным журналам Codex, Claude и Gemini.
           Она показывает, сколько стоила бы та же работа по обычным тарифам API.
           При подписке вы платите цену своего плана.
         </p>
@@ -550,9 +546,10 @@ function About({ report }: { report: UsageReport }) {
           Для Claude запись кэша на 5 минут стоит 1,25 цены входных токенов, на
           час — вдвое дороже базового ввода. Если срок в журнале не указан,
           используется тариф на 5 минут. Для GPT-6 применяется тариф кэша на 30
-          минут. Расчёт исключает наценки за длинный контекст, приоритет и
-          налоги. Токены неизвестных моделей входят в статистику, их стоимость в
-          сумму не включена.
+          минут. Для Gemini учитываются кэш, токены размышлений и тариф модели
+          на длинные запросы. Для неизвестной версии Gemini ориентиром служит
+          Gemini 2.5 Flash. Для других моделей без тарифа учитываются только
+          токены. Расчёт исключает налоги и наценки за приоритет.
         </p>
         {report.pricing.length > 0 && (
           <>

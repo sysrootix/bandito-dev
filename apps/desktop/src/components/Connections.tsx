@@ -12,6 +12,7 @@ import { backend } from "../lib/backend";
 import { brainFolders } from "../lib/model";
 import type {
   AiConnection,
+  ChatProvider,
   DiscoveryReport,
   DiscoveredTool,
   Topic,
@@ -27,7 +28,7 @@ export type SettingsProps = {
   busy: boolean;
 };
 
-type Assistant = "codex" | "claude";
+type Assistant = Exclude<ChatProvider, "local">;
 interface Provider {
   id: BrandId;
   settingsId: string;
@@ -50,6 +51,13 @@ const providers: Provider[] = [
     name: "Claude",
     description: "Помощник Anthropic",
     assistant: "claude",
+  },
+  {
+    id: "gemini",
+    settingsId: "gemini",
+    name: "Gemini",
+    description: "Помощник Google",
+    assistant: "gemini",
   },
   {
     id: "cursor",

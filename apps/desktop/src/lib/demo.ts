@@ -252,6 +252,7 @@ export const demoDiscovery: DiscoveryReport = {
   ai_tools: [
     demoTool("claude-code", "Claude Code", "ai", true),
     demoTool("codex", "Codex CLI", "ai", true),
+    demoTool("gemini", "Gemini", "ai", true),
     demoTool("cursor", "Cursor", "ai", true),
     demoTool("ollama", "Ollama", "ai", false),
   ],
@@ -922,6 +923,13 @@ export const demoHarvestSources: HarvestSourceInfo[] = [
     hint: "Найдено 12 чатов",
   },
   {
+    id: "gemini",
+    name: "Gemini",
+    sessionCount: 4,
+    available: true,
+    hint: "Найдено 4 чата",
+  },
+  {
     id: "granola",
     name: "Granola",
     sessionCount: 3,
@@ -985,6 +993,20 @@ export function demoExtractMemories(
       "Для каталога нужно выбрать шесть фотографий изделий и подписать материал каждой работы.",
       "Текущие задачи",
       "Claude Code",
+    ],
+    [
+      "gemini",
+      "Подписи к работам",
+      "К каждой фотографии для выставки добавлю название, год и короткую историю работы.",
+      "Мои проекты",
+      "Gemini",
+    ],
+    [
+      "gemini",
+      "Сверстать каталог",
+      "До печати каталога проверю порядок работ и размеры фотографий.",
+      "Текущие задачи",
+      "Gemini",
     ],
     [
       "granola",
