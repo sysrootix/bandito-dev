@@ -38,6 +38,13 @@ export interface UpdateRelease {
   publishedAt: string | null;
 }
 
+export type UpdateInstallStage = "downloading" | "installing" | "restarting";
+
+export interface UpdateInstallProgress {
+  stage: UpdateInstallStage;
+  percent: number;
+}
+
 export type UpdateCheckStatus =
   | "idle"
   | "checking"

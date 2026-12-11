@@ -12,6 +12,7 @@ mod harvest;
 mod mail;
 mod passwords;
 mod speech;
+mod updater;
 mod usage;
 
 use bandito_core::model::{
@@ -748,6 +749,7 @@ pub fn run() {
             list_secrets,
             set_secret,
             check_for_updates,
+            updater::install_app_update,
             submit_feedback
         ])
         .build(tauri::generate_context!())

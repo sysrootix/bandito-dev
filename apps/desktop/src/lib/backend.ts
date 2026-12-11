@@ -504,6 +504,12 @@ export const backend = {
     }),
   checkForUpdates: () =>
     call<GitHubReleaseResponse | null>("check_for_updates", {}, () => null),
+  installAppUpdate: (downloadUrl: string) =>
+    call<void>("install_app_update", { downloadUrl }, () => {
+      throw new Error(
+        "Автоматическое обновление доступно только в приложении Bandito.",
+      );
+    }),
   submitFeedback: (args: {
     kind: "bug" | "idea";
     title: string;
