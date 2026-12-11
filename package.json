@@ -1,0 +1,9 @@
+{
+  "name": "kora-monorepo",
+  "private": true,
+  "scripts": {
+    "dev:desktop": "pnpm --filter @kora/desktop dev",
+    "build:desktop": "pnpm --filter @kora/desktop build",
+    "verify": "./scripts/verify.sh"
+  }
+}

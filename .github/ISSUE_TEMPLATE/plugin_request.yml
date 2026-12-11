@@ -1,0 +1,24 @@
+name: New Source Plugin Request
+description: Request or propose a new data connector in plugins/
+labels: [plugin, enhancement]
+body:
+  - type: input
+    id: source
+    attributes:
+      label: App or Service Name
+      placeholder: e.g. Notion, Slack, Apple Health, Raindrop
+    validations:
+      required: true
+  - type: textarea
+    id: data
+    attributes:
+      label: What should it import into Kora?
+      placeholder: Notes, meeting transcripts, bookmarks, tasks...
+    validations:
+      required: true
+  - type: checkboxes
+    id: pr
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to submit a PR for this plugin

@@ -1,0 +1,18 @@
+[package]
+name = "kora-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "kora"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+kora-core = { path = "../kora-core" }
+kora-mcp = { path = "../kora-mcp" }
+kora-secrets = { path = "../kora-secrets" }
+kora-sync = { path = "../kora-sync" }
+serde_json.workspace = true

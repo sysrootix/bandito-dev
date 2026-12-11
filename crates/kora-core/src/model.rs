@@ -1,0 +1,120 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TaskItem {
+    pub id: String,
+    pub text: String,
+    pub done: bool,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Note {
+    pub id: String,
+    pub topic_id: String,
+    pub title: String,
+    pub body: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Topic {
+    pub id: String,
+    pub group: String,
+    pub title: String,
+    pub subtitle: String,
+    pub icon: String,
+    pub icon_bg: String,
+    pub updated_at: String,
+    pub unread: u32,
+    pub summary: String,
+    pub private_by_default: bool,
+    pub tasks: Vec<TaskItem>,
+    pub notes: Vec<Note>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SearchHit {
+    pub topic_id: String,
+    pub topic_title: String,
+    pub note_id: String,
+    pub title: String,
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AiConnection {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub color: String,
+    pub enabled: bool,
+    pub description: String,
+    pub allowed_topics: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AppSource {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub color: String,
+    pub enabled: bool,
+    pub status: String,
+    pub description: String,
+    pub plugin_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DeviceNode {
+    pub id: String,
+    pub name: String,
+    pub subtitle: String,
+    pub icon: String,
+    pub enabled: bool,
+    pub status: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SyncStatus {
+    pub is_git_repo: bool,
+    pub remote_url: Option<String>,
+    pub branch: String,
+    pub last_commit: Option<String>,
+    pub dirty_files: usize,
+    pub synced: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VaultSettings {
+    pub ai_connections: Vec<AiConnection>,
+    pub app_sources: Vec<AppSource>,
+    pub devices: Vec<DeviceNode>,
+    pub touch_id_secrets: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VaultSnapshot {
+    pub vault_path: String,
+    pub topics: Vec<Topic>,
+    pub settings: VaultSettings,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PluginImportItem {
+    pub topic_id: String,
+    pub title: String,
+    pub body: String,
+    pub source_label: String,
+    #[serde(default)]
+    pub tasks: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PluginOutput {
+    pub plugin_id: String,
+    pub items: Vec<PluginImportItem>,
+}

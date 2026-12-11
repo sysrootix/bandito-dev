@@ -1,0 +1,22 @@
+# Rust
+/target
+Cargo.lock.bak
+**/*.rs.bk
+
+# Node / pnpm / Vite
+node_modules/
+dist/
+.vite/
+*.log
+.DS_Store
+
+# Tauri
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+
+# Local vaults & secrets (never commit user data)
+.kora/
+*.age
+*.key
+.env
+.env.*
