@@ -10,7 +10,7 @@ mod sync;
 pub mod client;
 
 use axum::{
-    extract::{rejection::JsonRejection, DefaultBodyLimit, FromRequest, Request, State},
+    extract::{rejection::JsonRejection, DefaultBodyLimit, FromRequest, RawQuery, Request, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{from_fn_with_state, Next},
     response::{Html, IntoResponse, Response},
@@ -220,20 +220,64 @@ fn router_with_options(
             HeaderValue::from_static("no-store"),
         ));
     Ok(Router::new()
-        .route("/", get(|| async { Html(include_str!("../static/index.html")) }))
+        .route(
+            "/",
+            get(|State(app): State<App>, headers: HeaderMap, RawQuery(query): RawQuery| async move {
+                admin::record_page_view(&app, "/", &headers, query.as_deref()).await;
+                Html(include_str!("../static/index.html"))
+            }),
+        )
         .route("/admin", get(admin::page))
         .route("/download", get(download_latest))
-        .route("/llms.txt", get(|| async {
-            ([(header::CONTENT_TYPE, "text/markdown; charset=utf-8")], include_str!("../static/llms.txt"))
-        }))
-        .route("/llms-full.txt", get(|| async {
-            ([(header::CONTENT_TYPE, "text/markdown; charset=utf-8")], include_str!("../static/llms-full.txt"))
-        }))
+        .route(
+            "/llms.txt",
+            get(|State(app): State<App>, headers: HeaderMap, RawQuery(query): RawQuery| async move {
+                admin::record_page_view(&app, "/llms.txt", &headers, query.as_deref()).await;
+                (
+                    [(header::CONTENT_TYPE, "text/markdown; charset=utf-8")],
+                    include_str!("../static/llms.txt"),
+                )
+            }),
+        )
+        .route(
+            "/llms-full.txt",
+            get(|State(app): State<App>, headers: HeaderMap, RawQuery(query): RawQuery| async move {
+                admin::record_page_view(&app, "/llms-full.txt", &headers, query.as_deref()).await;
+                (
+                    [(header::CONTENT_TYPE, "text/markdown; charset=utf-8")],
+                    include_str!("../static/llms-full.txt"),
+                )
+            }),
+        )
         .route("/robots.txt", get(|| async {
             ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], include_str!("../static/robots.txt"))
         }))
-        .route("/policy", get(|| async { Html(include_str!("../static/policy.html")) }))
-        .route("/service", get(|| async { Html(include_str!("../static/service.html")) }))
+        .route("/sitemap.xml", get(|| async {
+            ([(header::CONTENT_TYPE, "application/xml; charset=utf-8")], include_str!("../static/sitemap.xml"))
+        }))
+        .route("/og-image.jpg", get(|| async {
+            (
+                [
+                    (header::CONTENT_TYPE, "image/jpeg"),
+                    (header::CACHE_CONTROL, "public, max-age=86400"),
+                ],
+                include_bytes!("../static/og-image.jpg").as_slice(),
+            )
+        }))
+        .route(
+            "/policy",
+            get(|State(app): State<App>, headers: HeaderMap, RawQuery(query): RawQuery| async move {
+                admin::record_page_view(&app, "/policy", &headers, query.as_deref()).await;
+                Html(include_str!("../static/policy.html"))
+            }),
+        )
+        .route(
+            "/service",
+            get(|State(app): State<App>, headers: HeaderMap, RawQuery(query): RawQuery| async move {
+                admin::record_page_view(&app, "/service", &headers, query.as_deref()).await;
+                Html(include_str!("../static/service.html"))
+            }),
+        )
         .route("/legal.css", get(|| async {
             ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], include_str!("../static/legal.css"))
         }))
