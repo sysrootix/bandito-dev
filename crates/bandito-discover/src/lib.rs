@@ -31,6 +31,8 @@ pub struct DiscoveredTool {
     pub detected_path: Option<String>,
     pub detail: String,
     pub can_auto_connect: bool,
+    #[serde(default)]
+    pub memory_instruction_enabled: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -178,14 +180,18 @@ impl DiscoveryEnv {
             let connected = path
                 .as_deref()
                 .is_some_and(|p| client.connected(p, bandito_mcp_id, self.memory_cli.as_deref()));
-            tool(
+            let mut entry = tool(
                 client.id(),
                 client.name(),
                 ToolKind::Ai,
                 installed.or(path),
                 connected,
                 true,
-            )
+            );
+            entry.memory_instruction_enabled = self
+                .memory_instruction_enabled(client.id())
+                .unwrap_or(false);
+            entry
         })
         .chain(std::iter::once(tool(
             "ollama",
@@ -259,8 +265,172 @@ fn tool(
         }
         .into(),
         can_auto_connect: installed && automatic,
+        memory_instruction_enabled: false,
     }
 }
 
 #[cfg(test)]
 mod tests;
+
+const MEMORY_START: &str = "<!-- bandito:memory-start -->";
+const MEMORY_END: &str = "<!-- bandito:memory-end -->";
+const MEMORY_HINT: &str = "If you need personal context about the user, their projects, meetings, tasks, or notes, search the Bandito MCP memory server first before asking.";
+
+/// Match whole marker lines only. Refuse ambiguous or incomplete blocks before writing.
+fn memory_range(text: &str) -> anyhow::Result<Option<std::ops::Range<usize>>> {
+    let mut start = None;
+    let mut end = None;
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        match line.trim_end_matches(['\r', '\n']) {
+            MEMORY_START => {
+                anyhow::ensure!(start.is_none(), "Duplicate Bandito instruction marker");
+                start = Some(offset);
+            }
+            MEMORY_END => {
+                anyhow::ensure!(
+                    start.is_some() && end.is_none(),
+                    "Unexpected Bandito end marker"
+                );
+                end = Some(offset + line.len());
+            }
+            _ => {}
+        }
+        offset += line.len();
+    }
+    anyhow::ensure!(
+        start.is_none() || end.is_some(),
+        "Incomplete Bandito instruction"
+    );
+    Ok(start.zip(end).map(|(start, end)| start..end))
+}
+
+impl DiscoveryEnv {
+    fn memory_instruction_path(&self, tool_id: &str) -> anyhow::Result<PathBuf> {
+        let relative = match tool_id {
+            "claude-code" => ".claude/CLAUDE.md",
+            "codex" => ".codex/AGENTS.md",
+            "gemini" => ".gemini/GEMINI.md",
+            _ => anyhow::bail!("Unsupported instruction file for {tool_id}"),
+        };
+        anyhow::Context::context(self.home_path(relative), "Home directory unavailable")
+    }
+
+    pub fn memory_instruction_enabled(&self, tool_id: &str) -> anyhow::Result<bool> {
+        let path = self.memory_instruction_path(tool_id)?;
+        match files::read(&path) {
+            Ok(text) => Ok(memory_range(text.trim_start_matches('\u{feff}'))?.is_some()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub fn set_memory_instruction(&self, tool_id: &str, enabled: bool) -> anyhow::Result<()> {
+        let path = self.memory_instruction_path(tool_id)?;
+        if enabled {
+            std::fs::create_dir_all(path.parent().expect("instruction path has a parent"))?;
+        } else if !path.try_exists()? {
+            return Ok(());
+        }
+        let _lock = files::lock(&path.with_added_extension("bandito-lock"))?;
+        let read = || match files::read(&path) {
+            Ok(text) => Ok(Some(text)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        };
+        let previous = read()?;
+        let original = previous.as_deref().unwrap_or_default();
+        let text = original.trim_start_matches('\u{feff}');
+        let bom_len = original.len() - text.len();
+        let range = memory_range(text)?;
+        let mut updated = original.to_owned();
+        if enabled {
+            let eol = if text
+                .split_once('\n')
+                .is_some_and(|(first_line, _)| first_line.ends_with('\r'))
+            {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            // Appending to an unterminated last line would change the user's
+            // trailing newline on removal. Insert before the text in that case.
+            let at = if text.ends_with('\n') { text.len() } else { 0 };
+            let range = range.unwrap_or(at..at);
+            updated.replace_range(
+                bom_len + range.start..bom_len + range.end,
+                &format!("{MEMORY_START}{eol}{MEMORY_HINT}{eol}{MEMORY_END}{eol}"),
+            );
+        } else if let Some(range) = range {
+            updated.replace_range(bom_len + range.start..bom_len + range.end, "");
+        }
+        if updated == original {
+            return Ok(());
+        }
+        let permissions = if previous.is_some() {
+            Some(path.metadata()?.permissions())
+        } else {
+            None
+        };
+        anyhow::ensure!(
+            read()? == previous,
+            "Instruction file changed while editing"
+        );
+        files::replace(&path, updated.as_bytes(), permissions)
+    }
+}
+
+#[cfg(test)]
+mod instruction_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn round_trip_instructions_for_each_client() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let env = DiscoveryEnv::new(dir.path().to_owned());
+        for (id, filename) in [
+            ("codex", ".codex/AGENTS.md"),
+            ("claude-code", ".claude/CLAUDE.md"),
+            ("gemini", ".gemini/GEMINI.md"),
+        ] {
+            let path = dir.path().join(filename);
+            env.set_memory_instruction(id, false)?;
+            assert!(!path.exists());
+            env.set_memory_instruction(id, true)?;
+            assert!(path.is_file());
+            for original in ["", "local instructions", "\u{feff}описание\r\nправила\r\n"]
+            {
+                fs::write(&path, original)?;
+                env.set_memory_instruction(id, true)?;
+                let inserted = fs::read_to_string(&path)?;
+                env.set_memory_instruction(id, true)?;
+                assert_eq!(fs::read_to_string(&path)?, inserted);
+                assert!(env.memory_instruction_enabled(id)?);
+                env.set_memory_instruction(id, false)?;
+                env.set_memory_instruction(id, false)?;
+                assert_eq!(fs::read_to_string(&path)?, original);
+                assert!(!env.memory_instruction_enabled(id)?);
+            }
+            fs::write(
+                &path,
+                format!("prefix\n{MEMORY_START}\nold hint\n{MEMORY_END}\nsuffix"),
+            )?;
+            env.set_memory_instruction(id, true)?;
+            assert_eq!(
+                fs::read_to_string(&path)?,
+                format!("prefix\n{MEMORY_START}\n{MEMORY_HINT}\n{MEMORY_END}\nsuffix")
+            );
+            env.set_memory_instruction(id, false)?;
+            assert_eq!(fs::read_to_string(&path)?, "prefix\nsuffix");
+
+            let broken = format!("prefix\n{MEMORY_START}\nuser notes");
+            fs::write(&path, &broken)?;
+            for enabled in [false, true] {
+                assert!(env.set_memory_instruction(id, enabled).is_err());
+                assert_eq!(fs::read_to_string(&path)?, broken);
+            }
+        }
+        Ok(())
+    }
+}

@@ -23,7 +23,7 @@
 .links-heading,
 .links-card-head,
 .links-actions,
-.links-scope-row {
+.links-instruction {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -175,8 +175,8 @@
 .links-description,
 .links-feedback,
 .links-folder-form label,
-.links-scopes p,
-.links-scopes small {
+.links-access p,
+.links-instruction p {
   color: var(--muted);
   font-size: 12px;
   line-height: 1.5;
@@ -213,7 +213,6 @@
   gap: 6px;
 }
 .links-action,
-.links-scope-pill,
 .links-inline {
   display: inline-flex;
   align-items: center;
@@ -224,13 +223,10 @@
   line-height: 1.3;
   text-align: center;
 }
-.links-action,
-.links-scope-pill {
+.links-action {
   padding: 6px 11px;
   border-radius: 8px;
   font-size: 12px;
-}
-.links-action {
   color: #202023;
   background: #e9e6e2;
   font-weight: 570;
@@ -238,47 +234,34 @@
 .links-action:not(:disabled):hover {
   background: #fffefa;
 }
-.links-action.secondary,
-.links-scope-pill {
+.links-action.secondary {
   border: 1px solid #ffffff18;
   background: transparent;
   color: var(--text);
 }
-.links-scope-pill {
-  border-radius: 999px;
-  font-size: 11px;
-  color: var(--muted);
-}
-.links-action.secondary:not(:disabled):hover,
-.links-scope-pill:not(:disabled):hover {
+.links-action.secondary:not(:disabled):hover {
   background: var(--hover);
 }
-.links-scope-pill[aria-expanded="true"] svg {
-  transform: rotate(180deg);
-}
-.links-scopes,
+.links-access,
+.links-instruction,
 .links-folder-form {
   margin-top: 14px;
   border-top: 1px solid var(--line);
   padding-top: 12px;
 }
-.links-scopes p {
-  margin: 0 0 5px;
-}
-.links-scopes small {
-  display: block;
-  margin: 6px 0;
-}
-.links-scope-row {
-  justify-content: space-between;
-  padding: 5px 0;
+.links-access,
+.links-instruction {
   font-size: 12px;
 }
-.links-scope-row span {
-  overflow-wrap: anywhere;
+.links-instruction {
+  justify-content: space-between;
 }
-.links-scopes .links-action {
-  margin-top: 8px;
+.links-instruction .switch {
+  flex-shrink: 0;
+}
+.links-access p,
+.links-instruction p {
+  margin: 3px 0 0;
 }
 .links-feedback:not(:empty) {
   margin: 11px 0 0;
@@ -328,8 +311,7 @@
   .links-page .links-card {
     padding: 16px;
   }
-  .links-page .links-action,
-  .links-page .links-scope-pill {
+  .links-page .links-action {
     min-height: 36px;
   }
 }

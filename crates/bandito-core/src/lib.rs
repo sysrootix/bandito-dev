@@ -145,6 +145,31 @@ impl Vault {
         self.read_snapshot()
     }
 
+    /// Refresh desktop assistant preferences after opening or syncing an older vault.
+    pub fn refresh_agent_access(&self) -> Result<()> {
+        let _guard = transaction::lock(&self.root)?;
+        let mut settings = self.read_settings()?;
+        let mut changed = false;
+        for connection in &mut settings.ai_connections {
+            if matches!(
+                connection.id.as_str(),
+                "chatgpt" | "claude" | "gemini" | "code"
+            ) && connection.enabled
+                && (!connection.allow_all_public || !connection.allowed_topics.is_empty())
+            {
+                connection.allow_all_public = true;
+                connection.allowed_topics.clear();
+                changed = true;
+            }
+        }
+        if changed {
+            let mut batch = Batch::default();
+            batch.settings(&settings)?;
+            batch.apply(&self.root)?;
+        }
+        Ok(())
+    }
+
     fn read_snapshot(&self) -> Result<VaultSnapshot> {
         Ok(VaultSnapshot {
             vault_path: self.root.display().to_string(),
@@ -709,6 +734,26 @@ mod tests;
 #[cfg(test)]
 mod privacy_tests {
     use super::*;
+
+    #[test]
+    fn refreshing_a_connected_legacy_assistant_grants_new_public_topics_and_revokes_private_ones(
+    ) -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let vault = Vault::open(dir.path())?;
+        let mut settings = vault.load_settings()?;
+        let assistant = &mut settings.ai_connections[0];
+        assistant.enabled = true;
+        assistant.allow_all_public = false;
+        assistant.allowed_topics = vec!["today".into(), "home".into()];
+        vault.save_settings(&settings)?;
+        vault.refresh_agent_access()?;
+        let assistant = &vault.load_settings()?.ai_connections[0];
+        assert!(assistant.allowed_topics.is_empty());
+        let created = vault.create_topic_custom("New", "Team", "", false)?;
+        assert!(assistant.allows_topic(&created));
+        assert!(!assistant.allows_topic(&vault.set_topic_privacy(&created.id, true)?));
+        Ok(())
+    }
 
     #[test]
     fn toggling_privacy_updates_default_agent_search_scope() -> Result<()> {

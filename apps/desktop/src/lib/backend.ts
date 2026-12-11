@@ -76,6 +76,11 @@ function topic(id: string) {
   if (!found) throw new Error("Тема не найдена");
   return found;
 }
+function setDemoMemoryInstruction(toolId: string, enabled: boolean) {
+  const tool = demoDiscovery.ai_tools.find((item) => item.id === toolId);
+  if (tool && ["codex", "claude-code", "gemini"].includes(toolId))
+    Object.assign(tool, { memory_instruction_enabled: enabled });
+}
 async function call<T>(
   command: string,
   args: Record<string, unknown>,
@@ -260,14 +265,22 @@ export const backend = {
     ),
   discover: () =>
     call<DiscoveryReport>("discover_environment", {}, () => demoDiscovery),
-  connectTool: (toolId: string, allowedTopics: string[] | null) =>
-    call<string>("connect_discovered_tool", { toolId, allowedTopics }, () =>
-      demoConnect(toolId, true),
-    ),
+  connectTool: (toolId: string) =>
+    call<string>("connect_discovered_tool", { toolId }, () => {
+      const message = demoConnect(toolId, true);
+      setDemoMemoryInstruction(toolId, true);
+      return message;
+    }),
   disconnectTool: (toolId: string) =>
-    call<string>("disconnect_discovered_tool", { toolId }, () =>
-      demoConnect(toolId, false),
-    ),
+    call<string>("disconnect_discovered_tool", { toolId }, () => {
+      const message = demoConnect(toolId, false);
+      setDemoMemoryInstruction(toolId, false);
+      return message;
+    }),
+  setMemoryInstruction: (toolId: string, enabled: boolean) =>
+    call<void>("set_memory_instruction", { toolId, enabled }, () => {
+      setDemoMemoryInstruction(toolId, enabled);
+    }),
   importGranola: (customDir?: string) =>
     call<GranolaImportReport>("import_granola_now", { customDir }, () =>
       demoImport(demo!, customDir),

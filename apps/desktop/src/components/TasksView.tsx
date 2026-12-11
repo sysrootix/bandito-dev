@@ -1,5 +1,11 @@
-import { useMemo, useState } from "react";
-import { marked, type Tokens } from "marked";
+import {
+  createElement,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import { marked, Renderer, type Tokens } from "marked";
 import { CheckCheck, ChevronRight, Trash2 } from "lucide-react";
 import { backend } from "../lib/backend";
 import type { Note, Topic } from "../lib/model";
@@ -12,21 +18,89 @@ import type { Act } from "./TopicView";
 import { IconButton, TopicIcon } from "./shared";
 import "./task-row.css";
 
-function noteTasks(note: Note) {
-  const tasks: (TaskPosition & { note: Note; text: string })[] = [];
-  if (!note.body.includes("[ ]")) return tasks;
-  const { tokens, positions } = lexNote(note.body);
-  marked.walkTokens(tokens, (token) => {
-    if (token.type !== "list_item" || !token.task || token.checked) return;
-    const position = positions.get(token as Tokens.ListItem);
-    if (position)
-      tasks.push({
+type TaskRow = {
+  key: string;
+  text: string;
+  done: boolean;
+  topic: Topic;
+} & ({ id: string } | ({ note: Note } & TaskPosition));
+
+function topicTasks(topic: Topic): TaskRow[] {
+  const rows: TaskRow[] = topic.tasks.map((task) => ({
+    ...task,
+    topic,
+    key: JSON.stringify([topic.id, task.id]),
+  }));
+  for (const note of topic.notes) {
+    if (!/\[[ xX]\]/.test(note.body)) continue;
+    const { tokens, positions } = lexNote(note.body);
+    marked.walkTokens(tokens, (token) => {
+      if (token.type !== "list_item" || !token.task) return;
+      const position = positions.get(token as Tokens.ListItem);
+      const text = token.text.split("\n", 1)[0].trim();
+      if (!position || !text) return;
+      rows.push({
         ...position,
+        topic,
         note,
-        text: token.text.split("\n", 1)[0] || "Пункт без названия",
+        text,
+        done: Boolean(token.checked),
+        key: JSON.stringify([
+          topic.id,
+          note.id,
+          position.line,
+          position.column,
+          text,
+        ]),
       });
+    });
+  }
+  return rows;
+}
+
+const renderer = new Renderer();
+renderer.html = () => "";
+renderer.image = () => "";
+
+// Read an inert fragment and construct only the supported elements. No input
+// element, event attribute or unchecked URL is mounted in the webview.
+function inlineNodes(parent: ParentNode): ReactNode[] {
+  return Array.from(parent.childNodes, (node, index) => {
+    if (node.nodeType === Node.TEXT_NODE) return node.textContent;
+    if (!(node instanceof Element)) return null;
+    const tag = node.localName;
+    const children = inlineNodes(node);
+    if (["strong", "em", "code", "del"].includes(tag))
+      return createElement(tag, { key: index }, children);
+    if (tag === "a") {
+      const href = node.getAttribute("href") ?? "";
+      if (!/^https?:\/\//i.test(href) || /[\s\\]/u.test(href)) return children;
+      try {
+        const url = new URL(href);
+        return (
+          <a
+            key={index}
+            href={url.href}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {children}
+          </a>
+        );
+      } catch {
+        return children;
+      }
+    }
+    return children;
   });
-  return tasks;
+}
+
+function TaskText({ text }: { text: string }) {
+  return useMemo(() => {
+    const template = document.createElement("template");
+    template.innerHTML = marked.parseInline(text, { async: false, renderer });
+    return <span className="task-inline">{inlineNodes(template.content)}</span>;
+  }, [text]);
 }
 
 export function TasksView({
@@ -41,19 +115,111 @@ export function TasksView({
   busy: boolean;
 }) {
   const [notesOnly, setNotesOnly] = useState(false);
-  const [pending, setPending] = useState("");
+  const [showCompleted, setShowCompleted] = useState(false);
+  const [lastCompleted, setLastCompleted] = useState("");
   const groups = useMemo(
-    () =>
-      topics.map((topic) => ({
-        topic,
-        tasks: topic.tasks.filter((task) => !task.done),
-        checklist: topic.notes.flatMap(noteTasks),
-      })),
+    () => topics.map((topic) => ({ topic, rows: topicTasks(topic) })),
     [topics],
   );
-  const visible = groups.filter(
-    ({ tasks, checklist }) => (!notesOnly && tasks.length) || checklist.length,
+  const all = groups.flatMap(({ rows }) => rows);
+  const completed = all.filter(
+    (row) => row.done && (!notesOnly || "note" in row),
   );
+  const undo = all.find((row) => row.key === lastCompleted && row.done);
+
+  async function toggle(row: TaskRow) {
+    const saved = await act(() =>
+      "id" in row
+        ? backend.toggleTask(row.topic.id, row.id)
+        : backend.updateNote(
+            row.topic.id,
+            row.note.id,
+            toggleMarkdownTask(row.note.body, row.line, !row.done, row.column),
+          ),
+    );
+    if (!saved) return;
+    if (!row.done) setLastCompleted(row.key);
+    else setLastCompleted((key) => (key === row.key ? "" : key));
+  }
+
+  useEffect(() => {
+    if (!lastCompleted) return;
+    const timer = window.setTimeout(() => setLastCompleted(""), 8000);
+    return () => window.clearTimeout(timer);
+  }, [lastCompleted]);
+
+  useEffect(() => {
+    if (!undo || busy) return;
+    function onUndo(event: KeyboardEvent) {
+      if (
+        event.defaultPrevented ||
+        event.repeat ||
+        event.altKey ||
+        event.shiftKey ||
+        !(event.metaKey || event.ctrlKey) ||
+        event.key.toLowerCase() !== "z"
+      )
+        return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest(
+          "input:not([type=checkbox]), textarea, [contenteditable=true], [role=dialog]",
+        )
+      )
+        return;
+      event.preventDefault();
+      void toggle(undo!);
+    }
+    window.addEventListener("keydown", onUndo);
+    return () => window.removeEventListener("keydown", onUndo);
+  }, [undo, busy, act]);
+
+  const renderRow = (row: TaskRow) => (
+    <div className="task-row" key={row.key}>
+      <label className={"task task-label" + (row.done ? " done" : "")}>
+        <input
+          type="checkbox"
+          checked={row.done}
+          disabled={busy}
+          onChange={() => void toggle(row)}
+        />
+        <TaskText text={row.text} />
+      </label>
+      {"note" in row ? (
+        <button
+          type="button"
+          className="pill"
+          onClick={() => open(row.topic.id, row.note.id)}
+        >
+          {row.note.title}
+        </button>
+      ) : row.done ? (
+        <button
+          type="button"
+          className="pill"
+          onClick={() => open(row.topic.id)}
+        >
+          {row.topic.title}
+        </button>
+      ) : (
+        <IconButton
+          label={"Удалить задачу «" + row.text + "»"}
+          disabled={busy}
+          onClick={() =>
+            void act(() => backend.deleteTask(row.topic.id, row.id))
+          }
+        >
+          <Trash2 size={15} />
+        </IconButton>
+      )}
+    </div>
+  );
+  const visible = groups
+    .map(({ topic, rows }) => ({
+      topic,
+      rows: rows.filter((row) => !row.done && (!notesOnly || "note" in row)),
+    }))
+    .filter(({ rows }) => rows.length);
   return (
     <div className="page topic-page open-tasks">
       <h1>Открытые задачи</h1>
@@ -71,79 +237,40 @@ export function TasksView({
           {notesOnly ? "В заметках нет открытых задач" : "Все задачи выполнены"}
         </p>
       )}
-      {visible.map(({ topic, tasks, checklist }) => (
+      {visible.map(({ topic, rows }) => (
         <section key={topic.id}>
           <button className="task-group-link" onClick={() => open(topic.id)}>
             <TopicIcon topic={topic} />
             {topic.title}
             <ChevronRight size={14} />
           </button>
-          {!notesOnly &&
-            tasks.map((task) => (
-              <div className="task-row" key={task.id}>
-                <button
-                  className="task"
-                  role="checkbox"
-                  aria-checked={false}
-                  disabled={busy}
-                  onClick={() =>
-                    void act(() => backend.toggleTask(topic.id, task.id))
-                  }
-                >
-                  <i />
-                  {task.text}
-                </button>
-                <IconButton
-                  label={"Удалить задачу «" + task.text + "»"}
-                  disabled={busy}
-                  onClick={() =>
-                    void act(() => backend.deleteTask(topic.id, task.id))
-                  }
-                >
-                  <Trash2 size={15} />
-                </IconButton>
-              </div>
-            ))}
-          {checklist.map(({ note, line, column, text }) => {
-            const key = [topic.id, note.id, line, column].join(":");
-            if (key === pending) return null;
-            return (
-              <div className="task-row" key={key}>
-                <button
-                  className="task"
-                  role="checkbox"
-                  aria-checked={false}
-                  disabled={busy || !!pending}
-                  onClick={async () => {
-                    setPending(key);
-                    try {
-                      await act(() =>
-                        backend.updateNote(
-                          topic.id,
-                          note.id,
-                          toggleMarkdownTask(note.body, line, true, column),
-                        ),
-                      );
-                    } finally {
-                      setPending("");
-                    }
-                  }}
-                >
-                  <i />
-                  {text}
-                </button>
-                <button
-                  type="button"
-                  className="pill"
-                  onClick={() => open(topic.id, note.id)}
-                >
-                  {note.title}
-                </button>
-              </div>
-            );
-          })}
+          {rows.map(renderRow)}
         </section>
       ))}
+      {!!completed.length && (
+        <details
+          className="completed-tasks"
+          open={showCompleted}
+          onToggle={(event) => setShowCompleted(event.currentTarget.open)}
+        >
+          <summary>
+            Выполненные <span>{completed.length}</span>
+          </summary>
+          {showCompleted && completed.map(renderRow)}
+        </details>
+      )}
+      {undo && (
+        <div className="task-undo">
+          <span role="status">Задача выполнена</span>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void toggle(undo)}
+          >
+            Отменить
+          </button>
+        </div>
+      )}
     </div>
   );
 }

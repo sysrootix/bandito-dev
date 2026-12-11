@@ -234,7 +234,7 @@ fn has_server(id: &str, text: &str, key: &str, command: &str, args: &[&str]) -> 
 }
 
 #[test]
-fn migrates_old_keys_and_cli_without_changing_scope_or_options() -> Result<()> {
+fn migrates_old_keys_and_topic_scopes_preserving_vault_and_options() -> Result<()> {
     let binary = "/new install/bandito";
     for (id, file) in CLIENTS {
         for (key, command, args) in [
@@ -259,12 +259,11 @@ fn migrates_old_keys_and_cli_without_changing_scope_or_options() -> Result<()> {
                 .any(|t| t.connected));
             f.env.migrate_mcp_configs(binary)?;
             let updated = fs::read_to_string(&path)?;
-            let expected_binary = if command == "/custom/bandito" {
-                command
-            } else {
-                binary
-            };
-            assert!(has_server(id, &updated, "bandito", expected_binary, args)?);
+            let expected_args = &args[..args
+                .iter()
+                .position(|arg| arg.starts_with("--topics"))
+                .unwrap_or(args.len())];
+            assert!(has_server(id, &updated, "bandito", binary, expected_args)?);
             assert!(has_server(id, &updated, "other", "other", &["mcp"])?);
             assert!(!updated.contains("kora"));
             assert!(f
@@ -292,7 +291,6 @@ fn migrates_old_keys_and_cli_without_changing_scope_or_options() -> Result<()> {
 fn migration_preserves_conflicts_and_removes_equivalent_duplicates() -> Result<()> {
     let args = &["mcp", "--topics", "work"][..];
     for (id, file) in CLIENTS {
-        let f = Fixture::new()?;
         for (old_command, old_args, new_command) in [
             (
                 "kora",
@@ -303,6 +301,7 @@ fn migration_preserves_conflicts_and_removes_equivalent_duplicates() -> Result<(
             ("kora", args, "other"),
             ("kora", &["--vault", "mcp", "status"], "/custom/bandito"),
         ] {
+            let f = Fixture::new()?;
             let original = client_config(
                 id,
                 &[
@@ -312,10 +311,16 @@ fn migration_preserves_conflicts_and_removes_equivalent_duplicates() -> Result<(
             );
             let path = f.file(file, &original)?;
             f.env.migrate_mcp_configs("bandito")?;
-            assert_eq!(fs::read_to_string(&path)?, original);
-            assert!(!path.with_added_extension("bak").exists());
-            assert!(!path.with_added_extension("bandito-lock").exists());
+            let updated = fs::read_to_string(&path)?;
+            if old_command == "other" || old_args.first() == Some(&"--vault") {
+                assert!(has_server(id, &updated, "kora", old_command, old_args)?);
+                assert!(has_server(id, &updated, "bandito", "bandito", &["mcp"])?);
+            } else {
+                assert_eq!(updated, original);
+                assert!(!path.with_added_extension("bak").exists());
+            }
         }
+        let f = Fixture::new()?;
         let original = client_config(
             id,
             &[("kora", "kora", args), ("bandito", "/custom/bandito", args)],
@@ -323,13 +328,7 @@ fn migration_preserves_conflicts_and_removes_equivalent_duplicates() -> Result<(
         let path = f.file(file, &original)?;
         f.env.migrate_mcp_configs("bandito")?;
         let updated = fs::read_to_string(&path)?;
-        assert!(has_server(
-            id,
-            &updated,
-            "bandito",
-            "/custom/bandito",
-            args
-        )?);
+        assert!(has_server(id, &updated, "bandito", "bandito", &["mcp"])?);
         assert!(!updated.contains("kora"));
         f.env.migrate_mcp_configs("bandito")?;
         assert_eq!(
@@ -696,5 +695,47 @@ fn zero_import_limit_defaults_to_ten_and_existing_titles_are_skipped() -> Result
         ),
         (10, 0, 0)
     );
+    Ok(())
+}
+
+#[test]
+fn desktop_connections_use_dynamic_public_scope_and_refresh_preserves_hint_preference() -> Result<()>
+{
+    let f = Fixture::new()?;
+    let binary = "/app/bandito";
+    let vault = Path::new("/vault");
+    for (id, filename) in CLIENTS {
+        let path = f.file(
+            filename,
+            &client_config(
+                id,
+                &[(
+                    "bandito",
+                    binary,
+                    &["--vault", "/vault", "mcp", "--topics", "a,b"],
+                )],
+            ),
+        )?;
+        f.env.refresh_mcp_configs(None)?;
+        assert!(has_server(
+            id,
+            &fs::read_to_string(&path)?,
+            "bandito",
+            binary,
+            &["--vault", "/vault", "mcp"]
+        )?);
+        f.env.connect_agent(id, binary, vault)?;
+        if id != "cursor" {
+            assert!(f.env.memory_instruction_enabled(id)?);
+            f.env.set_memory_instruction(id, false)?;
+            f.env.migrate_mcp_configs(binary)?;
+            assert!(!f.env.memory_instruction_enabled(id)?);
+            f.env.set_memory_instruction(id, true)?;
+        }
+        f.env.disconnect_agent(id)?;
+        if id != "cursor" {
+            assert!(!f.env.memory_instruction_enabled(id)?);
+        }
+    }
     Ok(())
 }

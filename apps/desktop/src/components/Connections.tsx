@@ -1,7 +1,6 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRight,
-  ChevronDown,
   FolderTree,
   LoaderCircle,
   Plus,
@@ -113,7 +112,6 @@ type Run = (id: string, work: () => Promise<void>) => Promise<void>;
 function ProviderCard({
   provider,
   tool,
-  topics,
   settings,
   save,
   disabled,
@@ -124,8 +122,7 @@ function ProviderCard({
   onAssistantChange,
 }: Pick<SettingsProps, "settings" | "save"> & {
   provider: Provider;
-  tool?: DiscoveredTool;
-  topics: Topic[];
+  tool?: DiscoveredTool & { memory_instruction_enabled?: boolean };
   disabled: boolean;
   pending: boolean;
   run: Run;
@@ -133,31 +130,15 @@ function ProviderCard({
   report: (message: string) => void;
   onAssistantChange: (provider: Assistant, connected: boolean) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const [info, setInfo] = useState(false);
-  const region = useId();
-  const [draft, setDraft] = useState<string[] | null>(null);
   const prefs = settings.ai_connections.find(
     (ai) => ai.id === provider.settingsId,
   );
-  const [manualDraft, setManualDraft] = useState<boolean | null>(null);
   const unsupported = provider.id === "ollama";
-  const eligible = topics.filter((topic) => !topic.private_by_default);
-  const savedManual = unsupported || (!!prefs && !prefs.allow_all_public);
-  const manual = manualDraft ?? savedManual;
-  const saved = eligible
-    .filter((topic) => !savedManual || prefs?.allowed_topics.includes(topic.id))
-    .map((topic) => topic.id);
-  const selected = unsupported ? [] : (draft ?? saved);
-  const chosenScope = manual ? selected : null;
-  const savedScope = savedManual ? saved : null;
-  const scopeLabel = manual
-    ? count(selected.length, "тема", "темы", "тем")
-    : "все открытые темы";
   const connected = !!tool?.connected;
   const ready =
     provider.assistant && (connected || (tool?.installed && prefs?.enabled));
-  const persist = (enabled: boolean, allowed: string[] | null) => {
+  const persist = (enabled: boolean) => {
     const next: AiConnection = {
       id: provider.settingsId,
       name: provider.name,
@@ -166,8 +147,8 @@ function ProviderCard({
       color: "",
       ...prefs,
       enabled,
-      allow_all_public: allowed === null,
-      allowed_topics: allowed ?? [],
+      allow_all_public: true,
+      allowed_topics: [],
     };
     return save({
       ...settings,
@@ -177,12 +158,12 @@ function ProviderCard({
     });
   };
 
-  const apply = (enable: boolean, allowed: string[] | null) =>
+  const apply = (enable: boolean) =>
     run(provider.id, async () => {
       // Persist the matching chat scopes before editing the external client's access.
-      if (!(await persist(enable, allowed))) return;
+      if (!(await persist(enable))) return;
       try {
-        if (enable) await backend.connectTool(provider.id, allowed);
+        if (enable) await backend.connectTool(provider.id);
         else await backend.disconnectTool(provider.id);
       } catch (error) {
         if (!(await save(settings))) {
@@ -193,30 +174,11 @@ function ProviderCard({
         }
         throw error;
       }
-      setDraft(null);
-      setManualDraft(null);
-      setExpanded(false);
       if (provider.assistant) onAssistantChange(provider.assistant, enable);
       report(enable ? "Доступ настроен." : "Помощник отключён.");
       await refreshDiscovery();
     });
 
-  const editScope = () => {
-    if (connected) return apply(true, chosenScope);
-    return run(provider.id, async () => {
-      if (await persist(prefs?.enabled ?? false, chosenScope)) {
-        setExpanded(false);
-        setDraft(null);
-        setManualDraft(null);
-      }
-    });
-  };
-  const dirty =
-    manual !== savedManual ||
-    (manual &&
-      draft !== null &&
-      (selected.length !== saved.length ||
-        selected.some((id) => !saved.includes(id))));
   const possible = tool?.can_auto_connect || connected;
   return (
     <article className="links-card links-provider" data-brand={provider.id}>
@@ -235,13 +197,11 @@ function ProviderCard({
         {possible ? (
           <button
             className={"links-action" + (connected ? " secondary" : "")}
-            disabled={disabled || (!connected && manual && !selected.length)}
+            disabled={disabled}
             aria-label={
               (connected ? "Отключить " : "Подключить ") + provider.name
             }
-            onClick={() =>
-              apply(!connected, connected ? savedScope : chosenScope)
-            }
+            onClick={() => apply(!connected)}
           >
             {pending && <LoaderCircle size={13} className="links-spin" />}
             {connected ? "Отключить" : "Подключить"}
@@ -254,74 +214,37 @@ function ProviderCard({
             О подключении
           </button>
         )}
-        <button
-          className="links-scope-pill"
-          aria-expanded={expanded}
-          aria-controls={region}
-          aria-label={provider.name + ". Доступ: " + scopeLabel}
-          onClick={() => {
-            setExpanded(!expanded);
-            setDraft(null);
-            setManualDraft(null);
-          }}
-          disabled={disabled}
-        >
-          Доступ: {scopeLabel}
-          <ChevronDown size={12} />
-        </button>
       </div>
-      {expanded && unsupported && (
-        <div className="links-scopes" id={region}>
+      <div className="links-access">
+        {unsupported ? (
           <p>У Ollama пока нет доступа к темам памяти.</p>
-        </div>
-      )}
-      {expanded && !unsupported && (
-        <div className="links-scopes" id={region}>
-          <div className="links-scope-row">
-            <span>Выбрать темы вручную</span>
-            <Toggle
-              label={"Выбрать темы вручную · " + provider.name}
-              checked={manual}
-              disabled={disabled}
-              onChange={() => setManualDraft(!manual)}
-            />
+        ) : (
+          <>
+            <span>Доступ ко всем открытым темам</span>
+            <p>Приватные папки с замочком скрыты автоматически</p>
+          </>
+        )}
+      </div>
+      {connected && provider.assistant && (
+        <div className="links-instruction">
+          <div>
+            <span>Подсказка для новых чатов</span>
+            <p>Автоматически напоминать агенту искать контекст в Bandito</p>
           </div>
-          {!manual && (
-            <p>Помощнику доступны все открытые темы, включая новые.</p>
-          )}
-          {manual &&
-            eligible.map((topic) => (
-              <div className="links-scope-row" key={topic.id}>
-                <span>{topic.title}</span>
-                <Toggle
-                  label={provider.name + " · " + topic.title}
-                  disabled={disabled}
-                  checked={selected.includes(topic.id)}
-                  onChange={() =>
-                    setDraft(
-                      selected.includes(topic.id)
-                        ? selected.filter((id) => id !== topic.id)
-                        : [...selected, topic.id],
-                    )
-                  }
-                />
-              </div>
-            ))}
-          {!eligible.length && (
-            <small>Добавьте тему с доступом для нейросетей.</small>
-          )}
-          {manual && !!eligible.length && !selected.length && (
-            <small>Для подключения нужна хотя бы одна тема.</small>
-          )}
-          {(dirty || (connected && provider.assistant && !prefs?.enabled)) && (
-            <button
-              className="links-action secondary"
-              disabled={disabled || (connected && manual && !selected.length)}
-              onClick={editScope}
-            >
-              Сохранить доступ
-            </button>
-          )}
+          <Toggle
+            label={"Подсказка для новых чатов · " + provider.name}
+            checked={!!tool?.memory_instruction_enabled}
+            disabled={disabled}
+            onChange={() =>
+              run(provider.id, async () => {
+                await backend.setMemoryInstruction(
+                  provider.id,
+                  !tool?.memory_instruction_enabled,
+                );
+                await refreshDiscovery();
+              })
+            }
+          />
         </div>
       )}
       {info && (
@@ -532,7 +455,7 @@ export function Connections({
     <div className="page links-page">
       <header className="links-header">
         <h1>Связи</h1>
-        <p>Выберите, кому доступны ваши темы и откуда пополнять память.</p>
+        <p>Подключите помощников и выберите, откуда пополнять память.</p>
       </header>
       <section data-tour="discovered-tools" aria-labelledby="links-providers">
         <div className="links-heading">
@@ -556,7 +479,6 @@ export function Connections({
               key={provider.id}
               provider={provider}
               tool={discovery?.ai_tools.find((tool) => tool.id === provider.id)}
-              topics={topics}
               settings={settings}
               save={save}
               report={report}
