@@ -1,0 +1,6 @@
+{
+  "id": "example-source",
+  "name": "Example Source",
+  "description": "Import a local text file as a note.",
+  "entry": ["node", "run.mjs"]
+}

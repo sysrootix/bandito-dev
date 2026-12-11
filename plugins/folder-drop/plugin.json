@@ -1,0 +1,6 @@
+{
+  "id": "folder-drop",
+  "name": "Folder Drop",
+  "description": "Import Markdown and text files from a local folder.",
+  "entry": ["node", "run.mjs"]
+}
