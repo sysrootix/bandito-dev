@@ -122,6 +122,23 @@ async fn create_topic_custom(
 }
 
 #[tauri::command]
+async fn set_topic_privacy(
+    state: State<'_, Shared>,
+    topic_id: String,
+    private_by_default: bool,
+) -> Result<Topic> {
+    with_services(state, move |s| {
+        s.vault
+            .set_topic_privacy(&topic_id, private_by_default)
+            .map_err(|_| {
+                "Не удалось изменить доступ к теме. Проверьте приватность родительской папки."
+                    .into()
+            })
+    })
+    .await
+}
+
+#[tauri::command]
 async fn apply_brain_structure(state: State<'_, Shared>) -> Result<Vec<Topic>> {
     with_services(state, |s| {
         s.vault
@@ -419,6 +436,7 @@ pub fn run() {
             get_snapshot,
             get_sync_status,
             create_note,
+            set_topic_privacy,
             create_topic_custom,
             apply_brain_structure,
             delete_note,

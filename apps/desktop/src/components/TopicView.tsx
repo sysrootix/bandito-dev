@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
+  LockKeyhole,
   Check,
   ChevronRight,
   Folder,
@@ -10,6 +11,7 @@ import {
   FileText,
   Trash2,
 } from "lucide-react";
+import { setTopicPrivacy } from "../lib/api";
 import { backend } from "../lib/backend";
 import { reservedTopicIds, type Note, type Topic } from "../lib/model";
 import type { FolderHierarchy } from "./folderHierarchy";
@@ -273,6 +275,25 @@ export function TopicView({
               <small>{ancestors[0]?.group ?? topic.group}</small>
               <h1>{topic.title}</h1>
             </div>
+            <button
+              className="pill"
+              type="button"
+              disabled={
+                busy || ancestors.some((parent) => parent.private_by_default)
+              }
+              onClick={() =>
+                void act(() =>
+                  setTopicPrivacy(topic.id, !topic.private_by_default),
+                )
+              }
+            >
+              <LockKeyhole size={14} />
+              {ancestors.some((parent) => parent.private_by_default)
+                ? "Приватная · Закрыта родительская папка"
+                : topic.private_by_default
+                  ? "Приватная · Открыть для AI"
+                  : "Сделать приватной"}
+            </button>
             {!reservedTopicIds.includes(topic.id) && (
               <DeleteButton
                 label={"тему «" + topic.title + "»"}
