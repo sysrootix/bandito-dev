@@ -23,6 +23,7 @@ import {
   type UsageReport,
 } from "../lib/usageData";
 import { formatLocaleTag, useI18n, type Locale } from "../lib/i18n";
+import { usePlatform } from "../lib/platform";
 import { BrandIcon } from "./BrandIcons";
 import { SelectDropdown } from "./SelectDropdown";
 import {
@@ -710,6 +711,7 @@ function Breakdown({ report }: { report: UsageReport }) {
 
 function About({ report }: { report: UsageReport }) {
   const { tr, locale } = useI18n();
+  const { isMac } = usePlatform();
   const fmt = formattersByLocale[locale];
   const rate = (n: number | null) =>
     n === null ? "—" : fmt.rateNumber.format(n);
@@ -730,10 +732,15 @@ function About({ report }: { report: UsageReport }) {
           <ChevronDown size={13} />
         </summary>
         <p>
-          {tr(
-            "Оценка рассчитана на этом Mac по локальным журналам Codex, Claude и Gemini. Она показывает, сколько стоила бы та же работа по обычным тарифам API. При подписке вы платите цену своего плана.",
-            "Estimated locally on this Mac from Codex, Claude, and Gemini logs. It shows what the same workload would cost at standard API rates. With a subscription, you only pay your plan price.",
-          )}
+          {isMac
+            ? tr(
+                "Оценка рассчитана на этом Mac по локальным журналам Codex, Claude и Gemini. Она показывает, сколько стоила бы та же работа по обычным тарифам API. При подписке вы платите цену своего плана.",
+                "Estimated locally on this Mac from Codex, Claude, and Gemini logs. It shows what the same workload would cost at standard API rates. With a subscription, you only pay your plan price.",
+              )
+            : tr(
+                "Оценка рассчитана на этом компьютере по локальным журналам Codex, Claude и Gemini. Она показывает, сколько стоила бы та же работа по обычным тарифам API. При подписке вы платите цену своего плана.",
+                "Estimated locally on this computer from Codex, Claude, and Gemini logs. It shows what the same workload would cost at standard API rates. With a subscription, you only pay your plan price.",
+              )}
         </p>
         <p>
           {tr(

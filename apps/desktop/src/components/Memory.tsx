@@ -21,6 +21,7 @@ import {
 import { backend, isDesktop } from "../lib/backend";
 import { APP_NAME } from "../config/brand";
 import { useI18n } from "../lib/i18n";
+import { usePlatform } from "../lib/platform";
 import { markJourneyFirstQuestion } from "../lib/onboardingJourney";
 import {
   scopedTopicIds,
@@ -168,6 +169,7 @@ export function Memory({
   const [busy, setBusy] = useState(false),
     [pending, setPending] = useState<Pending | null>(null);
   const [working, setWorking] = useState(false);
+  const { supportsDictation } = usePlatform();
   const [voice, setVoice] = useState<
     "idle" | "starting" | "listening" | "stopping"
   >("idle");
@@ -444,6 +446,7 @@ export function Memory({
     }
   }
   async function dictate() {
+    if (!supportsDictation) return;
     if (voiceState.current === "listening") return finishDictation();
     if (voiceState.current !== "idle" || sending.current) return;
     const generation = voiceGeneration.current;
@@ -641,18 +644,20 @@ export function Memory({
           >
             <Paperclip size={16} />
           </IconButton>
-          <IconButton
-            label={
-              voice === "listening"
-                ? t("memory.dictateStop")
-                : t("memory.dictateStart")
-            }
-            active={voice === "listening"}
-            disabled={locked || voice === "starting" || voice === "stopping"}
-            onClick={dictate}
-          >
-            <Mic size={16} />
-          </IconButton>
+          {supportsDictation && (
+            <IconButton
+              label={
+                voice === "listening"
+                  ? t("memory.dictateStop")
+                  : t("memory.dictateStart")
+              }
+              active={voice === "listening"}
+              disabled={locked || voice === "starting" || voice === "stopping"}
+              onClick={dictate}
+            >
+              <Mic size={16} />
+            </IconButton>
+          )}
           <input
             type="file"
             ref={file}

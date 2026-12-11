@@ -3,17 +3,13 @@ import { Bug, CheckCircle2, Lightbulb, Send } from "lucide-react";
 import { APP_NAME, APP_VERSION } from "../config/brand";
 import { backend } from "../lib/backend";
 import { tr as translatePair, useI18n, type Locale } from "../lib/i18n";
+import { getPlatform, platformOsLabel } from "../lib/platform";
 import { Modal } from "./shared";
 
 type FeedbackKind = "bug" | "idea";
 
 function detectOsLabel(): string {
-  if (typeof navigator === "undefined") return "macOS";
-  const ua = `${navigator.platform ?? ""} ${navigator.userAgent ?? ""}`;
-  if (/mac/i.test(ua)) return "macOS";
-  if (/win/i.test(ua)) return "Windows";
-  if (/linux/i.test(ua)) return "Linux";
-  return "Desktop";
+  return platformOsLabel(getPlatform().os);
 }
 
 function friendlyFeedbackError(cause: unknown, locale: Locale): string {

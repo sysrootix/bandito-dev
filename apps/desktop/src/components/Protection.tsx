@@ -16,6 +16,7 @@ import {
 import { APP_NAME } from "../config/brand";
 import { backend, isDesktop } from "../lib/backend";
 import { formatLocaleTag, useI18n } from "../lib/i18n";
+import { usePlatform } from "../lib/platform";
 import type {
   CloudSessionStatus,
   DiscoveryReport,
@@ -37,6 +38,7 @@ interface AccountProps {
 
 function CloudBackup({ busy, session, sync }: AccountProps) {
   const { tr, locale } = useI18n();
+  const { isMac } = usePlatform();
   const [error, setError] = useState("");
   const [resolving, setResolving] = useState<"" | "push" | "pull">("");
   const isConflict = error.includes("Копии памяти различаются");
@@ -137,10 +139,15 @@ function CloudBackup({ busy, session, sync }: AccountProps) {
               >
                 {resolving === "push"
                   ? tr("Отправляем…", "Uploading…")
-                  : tr(
-                      "Отправить копию с этого Mac",
-                      "Upload copy from this Mac",
-                    )}
+                  : isMac
+                    ? tr(
+                        "Отправить копию с этого Mac",
+                        "Upload copy from this Mac",
+                      )
+                    : tr(
+                        "Отправить копию с этого компьютера",
+                        "Upload copy from this computer",
+                      )}
               </button>
               <button
                 disabled={busy || !!resolving}
@@ -249,6 +256,7 @@ function GitBackup({
   report: Report;
 }) {
   const { tr } = useI18n();
+  const { isMac } = usePlatform();
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [githubAddress, setGithubAddress] = useState("");
   const [sshAddress, setSshAddress] = useState("");
@@ -942,10 +950,15 @@ function GitBackup({
             </span>
             <span>
               <strong>
-                {tr(
-                  "Проверить восстановление при потере Mac",
-                  "Verify recovery if your Mac is lost",
-                )}
+                {isMac
+                  ? tr(
+                      "Проверить восстановление при потере Mac",
+                      "Verify recovery if your Mac is lost",
+                    )
+                  : tr(
+                      "Проверить восстановление при потере компьютера",
+                      "Verify recovery if your computer is lost",
+                    )}
               </strong>
               <small>
                 {tr(
@@ -1036,6 +1049,7 @@ export function Protection({
   reload: () => Promise<void>;
 }) {
   const { tr } = useI18n();
+  const { supportsBiometrics } = usePlatform();
   const [secrets, setSecrets] = useState<SecretMeta[]>([]);
   const [pending, setPending] = useState(false);
   const secretLock = useRef(false);
@@ -1112,31 +1126,33 @@ export function Protection({
           </span>
           <h2>{tr("Приватность и пароли", "Privacy & passwords")}</h2>
         </div>
-        <div className="setting-row protection-biometric">
-          <span className="glyph">
-            <Fingerprint />
-          </span>
-          <div className="row-copy">
-            <strong>Touch ID</strong>
-            <small>
-              {tr(
-                "Подтверждать сохранение ключей отпечатком пальца",
-                "Confirm saving keys with your fingerprint",
-              )}
-            </small>
+        {supportsBiometrics && (
+          <div className="setting-row protection-biometric">
+            <span className="glyph">
+              <Fingerprint />
+            </span>
+            <div className="row-copy">
+              <strong>Touch ID</strong>
+              <small>
+                {tr(
+                  "Подтверждать сохранение ключей отпечатком пальца",
+                  "Confirm saving keys with your fingerprint",
+                )}
+              </small>
+            </div>
+            <Toggle
+              label="Touch ID"
+              checked={settings.touch_id_secrets}
+              disabled={busy}
+              onChange={() =>
+                save({
+                  ...settings,
+                  touch_id_secrets: !settings.touch_id_secrets,
+                })
+              }
+            />
           </div>
-          <Toggle
-            label="Touch ID"
-            checked={settings.touch_id_secrets}
-            disabled={busy}
-            onChange={() =>
-              save({
-                ...settings,
-                touch_id_secrets: !settings.touch_id_secrets,
-              })
-            }
-          />
-        </div>
+        )}
         <div className="protection-keys-heading">
           <h3>{tr("Сохранённые ключи", "Saved keys")}</h3>
           <button className="pill" onClick={() => setModal(true)}>

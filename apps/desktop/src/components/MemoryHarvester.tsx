@@ -13,6 +13,7 @@ import {
 import { backend } from "../lib/backend";
 import { useI18n, type Locale } from "../lib/i18n";
 import { markJourneyHarvested } from "../lib/onboardingJourney";
+import { usePlatform } from "../lib/platform";
 import type {
   ApprovedHarvestItem,
   HarvestCandidate,
@@ -192,6 +193,7 @@ export function MemoryHarvester({
   close,
 }: HarvestProps) {
   const { tr, locale } = useI18n();
+  const { isMac } = usePlatform();
   const [phase, setPhase] = useState<Phase>("sources");
   const [sources, setSources] = useState<HarvestSourceInfo[] | null>(null);
   const [sourceIds, setSourceIds] = useState<string[]>([]);
@@ -246,10 +248,15 @@ export function MemoryHarvester({
       runId: "",
       processed: 0,
       total: selection.count.matching,
-      label: tr(
-        "Ищем выбранные файлы на этом Mac…",
-        "Looking for selected files on this Mac…",
-      ),
+      label: isMac
+        ? tr(
+            "Ищем выбранные файлы на этом Mac…",
+            "Looking for selected files on this Mac…",
+          )
+        : tr(
+            "Ищем выбранные файлы на этом компьютере…",
+            "Looking for selected files on this computer…",
+          ),
     });
     analyzing.current = true;
     setError("");
@@ -353,7 +360,9 @@ export function MemoryHarvester({
   const title =
     phase === "review"
       ? tr("Проверить записи", "Review notes")
-      : tr("Собрать память с Mac", "Harvest memory from Mac");
+      : isMac
+        ? tr("Собрать память с Mac", "Harvest memory from Mac")
+        : tr("Собрать память с компьютера", "Harvest memory from computer");
   return (
     <Modal
       title={title}
@@ -364,7 +373,11 @@ export function MemoryHarvester({
       <div ref={body} className="harvest-body" tabIndex={-1}>
         {phase === "sources" && (
           <>
-            <h3>{tr("Чаты на этом Mac", "Chats on this Mac")}</h3>
+            <h3>
+              {isMac
+                ? tr("Чаты на этом Mac", "Chats on this Mac")
+                : tr("Чаты на этом компьютере", "Chats on this computer")}
+            </h3>
             {sources ? (
               <>
                 <div className="harvest-sources">
@@ -406,17 +419,30 @@ export function MemoryHarvester({
                 <HarvestFilterControls state={selection} />
                 {!sources.some((s) => s.available && s.sessionCount > 0) && (
                   <p className="harvest-muted">
-                    {tr(
-                      "Чаты пока не найдены. Начните разговор в Codex, Claude или Gemini на этом Mac.",
-                      "No chats found yet. Start a conversation in Codex, Claude, or Gemini on this Mac.",
-                    )}
+                    {isMac
+                      ? tr(
+                          "Чаты пока не найдены. Начните разговор в Codex, Claude или Gemini на этом Mac.",
+                          "No chats found yet. Start a conversation in Codex, Claude, or Gemini on this Mac.",
+                        )
+                      : tr(
+                          "Чаты пока не найдены. Начните разговор в Codex, Claude или Gemini на этом компьютере.",
+                          "No chats found yet. Start a conversation in Codex, Claude, or Gemini on this computer.",
+                        )}
                   </p>
                 )}
               </>
             ) : (
               !error && (
                 <p role="status">
-                  {tr("Ищем чаты на этом Mac…", "Scanning for chats on this Mac…")}
+                  {isMac
+                    ? tr(
+                        "Ищем чаты на этом Mac…",
+                        "Scanning for chats on this Mac…",
+                      )
+                    : tr(
+                        "Ищем чаты на этом компьютере…",
+                        "Scanning for chats on this computer…",
+                      )}
                 </p>
               )
             )}
@@ -435,14 +461,24 @@ export function MemoryHarvester({
               </div>
               <p>
                 {useAi
-                  ? tr(
-                      "Ключи и пароли скрываются на этом Mac. Очищенные фрагменты получит Codex, Claude или Gemini для поиска проектов, фактов и задач.",
-                      "Keys and passwords are redacted locally on this Mac. Sanitized snippets are sent to Codex, Claude, or Gemini to extract projects, facts, and tasks.",
-                    )
-                  : tr(
-                      "Всё анализируется локально на вашем Mac. Ключи и пароли автоматически скрываются.",
-                      "Everything is analyzed locally on your Mac. Keys and passwords are redacted automatically.",
-                    )}
+                  ? isMac
+                    ? tr(
+                        "Ключи и пароли скрываются на этом Mac. Очищенные фрагменты получит Codex, Claude или Gemini для поиска проектов, фактов и задач.",
+                        "Keys and passwords are redacted locally on this Mac. Sanitized snippets are sent to Codex, Claude, or Gemini to extract projects, facts, and tasks.",
+                      )
+                    : tr(
+                        "Ключи и пароли скрываются на этом компьютере. Очищенные фрагменты получит Codex, Claude или Gemini для поиска проектов, фактов и задач.",
+                        "Keys and passwords are redacted locally on this computer. Sanitized snippets are sent to Codex, Claude, or Gemini to extract projects, facts, and tasks.",
+                      )
+                  : isMac
+                    ? tr(
+                        "Всё анализируется локально на вашем Mac. Ключи и пароли автоматически скрываются.",
+                        "Everything is analyzed locally on your Mac. Keys and passwords are redacted automatically.",
+                      )
+                    : tr(
+                        "Всё анализируется локально на этом компьютере. Ключи и пароли автоматически скрываются.",
+                        "Everything is analyzed locally on this computer. Keys and passwords are redacted automatically.",
+                      )}
               </p>
             </div>
           </>

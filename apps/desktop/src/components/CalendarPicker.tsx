@@ -10,6 +10,7 @@ import {
 import { BrandIcon } from "./BrandIcons";
 import { backend, isDesktop } from "../lib/backend";
 import type { CalendarSource, GoogleCalendar } from "../lib/model";
+import { usePlatform } from "../lib/platform";
 import { errorMessage, IconButton, Modal } from "./shared";
 import "./calendar.css";
 
@@ -137,6 +138,7 @@ export function CalendarPicker({
   const [sources, setSources] = useState<CalendarSource[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [revision, setRevision] = useState(0);
+  const { supportsAppleCalendar } = usePlatform();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [readError, setReadError] = useState("");
@@ -358,21 +360,23 @@ export function CalendarPicker({
               </button>
             </section>
             <div className="cal-provider-list">
-              <button
-                className="cal-provider"
-                type="button"
-                disabled={busy || loading || apple}
-                onClick={() => connect("apple")}
-              >
-                <span className="cal-provider-icon apple">
-                  <BrandIcon id="apple" size={21} />
-                </span>
-                <span className="cal-provider-text">
-                  <strong>Календарь Apple</strong>
-                  <small>{apple ? "Подключён" : "Календари на этом Mac"}</small>
-                </span>
-                {apple ? <Check size={16} /> : <ChevronRight size={16} />}
-              </button>
+              {supportsAppleCalendar && (
+                <button
+                  className="cal-provider"
+                  type="button"
+                  disabled={busy || loading || apple}
+                  onClick={() => connect("apple")}
+                >
+                  <span className="cal-provider-icon apple">
+                    <BrandIcon id="apple" size={21} />
+                  </span>
+                  <span className="cal-provider-text">
+                    <strong>Календарь Apple</strong>
+                    <small>{apple ? "Подключён" : "Календари на этом Mac"}</small>
+                  </span>
+                  {apple ? <Check size={16} /> : <ChevronRight size={16} />}
+                </button>
+              )}
               <button
                 className="cal-provider"
                 type="button"
