@@ -4,7 +4,7 @@
 1. **Local-first & human-readable:** Canonical data lives in plain Markdown files (`~/BanditoVault/`) organized by topics. SQLite (`index.db`) is a disposable search cache.
 2. **Human-friendly surface, powerful core:** Everyday users interact with calm Topics, Notes, Tasks, AI Connections, and Backup Status — never raw MCP JSON or Git commands on the home screen.
 3. **Brand-decoupled:** Display name is centralized in `apps/desktop/src/config/brand.ts` (and Rust defaults) so the final public product name can be changed cleanly.
-4. **Zero-knowledge secrets:** Secrets live encrypted locally via `bandito-secrets`; LLMs only see `secret:<name>` references and stdout is redacted before returning to callers.
+4. **Local secrets.** The command runner injects encrypted environment secrets by reference and redacts its output. Password manager records live in a separate database inside the same local secrets directory, excluded from sync. MCP can list and open only the credentials the user has shared. Desktop search reads the public metadata index. Revealing or copying opens the private fields after the configured biometric check.
 
 ## Crate Boundaries
 - `bandito-core`: Domain types (`model.rs`), Markdown vault persistence, starter vault onboarding, SQLite FTS5 search index, connection/device preferences.

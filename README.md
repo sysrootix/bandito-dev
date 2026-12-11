@@ -18,7 +18,7 @@ Every AI tool you use today starts from zero. Your meeting notes sit in Granola,
 - **One place for everything important** — topics, notes, tasks, meeting summaries, files, and quick thoughts stored as plain local Markdown files on your device.
 - **Every AI shares the same memory** — connect Claude, ChatGPT, Gemini, Claude Code, Cursor, Codex, or local Ollama via built-in MCP, with per-topic privacy controls (keep personal life out of work tools).
 - **Your data never dies with your laptop** — works offline at 0 ms locally, silently backs up to your private GitHub repo (full version history) and/or your own server/cloud.
-- **Zero-knowledge secrets** — store API keys and passwords locally encrypted; AI tools can run actions through Bandito without ever seeing the raw secret.
+- **Encrypted passwords** — keep credentials on the device and choose which logins connected agents can retrieve through MCP.
 - **Built for community plugins** — drop a tiny connector into `plugins/` to sync any app (Granola, Apple Notes, Notion, Slack, Telegram, browser bookmarks).
 
 ---

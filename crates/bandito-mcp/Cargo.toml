@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+bandito-secrets = { path = "../bandito-secrets" }
 bandito-core = { path = "../bandito-core" }
 serde.workspace = true
 serde_json.workspace = true

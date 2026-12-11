@@ -12,6 +12,7 @@ use std::{
 
 pub struct LinkedImport<'a> {
     vault: &'a Vault,
+    group: &'a str,
     batch: Batch,
     topics: BTreeMap<String, Topic>,
     dirty: BTreeSet<String>,
@@ -27,8 +28,21 @@ impl Vault {
         repo_id: &str,
         edit: impl FnOnce(&mut LinkedImport<'_>) -> Result<String>,
     ) -> Result<()> {
+        self.import_from_source("GitHub", |import| {
+            let map = edit(import)?;
+            import.batch.linked_map(repo_id, map)
+        })
+    }
+
+    /// Stage source folders and notes under one lock, including duplicate checks.
+    pub fn import_from_source<T>(
+        &self,
+        group: &str,
+        edit: impl FnOnce(&mut LinkedImport<'_>) -> Result<T>,
+    ) -> Result<T> {
         let _guard = transaction::lock(self.root())?;
         let mut import = LinkedImport {
+            group,
             vault: self,
             batch: Batch::default(),
             topics: BTreeMap::new(),
@@ -36,7 +50,7 @@ impl Vault {
             removals: BTreeMap::new(),
             removed_topics: BTreeSet::new(),
         };
-        let map = edit(&mut import)?;
+        let result = edit(&mut import)?;
         for (id, removed) in import.removals {
             let old = storage::get_topic(self.root(), &id)?.context("missing topic")?;
             let retained = unread_after_removal(&old, |n| removed.contains(&n.id));
@@ -56,8 +70,8 @@ impl Vault {
         for id in import.dirty {
             import.batch.topic(&import.topics[&id])?;
         }
-        import.batch.linked_map(repo_id, map)?;
-        import.batch.apply(self.root())
+        import.batch.apply(self.root())?;
+        Ok(result)
     }
     /// Explicit disconnect with removal. Validate all affected topics before
     /// moving any directories to the undo journal's trash.
@@ -169,7 +183,7 @@ impl LinkedImport<'_> {
                     "folder ID is in use"
                 );
                 ensure!(!title.trim().is_empty(), "empty folder title");
-                let mut topic = empty_topic(id, "GitHub", title, "folder", private);
+                let mut topic = empty_topic(id, self.group, title, "folder", private);
                 topic.parent_id = parent.map(str::to_owned);
                 self.dirty.insert(id.into());
                 (topic, true)
@@ -177,6 +191,52 @@ impl LinkedImport<'_> {
         };
         self.topics.insert(id.into(), topic);
         Ok(created)
+    }
+
+    /// Follow a source folder's stable ID across renames and moves.
+    /// Existing notes and local edits stay in the same topic directory.
+    pub fn sync_source_folder(
+        &mut self,
+        id: &str,
+        title: &str,
+        parent: Option<&str>,
+    ) -> Result<()> {
+        if self.topics.contains_key(id) {
+            return Ok(());
+        }
+        let Some(mut topic) = storage::metadata(self.vault.root(), id)? else {
+            return self.ensure_folder(id, title, parent, false, true).map(drop);
+        };
+        ensure!(
+            topic.group == self.group,
+            "folder ID belongs to a different source"
+        );
+        ensure!(!title.trim().is_empty(), "empty folder title");
+        let parent_private = parent
+            .map(|p| {
+                self.topics
+                    .get(p)
+                    .map(|t| t.private_by_default)
+                    .context("missing parent folder")
+            })
+            .transpose()?
+            .unwrap_or(false);
+        let moved = topic.parent_id.as_deref() != parent;
+        let renamed = topic.title != title;
+        if moved || renamed || (parent_private && !topic.private_by_default) {
+            // Moving out of a private ancestor must preserve its protection.
+            topic.private_by_default |=
+                parent_private || (moved && storage::inherited_private(self.vault.root(), id)?);
+            topic.parent_id = parent.map(str::to_owned);
+            if renamed {
+                topic.title = title.to_owned();
+                self.batch.update_search_title(id, title);
+            }
+            topic.updated_at = Utc::now().to_rfc3339();
+            self.dirty.insert(id.to_owned());
+        }
+        self.topics.insert(id.to_owned(), topic);
+        Ok(())
     }
 
     /// Candidates are ordered deepest first. Only remove empty leaves of the

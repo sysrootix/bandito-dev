@@ -763,8 +763,8 @@ export function Protection({
           </button>
         </div>
         <p className="protection-key-privacy">
-          {APP_NAME} хранит пароли локально в зашифрованном виде и никогда не
-          передаёт их нейросетям.
+          {APP_NAME} шифрует ключи на этом устройстве. Доступ агентов к отдельным
+          учётным записям можно включить в разделе «Пароли».
         </p>
         {secrets.length ? (
           secrets.map((s) => (

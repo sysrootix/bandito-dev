@@ -104,6 +104,29 @@
   border-radius: 14px;
   background-color: var(--usage-surface);
 }
+.usage-quotas {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 28px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+}
+.usage-quotas h2,
+.usage-quotas > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 13px;
+}
+.usage-quotas h2 {
+  align-items: center;
+  margin: 0;
+}
+.usage-quotas small {
+  color: var(--muted);
+}
 .usage-plans {
   background-color: #19191c;
 }

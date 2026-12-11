@@ -392,7 +392,7 @@ export function Connections({
   const [granolaResult, setGranolaResult] = useState("");
   const [granolaError, setGranolaError] = useState("");
   const [customPath, setCustomPath] = useState<string | null>(null);
-  const [notesGuide, setNotesGuide] = useState(false);
+  const [notesResult, setNotesResult] = useState("");
   const [calendars, setCalendars] = useState<number | null>(null);
   const granola = discovery?.apps.find((app) => app.id === "granola");
   const notes = discovery?.apps.find((app) => app.id === "apple-notes");
@@ -426,6 +426,23 @@ export function Connections({
       locked.current = false;
     }
   };
+  const importAppleNotes = () =>
+    run("apple-notes", async () => {
+      setNotesResult("");
+      const { importedNotes, foldersCount, skippedLocked, skippedDuplicates } =
+        await backend.importAppleNotes();
+      const imported =
+        plurals.select(importedNotes) === "one"
+          ? "Импортирована"
+          : "Импортировано";
+      const details = [
+        `${imported} ${count(importedNotes, "заметка", "заметки", "заметок")} из ${count(foldersCount, "папки", "папок", "папок")}.`,
+        skippedDuplicates ? `Уже в памяти: ${skippedDuplicates}.` : "",
+        skippedLocked ? `Под паролем: ${skippedLocked}.` : "",
+      ];
+      setNotesResult(details.filter(Boolean).join(" "));
+      await reload();
+    });
   const importMeetings = (path?: string) =>
     run("granola", async () => {
       setGranolaError("");
@@ -750,7 +767,7 @@ export function Connections({
           <SourceCard
             brand="notes"
             title="Заметки Apple"
-            description="Импорт заметок из папки с экспортом."
+            description="Перенесите заметки с этого Mac вместе с папками. Заметки под паролем будут пропущены."
             status={
               <Status state={notes?.installed ? "found" : ""}>
                 {detection(notes)}
@@ -758,36 +775,22 @@ export function Connections({
             }
           >
             <button
-              className="links-action secondary"
-              onClick={() => setNotesGuide(true)}
+              className="links-action"
+              disabled={disabled}
+              onClick={importAppleNotes}
             >
-              Как импортировать
+              {pending === "apple-notes"
+                ? "Импортируем…"
+                : "Импортировать заметки"}
             </button>
+            {notesResult && (
+              <p className="links-feedback" role="status">
+                {notesResult}
+              </p>
+            )}
           </SourceCard>
         </div>
       </section>
-      {notesGuide && (
-        <Modal
-          title="Импорт из «Заметок Apple»"
-          close={() => setNotesGuide(false)}
-        >
-          <p>
-            Сохраните нужные заметки в одну папку в формате Markdown (.md) или
-            обычного текста (.txt). Каждый файл станет отдельной заметкой в
-            памяти.
-          </p>
-          <button
-            className="links-action"
-            disabled={disabled}
-            onClick={() => {
-              setNotesGuide(false);
-              void importFolder();
-            }}
-          >
-            Выбрать папку
-          </button>
-        </Modal>
-      )}
     </div>
   );
 }

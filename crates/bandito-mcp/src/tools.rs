@@ -46,6 +46,18 @@ const TOOLS: &[Tool] = &[
         required: &["topic_id", "task_id"],
         optional: &[],
     },
+    Tool {
+        name: "list_allowed_secrets",
+        description: "List only credentials explicitly shared with connected agents.",
+        required: &[],
+        optional: &[],
+    },
+    Tool {
+        name: "get_allowed_secret",
+        description: "Read one explicitly shared credential by ID or unique title.",
+        required: &["id_or_title"],
+        optional: &[],
+    },
 ];
 
 pub(super) fn definitions() -> Vec<Value> {
@@ -140,6 +152,33 @@ impl McpServer {
             self.authorize(arg("topic_id"))?;
         }
         let content = match name {
+            "list_allowed_secrets" => {
+                let rows = self
+                    .secrets()?
+                    .list_allowed_passwords()
+                    .map_err(vault_error)?;
+                Value::Array(
+                    rows.into_iter()
+                        .map(|s| {
+                            json!({
+                                "id": s.id, "title": s.title, "service_url": s.service_url,
+                                "username": s.username, "category": s.category
+                            })
+                        })
+                        .collect(),
+                )
+            }
+            "get_allowed_secret" => {
+                let (s, fields) = self
+                    .secrets()?
+                    .allowed_password(arg("id_or_title"))
+                    .map_err(vault_error)?
+                    .ok_or_else(|| {
+                        RpcError(-32001, "Permission denied for this credential".into())
+                    })?;
+                json!({"title":s.title,"service_url":s.service_url,"username":s.username,
+                    "password":fields.password,"notes":fields.notes})
+            }
             "list_topics" => {
                 let topics = self.visible_topics()?;
                 let visible_ids: std::collections::HashSet<_> =

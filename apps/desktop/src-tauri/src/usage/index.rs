@@ -1,4 +1,7 @@
-use super::{parser, quota_status, report, AgentUsageSummary, Totals, UsageReport};
+use super::{
+    apply_live_codex, codex_live::LiveQuota, parser, quota_windows, report, AgentUsageSummary,
+    Totals, UsageReport,
+};
 use crate::gemini_logs::{self, GeminiFormat};
 use chrono::{Local, NaiveDate};
 use parser::{ClaudeMessage, ParsedSession, QuotaSnapshot};
@@ -15,8 +18,8 @@ use tauri::{Emitter, Manager};
 
 // The cached files contain counters, dates, model names and opaque IDs only.
 // Changing parsing semantics requires a new index filename.
-const INDEX: &str = "sessions-v3.json";
-const DOCK: &str = "dock-v3.json";
+const INDEX: &str = "sessions-v4.json";
+const DOCK: &str = "dock-v5.json";
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum Source {
     Codex,
@@ -87,6 +90,7 @@ pub(crate) struct Service {
     dir: PathBuf,
     index: Mutex<Index>,
     dock: Mutex<Vec<AgentUsageSummary>>,
+    live: LiveQuota,
     refreshing: std::sync::atomic::AtomicBool,
 }
 
@@ -287,7 +291,8 @@ fn initial_dock(home: &Path) -> Vec<AgentUsageSummary> {
             parser::parse_codex(BufReader::new(file)).ok()?.quota
         })
         .max_by_key(|q| q.timestamp)
-        .and_then(|q| quota_status(&q, now));
+        .map(|q| quota_windows(&q, "codex", now))
+        .unwrap_or_default();
     // Until accounting completes, show a pending ring rather than zero spend.
     let has_claude = entries(&home.join(".claude/projects"))
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
@@ -299,23 +304,27 @@ fn initial_dock(home: &Path) -> Vec<AgentUsageSummary> {
         });
     [
         (has_codex, "codex", "Codex (ChatGPT)", quota),
-        (has_claude, "claude", "Claude", None),
-        (gemini_logs::has_candidate(home), "gemini", "Gemini", None),
+        (has_claude, "claude", "Claude", (None, None)),
+        (
+            gemini_logs::has_candidate(home),
+            "gemini",
+            "Gemini",
+            (None, None),
+        ),
     ]
     .into_iter()
     .filter(|(found, ..)| *found)
-    .map(|(_, id, name, quota)| AgentUsageSummary {
-        id: id.into(),
-        name: name.into(),
-        brand: id.into(),
-        cost_usd: 0.,
-        share_percent: 0.,
-        tokens_no_cache_read: 0,
-        cache_hit_rate: 0.,
-        session_count: 0,
-        quota,
-        pending: true,
-    })
+    .map(
+        |(_, id, name, (quota, additional_quota))| AgentUsageSummary {
+            id: id.into(),
+            name: name.into(),
+            brand: id.into(),
+            quota,
+            additional_quota,
+            pending: true,
+            ..Default::default()
+        },
+    )
     .collect()
 }
 
@@ -331,6 +340,7 @@ impl Service {
             dir,
             index: Mutex::default(),
             dock: Mutex::new(dock),
+            live: LiveQuota::default(),
             refreshing: false.into(),
         }
     }
@@ -352,7 +362,7 @@ impl Service {
             .map_err(|_| "Не удалось открыть индекс использования")?;
         index.refresh(&self.home, &self.dir, requested_at);
         let now = Local::now();
-        let result = report(&index.sessions, days, agent, now);
+        let mut result = report(&index.sessions, days, agent, now);
         let agents = result.monthly_agents.clone();
         *self.dock.lock().unwrap_or_else(|e| e.into_inner()) = agents.clone();
         let _ = write_json(
@@ -360,10 +370,18 @@ impl Service {
             DOCK,
             &DockSnapshot {
                 date: now.date_naive(),
-                agents: agents.clone(),
+                agents,
             },
         );
-        let _ = app.emit("usage-updated", agents);
+        drop(index);
+        // Persist only aggregates from local logs. Live results follow the current credentials.
+        let live = self.live.get(&self.home);
+        let timestamp = Local::now().timestamp();
+        apply_live_codex(&mut result.monthly_agents, live.as_ref(), timestamp);
+        if agent.is_none_or(|agent| agent == "codex") {
+            apply_live_codex(&mut result.agents, live.as_ref(), timestamp);
+        }
+        let _ = app.emit("usage-updated", &result.monthly_agents);
         Ok(result)
     }
 }
@@ -383,7 +401,9 @@ pub(super) fn service(app: &tauri::AppHandle) -> Result<Arc<Service>, String> {
 pub(super) fn dock(app: tauri::AppHandle) -> Result<Vec<AgentUsageSummary>, String> {
     use std::sync::atomic::Ordering;
     let svc = service(&app)?;
-    let current = svc.snapshot();
+    let mut current = svc.snapshot();
+    let live = svc.live.get(&svc.home);
+    apply_live_codex(&mut current, live.as_ref(), Local::now().timestamp());
     if !svc.refreshing.swap(true, Ordering::AcqRel) {
         tauri::async_runtime::spawn_blocking(move || {
             let requested = Instant::now();

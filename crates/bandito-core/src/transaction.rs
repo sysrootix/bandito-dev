@@ -99,6 +99,7 @@ pub(crate) fn rebuild(root: &Path) -> Result<()> {
 pub(crate) struct Batch {
     files: BTreeMap<PathBuf, Option<String>>,
     deleted_notes: Vec<(String, String)>,
+    renamed_topics: BTreeMap<String, String>,
     deleted_topics: BTreeSet<String>,
     notes: Vec<(String, Note)>,
     topics: BTreeMap<String, Topic>,
@@ -127,6 +128,10 @@ impl Batch {
             Some(storage::encode_topic(topic)?),
         );
         Ok(())
+    }
+
+    pub(crate) fn update_search_title(&mut self, id: &str, title: &str) {
+        self.renamed_topics.insert(id.to_owned(), title.to_owned());
     }
 
     pub(crate) fn note(&mut self, title: &str, note: &Note) -> Result<()> {
@@ -184,6 +189,12 @@ impl Batch {
         let tx = db.transaction()?;
         for topic in self.topics.values() {
             index::put_topic(&tx, topic)?;
+        }
+        for (id, title) in &self.renamed_topics {
+            tx.execute(
+                "UPDATE notes_fts SET topic_title = ?1 WHERE topic_id = ?2",
+                [title, id],
+            )?;
         }
         for (title, note) in &self.notes {
             let path = storage::note_file(&note.topic_id, &note.id)?;

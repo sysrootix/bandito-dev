@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
   BookOpen,
@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Command,
   Compass,
+  KeyRound,
   Layers3,
   Menu,
   PanelLeft,
@@ -47,12 +48,15 @@ import { UsageView } from "./components/UsageView";
 import { SettingsModal } from "./components/SettingsModal";
 import { TopicView } from "./components/TopicView";
 import { errorMessage, IconButton, Mark } from "./components/shared";
+const PasswordsView = lazy(() => import("./components/PasswordsView"));
+
 const sections = [
   { id: "memory", title: "Память", icon: Layers3 },
   { id: "topics", title: "Темы", icon: BookOpen },
   { id: "calendar", title: "Календарь", icon: CalendarDays },
   { id: "links", title: "Связи", icon: Workflow },
   { id: "usage", title: "Использование", icon: BarChart3 },
+  { id: "passwords", title: "Пароли", icon: KeyRound },
   { id: "protection", title: "Защита", icon: ShieldCheck },
 ] as const;
 type Section = (typeof sections)[number]["id"];
@@ -386,7 +390,13 @@ function Workspace({
     );
   }
   return (
-    <main className={"shell" + (isDesktop ? " native" : "")}>
+    <main
+      className={
+        "shell" +
+        (isDesktop ? " native" : "") +
+        (view === "passwords" ? " passwords-shell" : "")
+      }
+    >
       {isDesktop && <div className="mac-title" data-tauri-drag-region />}
       <nav aria-label="Разделы" className="rail">
         <button
@@ -543,9 +553,15 @@ function Workspace({
             initialAgent={initialUsageAgent}
             onAgentChange={setInitialUsageAgent}
             dockAgents={dock.agents}
+            onQuotaSnapshot={dock.receive}
           />
         )}
-        {!snapshot && view !== "usage" && (
+        {view === "passwords" && (
+          <Suspense fallback={<div className="page" role="status">Открываем пароли…</div>}>
+            <PasswordsView covered={settingsOpen || search || guide} />
+          </Suspense>
+        )}
+        {!snapshot && view !== "usage" && view !== "passwords" && (
           <div className="page">
             <h2>{loadError || "Открываем память…"}</h2>
             {loadError && (

@@ -31,6 +31,7 @@ export interface AgentUsageSummary {
   cacheHitRate: number;
   sessionCount: number;
   quota?: QuotaSnapshot | null;
+  additionalQuota?: QuotaSnapshot | null;
   pending?: boolean;
 }
 
@@ -206,6 +207,13 @@ export async function listenQuotaDock(
   if (!isDesktop) return () => {};
   return listen<AgentUsageSummary[]>("usage-updated", (event) =>
     receive(event.payload),
+  );
+}
+
+export function activeQuotaWindows(agent?: AgentUsageSummary, now = Date.now()) {
+  return [agent?.quota, agent?.additionalQuota].filter(
+    (quota): quota is QuotaSnapshot =>
+      !!quota && !(Date.parse(quota.resetsAtIso ?? "") <= now),
   );
 }
 

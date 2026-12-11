@@ -1,10 +1,11 @@
 //! Local usage accounting. Only aggregate counters and message IDs enter the app cache.
+mod codex_live;
 mod index;
 mod parser;
 mod pricing;
 
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, Utc};
-use parser::{QuotaSnapshot, TokenUsage};
+use parser::{QuotaSnapshot, QuotaWindow, TokenUsage};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
@@ -18,7 +19,7 @@ struct QuotaStatus {
     used_percent: f64,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AgentUsageSummary {
     id: String,
@@ -30,6 +31,8 @@ pub(crate) struct AgentUsageSummary {
     cache_hit_rate: f64,
     session_count: usize,
     quota: Option<QuotaStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    additional_quota: Option<QuotaStatus>,
     #[serde(default)]
     pending: bool,
 }
@@ -131,11 +134,36 @@ fn percent(part: f64, total: f64) -> f64 {
     }
 }
 
-fn quota_status(snapshot: &QuotaSnapshot, now: i64) -> Option<QuotaStatus> {
-    let w = [&snapshot.primary, &snapshot.secondary]
+fn quota_windows(
+    snapshot: &QuotaSnapshot,
+    agent: &str,
+    now: i64,
+) -> (Option<QuotaStatus>, Option<QuotaStatus>) {
+    let mut windows = [&snapshot.primary, &snapshot.secondary]
         .into_iter()
         .flatten()
-        .find(|w| w.resets_at.is_none_or(|reset| reset > now))?;
+        .filter(|w| w.resets_at.is_none_or(|reset| reset > now));
+    let mut first = windows.next();
+    let mut second = windows.next();
+    if agent == "codex" {
+        let priority = |w: &QuotaWindow| match w.window_minutes {
+            Some(10080) => 2, // Weekly plan limit
+            Some(1440..) => 1,
+            _ => 0,
+        };
+        if second.map(priority) > first.map(priority) {
+            std::mem::swap(&mut first, &mut second);
+        }
+    } else {
+        second = None;
+    }
+    (
+        first.map(|w| quota_status(w, now)),
+        second.map(|w| quota_status(w, now)),
+    )
+}
+
+fn quota_status(w: &QuotaWindow, now: i64) -> QuotaStatus {
     let reset = w.resets_at.and_then(|ts| DateTime::from_timestamp(ts, 0));
     let countdown = reset
         .map(|ts| {
@@ -156,13 +184,13 @@ fn quota_status(snapshot: &QuotaSnapshot, now: i64) -> Option<QuotaStatus> {
         None => "Квота".into(),
     };
     let used = w.used_percent.clamp(0., 100.);
-    Some(QuotaStatus {
+    QuotaStatus {
         used_percent: used,
         remaining_percent: 100. - used,
         resets_in_label: countdown,
         resets_at_iso: reset.map(|v| v.to_rfc3339()),
         window_label,
-    })
+    }
 }
 
 #[derive(Default)]
@@ -205,7 +233,10 @@ fn summarize_agents(
     .filter_map(|(id, name)| {
         let empty = AgentTotals::default();
         let agent = agents.get(id).unwrap_or(&empty);
-        let quota = quotas.get(id).and_then(|q| quota_status(q, now));
+        let (quota, additional_quota) = quotas
+            .get(id)
+            .map(|q| quota_windows(q, id, now))
+            .unwrap_or_default();
         if agent.sessions == 0 && quota.is_none() {
             return None;
         }
@@ -219,10 +250,33 @@ fn summarize_agents(
             cache_hit_rate: agent.totals.hit_rate(),
             session_count: agent.sessions,
             quota,
+            additional_quota,
             pending: false,
         })
     })
     .collect()
+}
+
+fn apply_live_codex(agents: &mut Vec<AgentUsageSummary>, live: Option<&QuotaSnapshot>, now: i64) {
+    let Some((Some(quota), additional)) = live.map(|s| quota_windows(s, "codex", now)) else {
+        return;
+    };
+    let agent = if let Some(index) = agents.iter().position(|a| a.id == "codex") {
+        &mut agents[index]
+    } else {
+        agents.insert(
+            0,
+            AgentUsageSummary {
+                id: "codex".into(),
+                name: "Codex (ChatGPT)".into(),
+                brand: "codex".into(),
+                ..Default::default()
+            },
+        );
+        &mut agents[0]
+    };
+    agent.quota = Some(quota);
+    agent.additional_quota = additional;
 }
 
 fn daily_label(date: &str) -> String {
@@ -411,8 +465,12 @@ pub(crate) async fn get_usage_report(
 }
 
 #[tauri::command]
-pub(crate) fn get_quota_dock(app: tauri::AppHandle) -> Result<Vec<AgentUsageSummary>, String> {
-    index::dock(app)
+pub(crate) async fn get_quota_dock(
+    app: tauri::AppHandle,
+) -> Result<Vec<AgentUsageSummary>, String> {
+    tauri::async_runtime::spawn_blocking(move || index::dock(app))
+        .await
+        .map_err(|_| "Не удалось прочитать квоту".to_owned())?
 }
 
 #[cfg(test)]
@@ -525,8 +583,9 @@ mod tests {
         for (n, age, used) in [(1, 40, 95), (2, 10, 50), (3, 1, 14)] {
             let time = (now - Days::new(age)).to_rfc3339();
             let message = json!({"type":"response_item","timestamp":time,"payload":{"type":"message","role":"user"}});
-            let quota = json!({"type":"event_msg","timestamp":time,"payload":{"type":"token_count","rate_limits":{"primary":{
-                "window_minutes":10080,"used_percent":used,"resets_at":reset}}}});
+            let quota = json!({"type":"event_msg","timestamp":time,"payload":{"type":"token_count","rate_limits":{
+                "primary":{"window_minutes":300,"used_percent":93,"resets_at":now.timestamp()+7200},
+                "secondary":{"window_minutes":10080,"used_percent":used,"resets_at":reset}}}});
             file(
                 home.path(),
                 &format!(".codex/sessions/2026/11/01/{n}.jsonl"),
@@ -540,7 +599,17 @@ mod tests {
             r.collection_started_at,
             Some((now.date_naive() - Days::new(40)).to_string())
         );
-        let quota = r.agents[0].quota.as_ref().unwrap();
+        let mut local_agents = r.agents;
+        apply_live_codex(&mut local_agents, None, now.timestamp());
+        assert_eq!(
+            local_agents[0]
+                .additional_quota
+                .as_ref()
+                .unwrap()
+                .remaining_percent,
+            7.
+        );
+        let quota = local_agents[0].quota.as_ref().unwrap();
         assert_eq!(
             (
                 quota.remaining_percent,
