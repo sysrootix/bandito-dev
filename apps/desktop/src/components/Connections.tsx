@@ -21,6 +21,12 @@ import type {
   VaultSettings,
 } from "../lib/model";
 import { RaccoonProgress } from "./RaccoonProgress";
+import { SelectDropdown } from "./SelectDropdown";
+import {
+  githubSyncSchedules,
+  setGithubSyncSchedule,
+  useGithubSyncSchedule,
+} from "../lib/githubAutoSync";
 import { RepoStatus } from "./GitHubRepoModal";
 import type { LinkedRepoController } from "../lib/useLinkedRepos";
 import { errorMessage, Modal, Toggle } from "./shared";
@@ -316,6 +322,10 @@ export function Connections({
   openTopic: (id: string) => void;
   onAssistantChange: (provider: Assistant, connected: boolean) => void;
 }) {
+  const schedule = useGithubSyncSchedule();
+  const actionError = linked.repos.some((repo) => repo.lastError === linked.error)
+    ? ""
+    : linked.error;
   const locked = useRef(false);
   const [pending, setPending] = useState("");
   const [treeResult, setTreeResult] = useState<TreeImportReport | null>(null);
@@ -546,11 +556,28 @@ export function Connections({
               </div>
             </div>
             {linked.stage && <RaccoonProgress repoStage={linked.stage} />}
+            {linked.repos.length > 0 && (
+              <div className="repo-schedule">
+                <label htmlFor="github-auto-sync">Автосинхронизация</label>
+                <SelectDropdown
+                  id="github-auto-sync"
+                  label="Автосинхронизация"
+                  options={githubSyncSchedules}
+                  value={schedule.value}
+                  onChange={setGithubSyncSchedule}
+                />
+              </div>
+            )}
             {linked.repos.map((repo) => (
               <div className="repo-card-row" key={repo.id}>
                 <div>
                   <strong>{repo.slug}</strong>
                   <RepoStatus
+                    schedule={
+                      schedule.value === "0"
+                        ? schedule.label
+                        : "Авто · " + schedule.label.toLowerCase()
+                    }
                     repo={repo}
                     syncing={linked.pending === repo.id}
                   />
@@ -592,9 +619,9 @@ export function Connections({
                 </button>
               )}
             </div>
-            {linked.error && (
+            {actionError && (
               <p className="repo-error" role="alert">
-                {linked.error}
+                {actionError}
               </p>
             )}
             {linked.listError && (
