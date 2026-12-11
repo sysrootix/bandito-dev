@@ -1,0 +1,114 @@
+import { useState, useEffect } from "react";
+import { Search as Glass, FileText, ArrowUpRight } from "lucide-react";
+import { backend } from "../lib/backend";
+import type { SearchHit, Topic } from "../lib/model";
+import { errorMessage, Modal, TopicIcon } from "./shared";
+
+export function Search({
+  topics,
+  close,
+  open,
+}: {
+  topics: Topic[];
+  close: () => void;
+  open: (id: string, note?: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  useEffect(() => {
+    let live = true;
+    const timer = setTimeout(async () => {
+      if (!query.trim()) return;
+      try {
+        const found = await backend.search(query.trim());
+        if (live) setHits(found);
+      } catch (e) {
+        if (live) setError(errorMessage(e));
+      } finally {
+        if (live) setPending(false);
+      }
+    }, 140);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [query]);
+  const filtered = topics.filter((t) =>
+    t.title.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  const displayedHits = query.trim()
+    ? hits
+    : topics.flatMap((t) =>
+        t.notes.map((n) => ({
+          topic_id: t.id,
+          topic_title: t.title,
+          note_id: n.id,
+          title: n.title,
+          snippet: n.body.slice(0, 100),
+        })),
+      );
+  const pick = (id: string, note?: string) => {
+    close();
+    open(id, note);
+  };
+  const chooseFirst = () => {
+    if (filtered[0]) pick(filtered[0].id);
+    else if (displayedHits[0])
+      pick(displayedHits[0].topic_id, displayedHits[0].note_id);
+  };
+  return (
+    <Modal title="Быстрый поиск" close={close}>
+      <label className="search-input">
+        <Glass size={18} />
+        <input
+          autoFocus
+          placeholder="Найти тему или запись…"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setPending(!!e.target.value.trim());
+            setHits([]);
+            setError("");
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") chooseFirst();
+          }}
+        />
+      </label>
+      <div className="search-results">
+        {filtered.map((t) => (
+          <button key={t.id} className="result" onClick={() => pick(t.id)}>
+            <TopicIcon topic={t} />
+            <span>
+              {t.title}
+              <small>Тема</small>
+            </span>
+            <ArrowUpRight size={15} />
+          </button>
+        ))}
+        {displayedHits.map((h) => (
+          <button
+            key={h.topic_id + h.note_id}
+            className="result"
+            onClick={() => pick(h.topic_id, h.note_id)}
+          >
+            <FileText size={19} />
+            <span>
+              {h.title}
+              <small>
+                {h.topic_title} · {h.snippet}
+              </small>
+            </span>
+            <ArrowUpRight size={15} />
+          </button>
+        ))}
+        {error && <p role="alert">{error}</p>}
+        {!error && !filtered.length && !displayedHits.length && (
+          <p className="muted">{pending ? "Ищем…" : "Совпадений пока нет"}</p>
+        )}
+      </div>
+    </Modal>
+  );
+}
