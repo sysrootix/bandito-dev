@@ -35,9 +35,22 @@ pub struct CalendarEventItem {
     pub start_time: String,
     pub end_time: String,
     pub calendar_name: String,
+    pub calendar_color: Option<String>,
+    pub source_title: Option<String>,
     pub location: Option<String>,
     pub notes: Option<String>,
     pub all_day: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AppleCalendarInfo {
+    id: String,
+    title: String,
+    source_title: String,
+    source_type: String,
+    color: Option<String>,
+    is_google: bool,
 }
 
 fn sources(root: &Path) -> Result<Vec<CalendarSource>> {
@@ -115,7 +128,15 @@ fn connect(
         return Err("Введите название календаря.".into());
     }
     let url = match kind.as_str() {
-        "apple" => None,
+        "apple" => {
+            #[cfg(target_os = "macos")]
+            {
+                eventkit::request_access()?;
+                None
+            }
+            #[cfg(not(target_os = "macos"))]
+            return Err("Календарь Apple доступен только в macOS.".into());
+        }
         "google_ics" | "custom_ics" => Some(feed_url(url.as_deref().unwrap_or(""))?.to_string()),
         _ => return Err("Неизвестный источник календаря.".into()),
     };
@@ -185,48 +206,78 @@ impl Range {
     }
 }
 
+mod recurrence;
+
+#[derive(Clone, Copy)]
+struct FeedDate {
+    wall: NaiveDateTime,
+    zone: Option<chrono_tz::Tz>,
+    all_day: bool,
+}
+
+impl FeedDate {
+    fn parse(value: &str, tzid: Option<&str>) -> Option<Self> {
+        if value.len() == 8 {
+            return Some(Self {
+                wall: NaiveDate::parse_from_str(value, "%Y%m%d")
+                    .ok()?
+                    .and_time(chrono::NaiveTime::MIN),
+                zone: None,
+                all_day: true,
+            });
+        }
+        let (raw, zone) = if let Some(raw) = value.strip_suffix('Z') {
+            (raw, Some(chrono_tz::UTC))
+        } else {
+            (
+                value,
+                tzid.map(|tz| tz.trim_matches('"').parse())
+                    .transpose()
+                    .ok()?,
+            )
+        };
+        let wall = NaiveDateTime::parse_from_str(raw, "%Y%m%dT%H%M%S")
+            .or_else(|_| NaiveDateTime::parse_from_str(raw, "%Y%m%dT%H%M"))
+            .ok()?;
+        Some(Self {
+            wall,
+            zone,
+            all_day: false,
+        })
+    }
+
+    // UTC for zoned events, civil time for floating and whole-day events.
+    fn key(self) -> Option<NaiveDateTime> {
+        match self.zone {
+            Some(zone) => Some(zone.from_local_datetime(&self.wall).earliest()?.naive_utc()),
+            None => Some(self.wall),
+        }
+    }
+
+    fn display_time(self, key: NaiveDateTime) -> NaiveDateTime {
+        if self.zone.is_some() {
+            Utc.from_utc_datetime(&key)
+                .with_timezone(&Local)
+                .naive_local()
+        } else {
+            key
+        }
+    }
+}
+
 #[derive(Default)]
 struct FeedEvent {
     uid: String,
     title: String,
     location: Option<String>,
     notes: Option<String>,
-    start: Option<(NaiveDateTime, bool)>,
-    end: Option<NaiveDateTime>,
+    start: Option<FeedDate>,
+    end: Option<FeedDate>,
+    rule: Option<String>,
+    recurrence_id: Option<NaiveDateTime>,
+    exclusions: std::collections::HashSet<NaiveDateTime>,
+    additions: Vec<FeedDate>,
     cancelled: bool,
-}
-
-fn ical_date(value: &str, tzid: Option<&str>) -> Option<(NaiveDateTime, bool)> {
-    if value.len() == 8 {
-        return Some((
-            NaiveDate::parse_from_str(value, "%Y%m%d")
-                .ok()?
-                .and_time(chrono::NaiveTime::MIN),
-            true,
-        ));
-    }
-    let (raw, utc) = value
-        .strip_suffix('Z')
-        .map_or((value, false), |v| (v, true));
-    let dt = NaiveDateTime::parse_from_str(raw, "%Y%m%dT%H%M%S")
-        .or_else(|_| NaiveDateTime::parse_from_str(raw, "%Y%m%dT%H%M"))
-        .ok()?;
-    let local = if utc {
-        Utc.from_utc_datetime(&dt)
-            .with_timezone(&Local)
-            .naive_local()
-    } else if let Some(tzid) = tzid {
-        tzid.trim_matches('"')
-            .parse::<chrono_tz::Tz>()
-            .ok()?
-            .from_local_datetime(&dt)
-            .earliest()?
-            .with_timezone(&Local)
-            .naive_local()
-    } else {
-        dt
-    };
-    Some((local, false))
 }
 
 fn unescape(value: &str) -> String {
@@ -274,50 +325,127 @@ impl FeedEvent {
             "SUMMARY" => self.title = unescape(value),
             "LOCATION" if !value.is_empty() => self.location = Some(unescape(value)),
             "DESCRIPTION" if !value.is_empty() => self.notes = Some(unescape(value)),
-            "DTSTART" => self.start = ical_date(value, tzid),
-            "DTEND" => self.end = ical_date(value, tzid).map(|(dt, _)| dt),
+            "DTSTART" => self.start = FeedDate::parse(value, tzid),
+            "DTEND" => self.end = FeedDate::parse(value, tzid),
+            "RRULE" => self.rule = Some(value.to_owned()),
+            "RECURRENCE-ID" => {
+                self.recurrence_id = FeedDate::parse(value, tzid).and_then(FeedDate::key)
+            }
+            "EXDATE" => self.exclusions.extend(
+                value
+                    .split(',')
+                    .filter_map(|v| FeedDate::parse(v, tzid)?.key()),
+            ),
+            "RDATE" => self
+                .additions
+                .extend(value.split(',').filter_map(|v| FeedDate::parse(v, tzid))),
             "STATUS" => self.cancelled = value.eq_ignore_ascii_case("CANCELLED"),
             _ => {}
         }
     }
-    fn item(self, source: &CalendarSource, range: Range) -> Option<CalendarEventItem> {
-        let (start, all_day) = self.start?;
-        let end = match self.end {
-            Some(end) => end,
-            None if all_day => start.date().succ_opt()?.and_time(chrono::NaiveTime::MIN),
-            None => start,
-        };
-        if self.cancelled || end < start || !range.overlaps(start, end) {
-            return None;
+
+    fn duration(&self, start: FeedDate, key: NaiveDateTime) -> Option<chrono::Duration> {
+        match self.end {
+            Some(end) => Some(end.key()? - key),
+            None if start.all_day => Some(chrono::Duration::days(1)),
+            None => Some(chrono::Duration::zero()),
         }
-        let uid = if self.uid.is_empty() {
-            &self.title
-        } else {
-            &self.uid
+    }
+
+    fn expand(
+        &self,
+        source: &CalendarSource,
+        range: Range,
+        overrides: &std::collections::HashSet<(&str, NaiveDateTime)>,
+        budget: &mut usize,
+        output_bytes: &mut usize,
+        items: &mut Vec<CalendarEventItem>,
+    ) -> Result<()> {
+        let Some(start) = self.start.filter(|_| !self.cancelled) else {
+            return Ok(());
         };
-        let id = identifier(&[&source.id, uid, &start.to_string()]);
-        let time = |dt: NaiveDateTime| {
-            if all_day {
-                String::new()
-            } else {
-                dt.format("%H:%M").to_string()
+        let Some(first) = start.key() else {
+            return Ok(());
+        };
+        let Some(duration) = self
+            .duration(start, first)
+            .filter(|d| *d >= chrono::Duration::zero())
+        else {
+            return Ok(());
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut emit = |date: FeedDate, key: NaiveDateTime| -> Result<()> {
+            let Some(end) = key.checked_add_signed(duration) else {
+                return Ok(());
+            };
+            let start_time = date.display_time(key);
+            let end_time = date.display_time(end);
+            if !range.overlaps(start_time, end_time)
+                || self.exclusions.contains(&key)
+                || (self.recurrence_id.is_none() && overrides.contains(&(self.uid.as_str(), key)))
+                || !seen.insert(key)
+            {
+                return Ok(());
             }
-        };
-        Some(CalendarEventItem {
-            id,
-            title: if self.title.is_empty() {
-                "Без названия".into()
+            // A long description can otherwise be cloned thousands of times from a small feed.
+            let size = 256
+                + self.uid.len()
+                + self.title.len()
+                + source.name.len()
+                + self.notes.as_ref().map_or(0, String::len)
+                + self.location.as_ref().map_or(0, String::len);
+            *output_bytes = output_bytes
+                .checked_sub(size)
+                .ok_or("Слишком много событий для выбранного периода.")?;
+            let uid = if self.uid.is_empty() {
+                &self.title
             } else {
-                self.title
-            },
-            date: start.date().to_string(),
-            start_time: time(start),
-            end_time: time(end),
-            calendar_name: source.name.clone(),
-            location: self.location,
-            notes: self.notes,
-            all_day,
-        })
+                &self.uid
+            };
+            let time = |dt: NaiveDateTime| {
+                if date.all_day {
+                    String::new()
+                } else {
+                    dt.format("%H:%M").to_string()
+                }
+            };
+            items.push(CalendarEventItem {
+                id: identifier(&[
+                    &source.id,
+                    uid,
+                    &self.recurrence_id.unwrap_or(key).to_string(),
+                ]),
+                title: if self.title.is_empty() {
+                    "Без названия".into()
+                } else {
+                    self.title.clone()
+                },
+                date: start_time.date().to_string(),
+                start_time: time(start_time),
+                end_time: time(end_time),
+                calendar_name: source.name.clone(),
+                calendar_color: None,
+                source_title: None,
+                location: self.location.clone(),
+                notes: self.notes.clone(),
+                all_day: date.all_day,
+            });
+            Ok(())
+        };
+        emit(start, first)?;
+        if let Some(rule) = self
+            .rule
+            .as_deref()
+            .and_then(|value| recurrence::Rule::parse(value, start))
+        {
+            rule.visit(start, duration, range, budget, &mut emit)?;
+        }
+        for &date in &self.additions {
+            if let Some(key) = date.key() {
+                emit(date, key)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -340,7 +468,7 @@ fn parse_feed(
     let text = std::str::from_utf8(&unfolded).map_err(|_| "Файл календаря должен быть в UTF-8.")?;
     let mut stack: Vec<&str> = Vec::new();
     let mut current = None;
-    let mut items = Vec::new();
+    let mut events = Vec::new();
     let mut valid_calendar = false;
     let invalid = "По этой ссылке не удалось прочитать календарь ICS.";
     for line in text
@@ -368,8 +496,8 @@ fn parse_feed(
                 return Err(invalid.into());
             }
             if name.eq_ignore_ascii_case("VEVENT") {
-                if let Some(item) = current.take().and_then(|event| event.item(source, range)) {
-                    items.push(item);
+                if let Some(event) = current.take() {
+                    events.push(event);
                 }
             } else if name.eq_ignore_ascii_case("VCALENDAR") && stack.is_empty() {
                 valid_calendar = true;
@@ -385,6 +513,24 @@ fn parse_feed(
     }
     if !valid_calendar || !stack.is_empty() {
         return Err(invalid.into());
+    }
+    // Detached instances may precede the master or move into a different query window.
+    let overrides = events
+        .iter()
+        .filter_map(|e| Some((e.uid.as_str(), e.recurrence_id?)))
+        .collect();
+    let mut items = Vec::new();
+    let mut day_budget = 1_000_000;
+    let mut output_bytes = 32 * 1024 * 1024;
+    for event in &events {
+        event.expand(
+            source,
+            range,
+            &overrides,
+            &mut day_budget,
+            &mut output_bytes,
+            &mut items,
+        )?;
     }
     Ok(items)
 }
@@ -412,49 +558,77 @@ fn feed_events(source: &CalendarSource, range: Range) -> Result<Vec<CalendarEven
 }
 
 #[cfg(target_os = "macos")]
-fn apple_events(range: Range) -> Result<Vec<CalendarEventItem>> {
-    use std::{
-        io::{Seek, SeekFrom},
-        process::{Command, Stdio},
-    };
-    use wait_timeout::ChildExt;
-    let error = "Не удалось прочитать события Apple Calendar.";
-    let mut out = tempfile::tempfile().map_err(|_| error)?;
-    let mut err = tempfile::tempfile().map_err(|_| error)?;
-    let mut child = Command::new("/usr/bin/osascript")
-        .args(["-l", "JavaScript", "-e", include_str!("calendar.jxa.js")])
-        .args([range.from.to_string(), range.until.to_string()])
-        .stdin(Stdio::null())
-        .stdout(out.try_clone().map_err(|_| error)?)
-        .stderr(err.try_clone().map_err(|_| error)?)
-        .spawn()
-        .map_err(|_| error)?;
-    match child.wait_timeout(Duration::from_secs(8)) {
-        Ok(Some(status)) if status.success() => {
-            out.seek(SeekFrom::Start(0)).map_err(|_| error)?;
-            serde_json::from_reader(out).map_err(|_| error.into())
-        }
-        Ok(Some(_)) => {
-            let mut message = String::new();
-            err.seek(SeekFrom::Start(0))
-                .and_then(|_| err.read_to_string(&mut message))
-                .map_err(|_| error)?;
-            if message.contains("-1743")
-                || message.contains("-1744")
-                || message.to_lowercase().contains("not authorized")
-            {
-                return Err("Разрешите Bandito доступ к приложению «Календарь» в Системных настройках → Конфиденциальность и безопасность → Автоматизация.".into());
+mod eventkit;
+
+#[cfg(target_os = "macos")]
+use eventkit::apple_events;
+
+pub(super) fn start_observer(_app: tauri::AppHandle) {
+    #[cfg(target_os = "macos")]
+    eventkit::start_observer(_app);
+}
+
+#[tauri::command]
+pub(super) async fn list_apple_calendars() -> Result<Vec<AppleCalendarInfo>> {
+    #[cfg(target_os = "macos")]
+    return tauri::async_runtime::spawn_blocking(eventkit::calendars)
+        .await
+        .map_err(|_| "Не удалось прочитать список календарей.")?;
+    #[cfg(not(target_os = "macos"))]
+    Ok(Vec::new())
+}
+
+fn external_url(value: &str) -> Result<reqwest::Url> {
+    let invalid = "Введите полную ссылку HTTPS.";
+    let authority = value
+        .strip_prefix("https://")
+        .ok_or(invalid)?
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    if authority.is_empty()
+        || authority.contains('@')
+        || value.contains('\\')
+        || value
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        return Err(invalid.into());
+    }
+    let url = reqwest::Url::parse(value).map_err(|_| invalid)?;
+    if url.scheme() != "https" || url.host_str().is_none() {
+        return Err(invalid.into());
+    }
+    Ok(url)
+}
+
+#[tauri::command]
+pub(super) async fn open_external_url(url: String) -> Result<()> {
+    let url = external_url(&url)?;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        #[cfg(target_os = "macos")]
+        let opener = "/usr/bin/open";
+        #[cfg(target_os = "linux")]
+        let opener = "xdg-open";
+        tauri::async_runtime::spawn_blocking(move || {
+            let opened = std::process::Command::new(opener)
+                .arg(url.as_str())
+                .status()
+                .is_ok_and(|status| status.success());
+            if opened {
+                Ok(())
+            } else {
+                Err("Не удалось открыть ссылку в браузере.".to_owned())
             }
-            Err(error.into())
-        }
-        result => {
-            let _ = child.kill();
-            let _ = child.wait();
-            if result.is_err() {
-                return Err(error.into());
-            }
-            Err("Apple Calendar не ответил за 8 секунд. Проверьте запрос разрешения на управление календарём и попробуйте снова.".into())
-        }
+        })
+        .await
+        .map_err(|_| "Не удалось открыть браузер.")?
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = url;
+        Err("Открытие браузера доступно на macOS и Linux.".into())
     }
 }
 
@@ -505,6 +679,26 @@ pub(super) async fn get_calendar_events(
 mod tests {
     use super::*;
     use std::{io::Write, net::TcpListener, thread};
+
+    #[test]
+    fn browser_opener_requires_an_absolute_https_url() {
+        let settings = "https://calendar.google.com/calendar/u/0/r/settings";
+        assert_eq!(external_url(settings).unwrap().as_str(), settings);
+        for invalid in [
+            "http://example.test",
+            "file:///tmp/test",
+            "javascript:alert(1)",
+            "--args",
+            "https:example.test",
+            "https:///example.test",
+            "https://",
+            "https://user@example.test",
+            "https://example.test/\n--args",
+            "https://example.test\\path",
+        ] {
+            assert!(external_url(invalid).is_err());
+        }
+    }
 
     fn source() -> CalendarSource {
         CalendarSource {
@@ -566,11 +760,128 @@ mod tests {
             .unwrap()
             .with_timezone(&Local)
             .naive_local();
-        assert_eq!(ical_date("20261211T054500Z", None), Some((utc, false)));
+        let local = |date: FeedDate| Some(date.display_time(date.key()?));
         assert_eq!(
-            ical_date("20261210T214500", Some("America/Los_Angeles")),
-            Some((utc, false))
+            FeedDate::parse("20261211T054500Z", None).and_then(local),
+            Some(utc)
         );
+        assert_eq!(
+            FeedDate::parse("20261210T214500", Some("America/Los_Angeles")).and_then(local),
+            Some(utc)
+        );
+    }
+
+    fn recurring(properties: &str, from: &str, until: &str) -> Vec<CalendarEventItem> {
+        let text = format!(
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:series\n{properties}\nEND:VEVENT\nEND:VCALENDAR"
+        );
+        parse_feed(text.as_bytes(), &source(), Range::new(from, until).unwrap()).unwrap()
+    }
+
+    fn dates(items: &[CalendarEventItem]) -> Vec<&str> {
+        items.iter().map(|item| item.date.as_str()).collect()
+    }
+
+    #[test]
+    fn expands_weekly_interval_count_and_inclusive_until() {
+        let series =
+            "DTSTART;VALUE=DATE:20260105\nRRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=4";
+        let all = recurring(series, "2026-01-01", "2026-02-28");
+        assert_eq!(
+            dates(&all),
+            ["2026-01-05", "2026-01-07", "2026-01-19", "2026-01-21"]
+        );
+        let one = recurring(series, "2026-01-19", "2026-01-19");
+        assert_eq!(one[0].id, all[2].id);
+        assert_ne!(all[0].id, all[1].id);
+        let until = recurring(
+            "DTSTART;VALUE=DATE:20260101\nRRULE:FREQ=DAILY;INTERVAL=3;UNTIL=20260107",
+            "2026-01-01",
+            "2026-01-31",
+        );
+        assert_eq!(dates(&until), ["2026-01-01", "2026-01-04", "2026-01-07"]);
+    }
+
+    #[test]
+    fn old_open_ended_series_keeps_overnight_occurrences_and_deduplicates_rdates() {
+        let items = recurring("DTSTART:19000101T230000\nDTEND:19000102T010000\nRRULE:FREQ=DAILY\nRDATE:20260302T230000,20260302T120000", "2026-03-02", "2026-03-02");
+        assert_eq!(dates(&items), ["2026-03-01", "2026-03-02", "2026-03-02"]);
+        assert_eq!(items[0].end_time, "01:00");
+        assert_eq!(items[2].start_time, "12:00");
+    }
+
+    #[test]
+    fn utc_until_includes_last_zoned_occurrence_across_dst() {
+        let items = recurring("DTSTART;TZID=America/New_York:20260301T090000\nRRULE:FREQ=WEEKLY;UNTIL=20260315T130000Z", "2026-02-28", "2026-03-31");
+        assert_eq!(items.len(), 3);
+        for (item, (day, hour)) in items.iter().zip([(1, 14), (8, 13), (15, 13)]) {
+            let expected = Utc
+                .with_ymd_and_hms(2026, 3, day, hour, 0, 0)
+                .unwrap()
+                .with_timezone(&Local);
+            assert_eq!(item.start_time, expected.format("%H:%M").to_string());
+            assert_eq!(item.date, expected.date_naive().to_string());
+        }
+    }
+
+    #[test]
+    fn monthly_and_yearly_rules_skip_invalid_dates_before_counting() {
+        let months = recurring(
+            "DTSTART:20260131T120000\nRRULE:FREQ=MONTHLY;COUNT=3",
+            "2026-01-01",
+            "2026-06-01",
+        );
+        assert_eq!(dates(&months), ["2026-01-31", "2026-03-31", "2026-05-31"]);
+        let years = recurring(
+            "DTSTART;VALUE=DATE:20200229\nRRULE:FREQ=YEARLY;COUNT=3",
+            "2023-01-01",
+            "2032-12-31",
+        );
+        assert_eq!(dates(&years), ["2024-02-29", "2028-02-29"]);
+        let last = recurring(
+            "DTSTART:20260130T120000\nRRULE:FREQ=MONTHLY;BYDAY=-1FR;COUNT=3",
+            "2026-02-01",
+            "2026-03-31",
+        );
+        assert_eq!(dates(&last), ["2026-02-27", "2026-03-27"]);
+    }
+
+    #[test]
+    fn recurring_zoned_time_skips_dst_gap_without_using_up_count() {
+        let items = recurring("DTSTART;TZID=America/New_York:20260307T023000\nDTEND;TZID=America/New_York:20260307T033000\nRRULE:FREQ=DAILY;COUNT=3", "2026-03-06", "2026-03-12");
+        let expected = [(7, 7), (9, 6), (10, 6)];
+        assert_eq!(items.len(), expected.len());
+        for (item, (day, hour)) in items.iter().zip(expected) {
+            let start = Utc.with_ymd_and_hms(2026, 3, day, hour, 30, 0).unwrap();
+            assert_eq!(
+                item.start_time,
+                start.with_timezone(&Local).format("%H:%M").to_string()
+            );
+            assert_eq!(
+                item.date,
+                start.with_timezone(&Local).date_naive().to_string()
+            );
+            assert_eq!(
+                item.end_time,
+                (start + chrono::Duration::hours(1))
+                    .with_timezone(&Local)
+                    .format("%H:%M")
+                    .to_string()
+            );
+        }
+    }
+
+    #[test]
+    fn exclusions_moves_and_cancellations_apply_in_any_feed_order() {
+        let base = "DTSTART:20260101T100000\nRRULE:FREQ=DAILY;COUNT=5";
+        let original = recurring(base, "2026-01-03", "2026-01-03");
+        let properties = format!("RECURRENCE-ID:20260103T100000\nDTSTART:20260201T110000\nSUMMARY:Moved\nEND:VEVENT\nBEGIN:VEVENT\nUID:series\n{base}\nEXDATE:20260102T100000,20260104T100000\nEND:VEVENT\nBEGIN:VEVENT\nUID:series\nRECURRENCE-ID:20260105T100000\nSTATUS:CANCELLED");
+        let january = recurring(&properties, "2026-01-01", "2026-01-31");
+        assert_eq!(dates(&january), ["2026-01-01"]);
+        let moved = recurring(&properties, "2026-02-01", "2026-02-01");
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].title, "Moved");
+        assert_eq!(moved[0].id, original[0].id);
     }
 
     #[test]

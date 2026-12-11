@@ -163,6 +163,15 @@ export interface CalendarSource {
   eventCount: number;
 }
 
+export interface AppleCalendarInfo {
+  id: string;
+  title: string;
+  sourceTitle: string;
+  sourceType: string;
+  color?: string | null;
+  isGoogle: boolean;
+}
+
 export interface CalendarEventItem {
   id: string;
   title: string;
@@ -170,6 +179,8 @@ export interface CalendarEventItem {
   startTime: string;
   endTime: string;
   calendarName: string;
+  calendarColor?: string | null;
+  sourceTitle?: string | null;
   location?: string;
   notes?: string;
   allDay: boolean;

@@ -388,6 +388,10 @@ pub fn run() {
     };
     tauri::Builder::default()
         .manage(Arc::new(Mutex::new(services)))
+        .setup(|app| {
+            calendar::start_observer(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
             get_sync_status,
@@ -405,6 +409,8 @@ pub fn run() {
             speech::start_dictation,
             speech::stop_dictation,
             calendar::list_calendar_sources,
+            calendar::list_apple_calendars,
+            calendar::open_external_url,
             calendar::connect_calendar_source,
             calendar::disconnect_calendar_source,
             calendar::get_calendar_events,

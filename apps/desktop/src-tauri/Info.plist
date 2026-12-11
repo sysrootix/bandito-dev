@@ -4,4 +4,6 @@
 <key>NSMicrophoneUsageDescription</key><string>Bandito использует микрофон для голосовой диктовки заметок и вопросов.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Bandito распознаёт вашу речь, чтобы превращать её в заметки.</string>
 <key>NSAppleEventsUsageDescription</key><string>Bandito показывает события из выбранного календаря.</string>
+<key>NSCalendarsUsageDescription</key><string>Bandito показывает события и встречи из вашего календаря Apple.</string>
+<key>NSCalendarsFullAccessUsageDescription</key><string>Bandito показывает события и встречи из вашего календаря Apple.</string>
 </dict></plist>
