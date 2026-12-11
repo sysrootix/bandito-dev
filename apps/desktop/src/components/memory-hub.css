@@ -823,3 +823,55 @@
     }
   }
 }
+
+.memory-overview-list {
+  padding: 6px;
+  border-radius: 11px;
+}
+.memory-overview-list .mh-note-row {
+  border-radius: 10px;
+  padding-inline: 8px;
+}
+.mh-imports button span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mh-imports button svg {
+  flex-shrink: 0;
+}
+.mh-chat .question {
+  margin-bottom: 2px;
+}
+.mh-message-tools {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 11px;
+}
+.mh-message-tools.is-question {
+  justify-content: flex-end;
+  margin-bottom: 14px;
+}
+.mh-message-tools time {
+  margin-inline: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.mh-message-tools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 26px;
+  gap: 4px;
+  border-radius: 6px;
+}
+.mh-message-tools button:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  background: var(--hover);
+  color: var(--text);
+}
+.mh-message-tools button[aria-pressed="true"] {
+  color: var(--accent);
+}

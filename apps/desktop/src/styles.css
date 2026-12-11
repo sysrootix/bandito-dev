@@ -1683,3 +1683,38 @@ details[open] summary > svg:last-child {
   .topbar .ai-select { min-width: 0; }
   .topbar .ai-select span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 }
+
+.history-swipe-indicator {
+  --progress: 0;
+  --travel: -36px;
+  position: fixed;
+  inset: 50% auto auto 8px;
+  z-index: 12;
+  pointer-events: none;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 3px 12px #0003;
+  opacity: var(--progress);
+  transform: translate(calc(var(--travel) * (1 - var(--progress))), -50%);
+  transition: opacity 100ms ease-out, transform 120ms ease-out;
+}
+.history-swipe-indicator[data-edge="right"] {
+  --travel: 36px;
+  left: auto;
+  right: 8px;
+}
+.history-swipe-indicator[data-edge="right"] svg {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .history-swipe-indicator {
+    transform: translateY(-50%);
+    transition: none;
+  }
+}

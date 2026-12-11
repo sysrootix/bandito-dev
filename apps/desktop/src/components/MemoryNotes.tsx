@@ -17,6 +17,7 @@ import { MarkdownView, plainSnippet } from "./MarkdownView";
 import { IconButton, TopicIcon, when } from "./shared";
 import { SelectDropdown } from "./SelectDropdown";
 
+export const VISIBLE_STEP = 40;
 export type MemoryEntry = { topic: Topic; note: Note };
 export type MemoryMutation = (
   action: () => Promise<unknown>,
@@ -259,7 +260,7 @@ export function MemoryNotes({
   const [filter, setFilter] = useState<SourceFilter>("Все");
   const [topicFilter, setTopic] = useState("");
   const [sort, setSort] = useState("recent");
-  const [limit, setLimit] = useState(60);
+  const [limit, setLimit] = useState(VISIBLE_STEP);
   const [cards, setCards] = useState(false);
   const visible = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase("ru");
@@ -280,7 +281,7 @@ export function MemoryNotes({
     ({ topic, note }) => topic.id === selectedTopicId && note.id === focusNote,
   );
   const clear = () => {
-    setLimit(60);
+    setLimit(VISIBLE_STEP);
     if (selectedTopicId || focusNote) select("", "");
   };
   return (
@@ -318,7 +319,10 @@ export function MemoryNotes({
         <SelectDropdown
           label="Сортировка заметок"
           value={sort}
-          onChange={setSort}
+          onChange={(value) => {
+            setSort(value);
+            setLimit(VISIBLE_STEP);
+          }}
           options={[
             { value: "recent", label: "Сначала свежие" },
             { value: "name", label: "По названию" },
@@ -365,9 +369,9 @@ export function MemoryNotes({
             <button
               type="button"
               className="mh-action mh-more"
-              onClick={() => setLimit((value) => value + 60)}
+              onClick={() => setLimit((value) => value + VISIBLE_STEP)}
             >
-              Показать ещё · {visible.length - limit}
+              Показать ещё ({visible.length - limit})
             </button>
           )}
           {!visible.length && (

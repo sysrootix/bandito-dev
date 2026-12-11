@@ -165,7 +165,16 @@ export function navigate(state: Navigation, action: Action): Navigation {
 
 // Trackpad momentum can continue beyond the cooldown. Re-arm only after
 // a quiet interval, so one continuous swipe makes at most one transition.
-export function listenForHistorySwipe(move: (forward: boolean) => boolean) {
+export function listenForHistorySwipe(
+  move: (forward: boolean) => boolean,
+  preview: (forward: boolean, progress: number) => void,
+) {
+  let hideTimer: ReturnType<typeof setTimeout>;
+  function resetPreview() {
+    clearTimeout(hideTimer);
+    distance = 0;
+    preview(false, 0);
+  }
   let distance = 0,
     lastEvent = -Infinity,
     lastMove = -Infinity,
@@ -186,12 +195,15 @@ export function listenForHistorySwipe(move: (forward: boolean) => boolean) {
       target.closest("input,textarea,select,[contenteditable=true]") ||
       Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.6
     ) {
-      distance = 0;
+      resetPreview();
       return;
     }
     for (let node: Element | null = target; node; node = node.parentElement) {
-      if (node.scrollWidth > node.clientWidth) {
-        distance = 0;
+      if (
+        node.scrollWidth > node.clientWidth &&
+        /^(auto|scroll)$/.test(getComputedStyle(node).overflowX)
+      ) {
+        resetPreview();
         return;
       }
     }
@@ -206,10 +218,17 @@ export function listenForHistorySwipe(move: (forward: boolean) => boolean) {
           : 1);
     if (distance * dx < 0) distance = 0;
     distance += dx;
-    if (Math.abs(distance) < 80) return;
+    const progress = Math.min(Math.abs(distance) / 80, 1);
+    preview(distance > 0, progress);
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(resetPreview, progress === 1 ? 90 : 180);
+    if (progress < 1) return;
     consumed = true;
     if (move(distance > 0)) lastMove = now;
   };
   window.addEventListener("wheel", onWheel, { passive: false });
-  return () => window.removeEventListener("wheel", onWheel);
+  return () => {
+    clearTimeout(hideTimer);
+    window.removeEventListener("wheel", onWheel);
+  };
 }

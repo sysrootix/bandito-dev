@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
@@ -17,6 +17,7 @@ import { IconButton, Modal, TopicIcon, when } from "./shared";
 import { EditableNoteBody } from "./EditableNoteBody";
 import { NoteEditor } from "./NoteEditor";
 import { plainSnippet } from "./MarkdownView";
+import { VISIBLE_STEP } from "./MemoryNotes";
 import "./task-row.css";
 import "./topic.css";
 
@@ -200,6 +201,18 @@ export function TopicView({
   act: Act;
   busy: boolean;
 }) {
+  const [limit, setLimit] = useState(VISIBLE_STEP);
+  const notes = topic?.notes;
+  const visibleNotes = useMemo(() => notes?.slice(0, limit), [notes, limit]);
+  const latestNote = useMemo(
+    () =>
+      notes?.reduce<Note | undefined>(
+        (latest, note) =>
+          !latest || note.updated_at > latest.updated_at ? note : latest,
+        undefined,
+      ),
+    [notes],
+  );
   const [adding, setAdding] = useState(false);
   const [task, setTask] = useState("");
   const [picking, setPicking] = useState(false);
@@ -220,10 +233,9 @@ export function TopicView({
         <p className="muted">Здесь появятся темы из вашей памяти.</p>
       </div>
     );
-  const focused = topic.notes.find((note) => note.id === focusNote);
-  const latestNote = [...topic.notes].sort((a, b) =>
-    b.updated_at.localeCompare(a.updated_at),
-  )[0];
+  const focused =
+    focusNote && topic.notes.find((note) => note.id === focusNote);
+
   const ancestors = hierarchy.ancestors(topic.id);
   const children = hierarchy.children.get(topic.id);
   const openTasks = topic.tasks.filter((t) => !t.done).length;
@@ -380,7 +392,7 @@ export function TopicView({
               </button>
             </div>
             <div className="topic-note-list">
-              {topic.notes.map((note) => (
+              {visibleNotes?.map((note) => (
                 <button
                   key={note.id}
                   id={"note-" + note.id}
@@ -399,6 +411,15 @@ export function TopicView({
                 </button>
               ))}
             </div>
+            {topic.notes.length > limit && (
+              <button
+                type="button"
+                className="mh-action mh-more"
+                onClick={() => setLimit((value) => value + VISIBLE_STEP)}
+              >
+                Показать ещё ({topic.notes.length - limit})
+              </button>
+            )}
             {!topic.notes.length && (
               <p className="muted">
                 <FileText size={15} /> Здесь появится первая запись.
