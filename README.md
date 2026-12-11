@@ -1,8 +1,8 @@
-# Kora *(working codename)*
+# Bandito (`bandito.dev`)
 
 **One private, local-first memory for every AI tool you use.**
 
-> Read in Russian: [README.ru.md](README.ru.md) · Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · Build a plugin: [docs/BUILDING_A_PLUGIN.md](docs/BUILDING_A_PLUGIN.md)
+> Website: [bandito.dev](https://bandito.dev) · Read in Russian: [README.ru.md](README.ru.md) · Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · Build a plugin: [docs/BUILDING_A_PLUGIN.md](docs/BUILDING_A_PLUGIN.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-white.svg)](LICENSE)
 [![CI](https://github.com/sysrootix/kora/actions/workflows/ci.yml/badge.svg)](https://github.com/sysrootix/kora/actions/workflows/ci.yml)

@@ -1,8 +1,8 @@
-# Kora *(рабочее кодовое имя)*
+# Bandito (`bandito.dev`)
 
 **Единая личная память для всех ваших нейросетей — локальная, быстрая и с открытым кодом.**
 
-> English version: [README.md](README.md) · Архитектура: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · Дизайн-система: [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md)
+> Сайт: [bandito.dev](https://bandito.dev) · English version: [README.md](README.md) · Архитектура: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · Дизайн-система: [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md)
 
 ## Зачем это нужно
 
