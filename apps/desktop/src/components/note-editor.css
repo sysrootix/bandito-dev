@@ -1,0 +1,92 @@
+.note-editor {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--canvas);
+  overflow: hidden;
+}
+.ne-bar,
+.ne-tools,
+.ne-modes,
+.ne-link {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.ne-bar {
+  justify-content: space-between;
+  gap: 5px;
+  padding: 6px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.ne-tools {
+  gap: 1px;
+}
+.ne-bar button {
+  padding: 5px;
+  border-radius: 5px;
+  color: var(--muted);
+}
+.ne-tools button {
+  display: grid;
+  place-items: center;
+  min-height: 27px;
+}
+.ne-bar button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+.ne-modes {
+  gap: 2px;
+  background: var(--canvas);
+  padding: 2px;
+  border-radius: 6px;
+}
+.ne-modes button {
+  font-size: 11px;
+  padding: 4px 7px;
+}
+.ne-modes [aria-pressed="true"] {
+  background: var(--active);
+  color: var(--text);
+}
+.note-editor textarea,
+.ne-preview {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 10em;
+  padding: 12px;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  line-height: 1.6;
+}
+.ne-preview {
+  max-height: 48vh;
+  overflow: auto;
+}
+.note-editor:focus-within {
+  border-color: var(--faint);
+}
+.ne-link {
+  gap: 5px;
+  padding: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.ne-link input {
+  width: 0;
+  min-width: 90px;
+  flex: 1;
+}
+.ne-error {
+  display: block;
+  color: #f2b2a8;
+  padding: 6px 10px;
+}
+.ne-add {
+  margin-top: 12px;
+  font-size: 12px;
+}

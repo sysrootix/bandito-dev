@@ -1,5 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
+  FilePlus,
+  FolderPlus,
   Check,
   ChevronRight,
   LockKeyhole,
@@ -19,6 +22,7 @@ interface Props {
   busy: boolean;
   open: (id: string) => void;
   create: (parentId: string) => void;
+  createNote: (topicId: string) => void;
   onDeleteTopic: (id: string) => void;
 }
 
@@ -41,10 +45,61 @@ export function FolderTree({
   busy,
   open,
   create,
+  createNote,
   onDeleteTopic,
 }: Props) {
   const [expanded, setExpanded] = useState(() => storedFolders(storageKey));
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{
+    topic: Topic;
+    x: number;
+    y: number;
+    trigger: HTMLElement;
+  } | null>(null);
+  const [confirmMenu, setConfirmMenu] = useState(false);
+  const popup = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = popup.current;
+    if (!menu || !el) return;
+    const r = el.getBoundingClientRect();
+    el.style.left =
+      Math.max(4, Math.min(menu.x, window.innerWidth - r.width - 4)) + "px";
+    el.style.top =
+      Math.max(4, Math.min(menu.y, window.innerHeight - r.height - 4)) + "px";
+    el.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({
+      preventScroll: true,
+    });
+  }, [menu, confirmMenu]);
+  useLayoutEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const outside = (e: PointerEvent) => {
+      if (!popup.current?.contains(e.target as Node)) close();
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close();
+        menu.trigger.focus({ preventScroll: true });
+      }
+    };
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("keydown", escape);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("keydown", escape);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [menu]);
+  function choose(action: (id: string) => void) {
+    if (!menu) return;
+    setMenu(null);
+    menu.trigger.focus({ preventScroll: true });
+    action(menu.topic.id);
+  }
   const confirmLabel = useRef<HTMLSpanElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -90,6 +145,20 @@ export function FolderTree({
     return (
       <li key={topic.id}>
         <div
+          onContextMenu={(e) => {
+            e.preventDefault();
+            const trigger =
+              e.currentTarget.querySelector<HTMLElement>(".topic-link")!;
+            const rect = trigger.getBoundingClientRect();
+            setConfirmId(null);
+            setConfirmMenu(false);
+            setMenu({
+              topic,
+              x: e.clientX || rect.left,
+              y: e.clientY || rect.bottom,
+              trigger,
+            });
+          }}
           className={"folder-row" + (selectedId === topic.id ? " current" : "")}
         >
           {children ? (
@@ -218,6 +287,106 @@ export function FolderTree({
           <ul aria-label={group}>{roots.map(branch)}</ul>
         </div>
       ))}
+      {menu &&
+        createPortal(
+          <div
+            ref={popup}
+            className="folder-menu"
+            role="menu"
+            aria-label={"Действия с папкой «" + menu.topic.title + "»"}
+            onMouseDown={(e) => {
+              // WebKit otherwise blurs the menu before dispatching the button click.
+              if (e.button === 0) e.preventDefault();
+            }}
+            onBlur={(e) => {
+              if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget))
+                setMenu(null);
+            }}
+            onKeyDown={(e) => {
+              const buttons = Array.from(
+                e.currentTarget.querySelectorAll<HTMLButtonElement>(
+                  "button:not(:disabled)",
+                ),
+              );
+              const index = buttons.indexOf(
+                document.activeElement as HTMLButtonElement,
+              );
+              const next = {
+                ArrowDown: index + 1,
+                ArrowUp: index - 1,
+                Home: 0,
+                End: buttons.length - 1,
+              }[e.key];
+              if (next !== undefined && buttons.length) {
+                e.preventDefault();
+                buttons[(next + buttons.length) % buttons.length].focus();
+              }
+            }}
+          >
+            {confirmMenu ? (
+              <>
+                <span className="folder-menu-question">
+                  Удалить папку «{menu.topic.title}» и её заметки?
+                </span>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => setConfirmMenu(false)}
+                >
+                  <X size={15} />
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="danger"
+                  disabled={busy}
+                  onClick={() => choose(onDeleteTopic)}
+                >
+                  <Trash2 size={15} />
+                  Подтвердить удаление
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={busy}
+                  onClick={() => choose(createNote)}
+                >
+                  <FilePlus size={15} />
+                  Новая заметка
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={busy}
+                  onClick={() => choose(create)}
+                >
+                  <FolderPlus size={15} />
+                  Новая подпапка
+                </button>
+                {!reservedTopicIds.includes(menu.topic.id) && (
+                  <>
+                    <hr />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="danger"
+                      disabled={busy}
+                      onClick={() => setConfirmMenu(true)}
+                    >
+                      <Trash2 size={15} />
+                      Удалить папку
+                    </button>
+                  </>
+                )}
+              </>
+            )}
+          </div>,
+          document.body,
+        )}
     </nav>
   );
 }

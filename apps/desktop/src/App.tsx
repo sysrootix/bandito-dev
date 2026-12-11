@@ -195,7 +195,7 @@ function Workspace({
     [lastSettingsTab],
   );
   const lastTopic = useRef("");
-  const [newNote, setNewNote] = useState(0);
+  const [newNote, setNewNote] = useState<string | null>(null);
   const [newConversation, setNewConversation] = useState(0);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
@@ -415,7 +415,7 @@ function Workspace({
       else if (matches("\\", "Backslash")) toggleSidebar();
       else if (matches("n", "KeyN")) {
         if (!snapshot) return;
-        if (view === "topics" && current) setNewNote((value) => value + 1);
+        if (view === "topics" && current) setNewNote(current.id);
         else setNewConversation((value) => value + 1);
       } else {
         const section =
@@ -710,6 +710,10 @@ function Workspace({
               busy={busy}
               open={openTopic}
               create={setCreateParent}
+              createNote={(id) => {
+                openTopic(id);
+                setNewNote(id);
+              }}
               onDeleteTopic={(id) => void act(() => backend.deleteTopic(id))}
             />
           )}
@@ -890,7 +894,10 @@ function Workspace({
             )}
             {view === "topics" && (
               <TopicView
-                newRequest={newNote}
+                modal={!!current && newNote === current.id}
+                setModal={(show) =>
+                  setNewNote(show && current ? current.id : null)
+                }
                 key={current?.id}
                 topic={current}
                 hierarchy={hierarchy}

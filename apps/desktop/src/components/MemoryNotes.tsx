@@ -11,6 +11,8 @@ import {
 } from "lucide-react";
 import { backend } from "../lib/backend";
 import { type Note, type Topic } from "../lib/model";
+import { EditableNoteBody } from "./EditableNoteBody";
+import { NoteEditor } from "./NoteEditor";
 import { MarkdownView, plainSnippet } from "./MarkdownView";
 import { IconButton, TopicIcon, when } from "./shared";
 import { SelectDropdown } from "./SelectDropdown";
@@ -108,6 +110,7 @@ export function MemoryReader({
   readOnly?: boolean;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const taskText = topic.tasks
     .filter((task) => !task.done)
@@ -147,11 +150,21 @@ export function MemoryReader({
       )}
       {draft === null ? (
         <>
-          <MarkdownView
-            markdown={
-              note?.body ?? (topicBody || "В этой теме пока нет записей.")
-            }
-          />
+          {note && !readOnly ? (
+            <EditableNoteBody
+              topicId={topic.id}
+              note={note}
+              act={mutate}
+              busy={busy}
+            />
+          ) : (
+            <MarkdownView
+              topicId={topic.id}
+              markdown={
+                note?.body ?? (topicBody || "В этой теме пока нет записей.")
+              }
+            />
+          )}
           {note && !readOnly && (
             <div className="mh-reader-actions">
               <button
@@ -191,25 +204,28 @@ export function MemoryReader({
             className="mh-edit"
             onSubmit={async (event) => {
               event.preventDefault();
+              if (picking || busy) return;
               if (
                 await mutate(() => backend.updateNote(topic.id, note.id, draft))
               )
                 setDraft(null);
             }}
           >
-            <textarea
-              aria-label="Текст заметки"
-              autoFocus
+            <NoteEditor
+              topicId={topic.id}
               value={draft}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={setDraft}
+              autoFocus
+              disabled={busy || picking}
+              onPickingChange={setPicking}
             />
             <div className="actions">
-              <button className="primary" disabled={busy}>
+              <button className="primary" disabled={busy || picking}>
                 Сохранить
               </button>
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || picking}
                 onClick={() => setDraft(null)}
               >
                 Отмена
