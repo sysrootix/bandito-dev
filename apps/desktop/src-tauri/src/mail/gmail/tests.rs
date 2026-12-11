@@ -107,6 +107,8 @@ async fn two_mailboxes_with_identical_message_ids_keep_their_token_sender_and_cu
         to: "friend@example.test".into(),
         subject: "Ответ".into(),
         body: "Текст".into(),
+        html: None,
+        attachments: vec![],
         thread_id: Some(thread.id),
         in_reply_to: Some(thread.messages[0].summary.message_id_header.clone()),
     })

@@ -2,6 +2,7 @@ mod gmail;
 mod mime;
 
 use super::{google_oauth, with_services, Result, Shared};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::{stream, StreamExt};
 use gmail::Gmail;
 use google_oauth::GoogleAccount;
@@ -99,10 +100,69 @@ pub(super) struct SentMessage {
     thread_id: String,
 }
 
+const MAX_ATTACHMENT_BYTES: usize = 15 * 1024 * 1024;
+
+#[derive(Deserialize, Serialize)]
+pub(super) struct OutgoingAttachment {
+    filename: String,
+    size: usize,
+    data: String,
+}
+
+fn read_attachment(path: &Path) -> Result<OutgoingAttachment> {
+    use std::io::Read;
+    let mut options = std::fs::File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(|_| "Не удалось открыть файл.")?;
+    let metadata = file.metadata().map_err(|_| "Не удалось проверить файл.")?;
+    if !metadata.is_file() || metadata.len() > MAX_ATTACHMENT_BYTES as u64 {
+        return Err("Выберите файл размером до 15 МБ.".into());
+    }
+    let filename = path
+        .file_name()
+        .ok_or("У файла нет имени.")?
+        .to_string_lossy()
+        .into_owned();
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.take((MAX_ATTACHMENT_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Не удалось прочитать файл.")?;
+    if bytes.len() > MAX_ATTACHMENT_BYTES {
+        return Err("Размер вложения превышает 15 МБ.".into());
+    }
+    Ok(OutgoingAttachment {
+        filename,
+        size: bytes.len(),
+        data: STANDARD.encode(bytes),
+    })
+}
+
+#[tauri::command]
+pub(super) async fn pick_mail_attachment() -> Result<Option<OutgoingAttachment>> {
+    let Some(file) = rfd::AsyncFileDialog::new()
+        .set_title("Прикрепить файл или фото")
+        .pick_file()
+        .await
+    else {
+        return Ok(None);
+    };
+    tauri::async_runtime::spawn_blocking(move || read_attachment(file.path()))
+        .await
+        .map_err(|_| "Не удалось загрузить вложение.".to_owned())?
+        .map(Some)
+}
+
 struct Outgoing {
     to: String,
     subject: String,
     body: String,
+    html: Option<String>,
+    attachments: Vec<OutgoingAttachment>,
     thread_id: Option<String>,
     in_reply_to: Option<String>,
 }
@@ -261,6 +321,8 @@ pub(super) async fn get_mail_message(
     mailbox(state, account_id).await?.thread(&message_id).await
 }
 
+// Keep the flat IPC arguments compatible with existing drafts.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(super) async fn send_mail_message(
     state: State<'_, Shared>,
@@ -270,6 +332,8 @@ pub(super) async fn send_mail_message(
     body: String,
     thread_id: Option<String>,
     in_reply_to: Option<String>,
+    html: Option<String>,
+    attachments: Option<Vec<OutgoingAttachment>>,
 ) -> Result<SentMessage> {
     mailbox(state, account_id)
         .await?
@@ -277,6 +341,8 @@ pub(super) async fn send_mail_message(
             to,
             subject,
             body,
+            html,
+            attachments: attachments.unwrap_or_default(),
             thread_id,
             in_reply_to,
         })

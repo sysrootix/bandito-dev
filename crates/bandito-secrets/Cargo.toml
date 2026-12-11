@@ -17,3 +17,6 @@ thiserror.workspace = true
 uuid.workspace = true
 chrono.workspace = true
 url = "2"
+data-encoding = "2"
+hmac = "0.12"
+sha1 = "0.10"

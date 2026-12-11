@@ -135,7 +135,8 @@ button.mail-primary:hover:not(:disabled) {
   white-space: nowrap;
   font-size: 11px;
 }
-.mail-account i {
+.mail-account i,
+.mail-account-dot {
   flex: 0 0 7px;
   width: 7px;
   height: 7px;
@@ -302,14 +303,12 @@ button.mail-primary:hover:not(:disabled) {
   gap: 14px;
 }
 .mail-compose label,
-.mail-reply label {
+.mail-editor-label {
   font-size: 12px;
   color: var(--muted);
 }
 .mail-compose input,
-.mail-compose select,
-.mail-compose textarea,
-.mail-reply textarea {
+.mail-link-field input {
   width: 100%;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -318,15 +317,86 @@ button.mail-primary:hover:not(:disabled) {
   border-radius: 9px;
   font: inherit;
 }
-.mail-compose textarea,
-.mail-reply textarea {
-  resize: vertical;
-  min-height: 64px;
-  font-size: 14px;
+.mail-compose .select-trigger {
+  width: 100%;
 }
-.mail-compose button,
-.mail-reply button {
-  justify-self: end;
+.mail-editor-box {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.mail-editor-box:focus-within {
+  border-color: var(--accent);
+}
+.mail-format,
+.mail-link-field,
+.mail-files,
+.mail-draft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.mail-format,
+.mail-link-field {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.mail-format button,
+.mail-attachment button,
+.mail-link-field button {
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px;
+}
+.mail-format button:hover,
+.mail-attachment button:hover,
+.mail-link-field button:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.mail-link-field input {
+  flex: 1;
+  min-width: 90px;
+}
+.mail-editable {
+  min-height: 128px;
+  max-height: 32vh;
+  overflow-y: auto;
+  outline: none;
+  padding: 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text);
+}
+.mail-reply .mail-editable {
+  min-height: 70px;
+}
+.mail-editable ul {
+  padding-inline-start: 1.5em;
+}
+.mail-editable a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.mail-files .mail-attachment {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+}
+.mail-files .mail-attachment span {
+  overflow-wrap: anywhere;
+}
+.mail-draft-actions {
+  justify-content: space-between;
 }
 .mail-more {
   margin: 14px;

@@ -17,14 +17,6 @@ fn input(
     notes: &str,
     otp: &str,
 ) -> SavePasswordInput {
-    let mut notes = notes.to_owned();
-    if !otp.is_empty() {
-        if !notes.is_empty() {
-            notes.push_str("\n\n");
-        }
-        notes.push_str("OTP: ");
-        notes.push_str(otp);
-    }
     SavePasswordInput {
         id: None,
         expected_updated_at: None,
@@ -34,7 +26,8 @@ fn input(
         service_url: url.trim().into(),
         username: username.into(),
         password: password.into(),
-        notes,
+        notes: notes.into(),
+        totp_secret: (!otp.trim().is_empty()).then(|| otp.trim().to_owned()),
         category: "website".into(),
         allow_agents: false,
     }
@@ -218,11 +211,149 @@ impl Parsed {
     }
 }
 
+// Read only the chosen text. Shell substitutions and process environment variables
+// are never evaluated, even when the export contains a dollar sign.
+fn env_assignment<'a>(line: &'a str, lines: &mut std::str::Lines<'a>) -> Option<(&'a str, String)> {
+    let line = line.strip_prefix("export ").unwrap_or(line).trim_start();
+    let (key, raw) = line.split_once('=')?;
+    let key = key.trim();
+    let mut bytes = key.bytes();
+    if !bytes
+        .next()
+        .is_some_and(|c| c == b'_' || c.is_ascii_alphabetic())
+        || !bytes.all(|c| c == b'_' || c.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+    let raw = raw.trim_start();
+    let value = if raw.starts_with(['\'', '"']) {
+        let quote = raw.chars().next()?;
+        let mut chars = raw[1..].chars();
+        let mut value = String::new();
+        loop {
+            let Some(c) = chars.next() else {
+                chars = lines.next()?.chars();
+                value.push('\n');
+                continue;
+            };
+            if c == quote {
+                break;
+            }
+            if quote == '"' && c == '\\' {
+                let Some(escaped) = chars.next() else {
+                    // A backslash at the end of a double-quoted line joins the lines.
+                    chars = lines.next()?.chars();
+                    continue;
+                };
+                match escaped {
+                    '"' => value.push('"'),
+                    '\\' => value.push('\\'),
+                    'n' => value.push('\n'),
+                    'r' => value.push('\r'),
+                    't' => value.push('\t'),
+                    other => {
+                        value.push('\\');
+                        value.push(other);
+                    }
+                }
+            } else {
+                value.push(c);
+            }
+        }
+        let suffix = chars.as_str().trim_start();
+        if !suffix.is_empty() && !suffix.starts_with('#') {
+            return None;
+        }
+        value
+    } else {
+        let mut last_space = false;
+        let end = raw
+            .char_indices()
+            .find_map(|(i, c)| {
+                let comment = c == '#' && last_space;
+                last_space = c.is_whitespace();
+                comment.then_some(i)
+            })
+            .unwrap_or(raw.len());
+        raw[..end].trim_end().to_owned()
+    };
+    Some((key, value))
+}
+
+fn parse_env(text: &str) -> Parsed {
+    let mut result = Parsed {
+        format: "Brain / .env",
+        inputs: vec![],
+        failed: 0,
+    };
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        let line = line.trim_start();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((key, value)) = env_assignment(line, &mut lines) {
+            let mut credential = input(key, "", "", &value, "", "");
+            credential.category = "api".into();
+            result.push(credential);
+        } else {
+            result.failed += 1;
+        }
+    }
+    result
+}
+
 pub(super) fn parse(text: &str, hint: &str) -> Result<Parsed> {
     let text = text.trim_start_matches('\u{feff}');
+    if matches!(hint, "env" | "brain") {
+        return Ok(parse_env(text));
+    }
     if text.trim_start().starts_with(['{', '[']) {
         parse_json(text)
     } else {
         parse_csv(text, hint)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mixed_multiline_env_values_preserve_whitespace_without_importing_inner_assignments() {
+        let export = concat!(
+            "TOKEN=first # trailing comment\r\n",
+            "PEM='line one  \r\n",
+            "# still content\r\n",
+            "INNER=part of the key\r\n",
+            "\r\n",
+            "  last line' # outside\r\n",
+            "QUOTED=\"line one\n",
+            r#"line two \"quoted\""#,
+            "\n",
+            "line three\"\n",
+            "BAD-NAME=skip\n",
+            "AFTER=literal${HOME}\n",
+            "UNCLOSED='tail",
+        );
+        let parsed = parse_env(export);
+        assert_eq!(parsed.failed, 2);
+        let pairs: Vec<_> = parsed
+            .inputs
+            .iter()
+            .map(|v| (v.title.as_str(), v.password.as_str()))
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                ("TOKEN", "first"),
+                (
+                    "PEM",
+                    "line one  \n# still content\nINNER=part of the key\n\n  last line"
+                ),
+                ("QUOTED", "line one\nline two \"quoted\"\nline three"),
+                ("AFTER", "literal${HOME}"),
+            ]
+        );
     }
 }

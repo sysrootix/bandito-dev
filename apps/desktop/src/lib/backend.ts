@@ -1,4 +1,4 @@
-import type { GoogleAccount, MailPage, MailThread, OutgoingMail } from "./mail";
+import type { GoogleAccount, MailAttachment, MailPage, MailThread, OutgoingMail } from "./mail";
 import { listen } from "@tauri-apps/api/event";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import {
@@ -139,6 +139,8 @@ export const backend = {
       { accountId, messageId },
       desktopGoogle,
     ),
+  pickMailAttachment: () =>
+    call<MailAttachment | null>("pick_mail_attachment", {}, desktopGoogle),
   sendMailMessage: (args: OutgoingMail) =>
     call<{ id: string; threadId: string }>(
       "send_mail_message",

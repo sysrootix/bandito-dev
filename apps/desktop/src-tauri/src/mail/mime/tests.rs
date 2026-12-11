@@ -10,6 +10,8 @@ fn draft() -> Outgoing {
             .trim()
             .into(),
         body: "Здравствуйте!\nВстречаемся завтра?\nДо встречи.".into(),
+        html: None,
+        attachments: vec![],
         thread_id: Some("thread-123".into()),
         in_reply_to: Some("<original@example.test>".into()),
     }
@@ -123,4 +125,65 @@ fn reply_uses_reply_to_or_sender_and_uses_recipient_for_own_sent_mail() {
         from_only.reply_recipient("reader@example.test", false),
         "jane@example.test"
     );
+}
+
+#[test]
+fn mixed_mail_preserves_files_names_and_both_body_formats() {
+    let mut mail = draft();
+    mail.html = Some("<b>Здравствуйте!</b>".into());
+    let dir = tempfile::tempdir().unwrap();
+    let name = "большая фотография (1).png";
+    let path = dir.path().join(name);
+    let bytes: Vec<u8> = (0..=255).collect();
+    std::fs::write(&path, &bytes).unwrap();
+    mail.attachments
+        .push(super::super::read_attachment(&path).unwrap());
+    mail.attachments.push(OutgoingAttachment {
+        filename: "empty.bin".into(),
+        size: 0,
+        data: String::new(),
+    });
+    let raw = URL_SAFE_NO_PAD
+        .decode(compose("a@example.test", &mail).unwrap())
+        .unwrap();
+    let parsed = mailparse::parse_mail(&raw).unwrap();
+    assert!(raw.is_ascii());
+    assert_eq!(parsed.ctype.mimetype, "multipart/mixed");
+    assert_eq!(parsed.subparts.len(), 3);
+    let body = &parsed.subparts[0];
+    assert_eq!(body.ctype.mimetype, "multipart/alternative");
+    assert_eq!(
+        body.subparts[0].get_body().unwrap(),
+        mail.body.replace('\n', "\r\n")
+    );
+    assert_eq!(body.subparts[1].get_body().unwrap(), mail.html.unwrap());
+    let image = &parsed.subparts[1];
+    assert_eq!(image.ctype.mimetype, "image/png");
+    assert_eq!(image.get_content_disposition().params["filename"], name);
+    assert_eq!(image.get_body_raw().unwrap(), bytes);
+    assert!(parsed.subparts[2].get_body_raw().unwrap().is_empty());
+}
+
+#[test]
+fn attachment_guards_apply_to_picker_and_send() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("oversize.bin");
+    std::fs::File::create(&path)
+        .unwrap()
+        .set_len(MAX_ATTACHMENT_BYTES as u64 + 1)
+        .unwrap();
+    assert!(super::super::read_attachment(&path).is_err());
+    let mut file = OutgoingAttachment {
+        filename: "bad\r\nX: name".into(),
+        size: 0,
+        data: String::new(),
+    };
+    let mut raw = String::new();
+    assert!(write_attachment(&mut raw, &file).is_err());
+    file.filename = "photo.png".into();
+    file.size = MAX_ATTACHMENT_BYTES + 1;
+    assert!(write_attachment(&mut raw, &file).is_err());
+    file.size = 1;
+    file.data = "!!!!".into();
+    assert!(write_attachment(&mut raw, &file).is_err());
 }

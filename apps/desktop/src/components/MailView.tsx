@@ -1,10 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-} from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Bookmark,
@@ -16,7 +10,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Send,
 } from "lucide-react";
 import { backend } from "../lib/backend";
 import type {
@@ -29,6 +22,8 @@ import type {
 import { APP_NAME } from "../config/brand";
 import { BrandIcon } from "./BrandIcons";
 import { errorMessage, IconButton, Modal, when } from "./shared";
+import { MailDraftForm } from "./MailDraftForm";
+import { SelectDropdown } from "./SelectDropdown";
 import "./mail.css";
 
 type Actions = {
@@ -65,32 +60,8 @@ function Compose({
   const [accountId, setAccountId] = useState(from || accounts[0].id);
   const [to, setTo] = useState("");
   const [subject, setSubject] = useState("");
-  const [body, setBody] = useState("");
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState("");
   const active = useRef(false);
   const recipient = useRef<HTMLInputElement>(null);
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (active.current) return;
-    active.current = true;
-    setError("");
-    setSending(true);
-    try {
-      await backend.sendMailMessage({
-        accountId,
-        to: to.trim(),
-        subject,
-        body,
-      });
-      sent();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      active.current = false;
-      setSending(false);
-    }
-  };
   return (
     <Modal
       title="Новое письмо"
@@ -99,62 +70,65 @@ function Compose({
       }}
       initialFocus={recipient}
     >
-      <form className="mail-compose" onSubmit={submit}>
-        <label>
-          От кого
-          <select
-            value={accountId}
-            onChange={(e) => setAccountId(e.target.value)}
-            disabled={sending}
-          >
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.email}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Кому
-          <input
-            type="email"
-            multiple
-            required
-            ref={recipient}
-            value={to}
-            onChange={(e) => setTo(e.target.value)}
-            placeholder="name@example.com"
-            disabled={sending}
-          />
-        </label>
-        <label>
-          Тема
-          <input
-            value={subject}
-            onChange={(e) => setSubject(e.target.value)}
-            disabled={sending}
-          />
-        </label>
-        <label>
-          Письмо
-          <textarea
-            required
-            rows={8}
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            disabled={sending}
-          />
-        </label>
-        {error && (
-          <p className="mail-status" role="alert">
-            {error}
-          </p>
+      <MailDraftForm
+        label="Письмо"
+        busy={(value) => {
+          active.current = value;
+        }}
+        send={async (draft) => {
+          await backend.sendMailMessage({
+            accountId,
+            to: to.trim(),
+            subject,
+            ...draft,
+          });
+          sent();
+        }}
+        fields={(sending) => (
+          <>
+            <label>
+              От кого
+              <SelectDropdown
+                label="От кого"
+                value={accountId}
+                onChange={setAccountId}
+                disabled={sending}
+                options={accounts.map((account) => ({
+                  value: account.id,
+                  label: account.email,
+                  icon: (
+                    <i
+                      className="mail-account-dot"
+                      style={{ backgroundColor: account.color }}
+                    />
+                  ),
+                }))}
+              />
+            </label>
+            <label>
+              Кому
+              <input
+                type="email"
+                multiple
+                required
+                ref={recipient}
+                value={to}
+                onChange={(e) => setTo(e.target.value)}
+                placeholder="name@example.com"
+                disabled={sending}
+              />
+            </label>
+            <label>
+              Тема
+              <input
+                value={subject}
+                onChange={(e) => setSubject(e.target.value)}
+                disabled={sending}
+              />
+            </label>
+          </>
         )}
-        <button className="mail-primary" disabled={sending || !body.trim()}>
-          <Send size={15} />
-          {sending ? "Отправляем…" : "Отправить"}
-        </button>
-      </form>
+      />
     </Modal>
   );
 }
@@ -174,11 +148,9 @@ function Reader({
   const [thread, setThread] = useState<MailThread | null>(null);
   const [loadError, setLoadError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const [reply, setReply] = useState("");
-  const [sending, setSending] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
-  const actionLock = useRef({ send: false, save: false });
+  const savingLock = useRef(false);
   const { accountId, id } = selected;
   useEffect(() => {
     let current = true;
@@ -224,42 +196,9 @@ function Reader({
         ].join("\n"),
       )
       .join("\n\n────────\n\n") ?? "";
-  const send = async (event: FormEvent) => {
-    event.preventDefault();
-    if (
-      !original?.replyTo ||
-      !original.messageIdHeader ||
-      !thread ||
-      actionLock.current.send ||
-      !reply.trim()
-    )
-      return;
-    actionLock.current.send = true;
-    setSending(true);
-    const outgoing: OutgoingMail = {
-      accountId,
-      to: original.replyTo,
-      subject: original.subject,
-      body: reply,
-      threadId: thread.id,
-      inReplyTo: original.messageIdHeader || undefined,
-    };
-    try {
-      await backend.sendMailMessage(outgoing);
-      setReply("");
-      setSaved(false);
-      setAttempt((v) => v + 1);
-      report("Ответ отправлен с " + selected.accountEmail);
-    } catch (e) {
-      report(errorMessage(e));
-    } finally {
-      actionLock.current.send = false;
-      setSending(false);
-    }
-  };
   const saveThread = async () => {
-    if (actionLock.current.save || saved) return;
-    actionLock.current.save = true;
+    if (savingLock.current || saved) return;
+    savingLock.current = true;
     setSaving(true);
     try {
       await save(selected, content);
@@ -267,7 +206,7 @@ function Reader({
     } catch (e) {
       report(errorMessage(e));
     } finally {
-      actionLock.current.save = false;
+      savingLock.current = false;
       setSaving(false);
     }
   };
@@ -344,26 +283,24 @@ function Reader({
               можете написать новое письмо.
             </p>
           ) : (
-            <form className="mail-reply" onSubmit={send}>
-              <label>
-                Ответ с {selected.accountEmail}
-                <textarea
-                  value={reply}
-                  onChange={(e) => setReply(e.target.value)}
-                  disabled={sending}
-                  placeholder="Ваш ответ…"
-                  required
-                  rows={3}
-                />
-              </label>
-              <button
-                className="mail-primary"
-                disabled={sending || !reply.trim()}
-              >
-                <Send size={14} />
-                {sending ? "Отправляем…" : "Отправить"}
-              </button>
-            </form>
+            <MailDraftForm
+              inline
+              label={"Ответ с " + selected.accountEmail}
+              send={async (draft) => {
+                const outgoing: OutgoingMail = {
+                  accountId,
+                  to: original.replyTo,
+                  subject: original.subject,
+                  threadId: thread.id,
+                  inReplyTo: original.messageIdHeader,
+                  ...draft,
+                };
+                await backend.sendMailMessage(outgoing);
+                setSaved(false);
+                setAttempt((v) => v + 1);
+                report("Ответ отправлен с " + selected.accountEmail);
+              }}
+            />
           )}
         </>
       )}
