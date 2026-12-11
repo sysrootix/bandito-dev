@@ -503,6 +503,10 @@ export function t(
   return interpolate(template, params);
 }
 
+export function tr(ru: string, en: string, localeOverride?: Locale): string {
+  return (localeOverride ?? getLocale()) === "en" ? en : ru;
+}
+
 export function useI18n() {
   const locale = useLocale();
   const translate = useCallback(
@@ -510,9 +514,15 @@ export function useI18n() {
       t(key, params, locale),
     [locale],
   );
+  const pick = useCallback(
+    (ru: string, en: string) => (locale === "en" ? en : ru),
+    [locale],
+  );
   return {
     locale,
+    isEn: locale === "en",
     setLocale,
     t: translate,
+    tr: pick,
   };
 }
