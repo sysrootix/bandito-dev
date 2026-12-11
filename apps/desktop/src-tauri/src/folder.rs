@@ -1,5 +1,5 @@
 use super::{with_services, Result, Shared};
-use bandito_core::Vault;
+use bandito_core::{TreeImportReport, Vault};
 use serde::Serialize;
 use std::{
     collections::HashSet,
@@ -25,7 +25,7 @@ fn pick_folder() -> Result<Option<PathBuf>> {
     let output = Command::new("/usr/bin/osascript")
         .args([
             "-e",
-            r#"POSIX path of (choose folder with prompt "Выберите папку с файлами для Bandito")"#,
+            r#"POSIX path of (choose folder with prompt "Выберите папку Brain, Obsidian или любую папку с заметками")"#,
         ])
         .output()
         .map_err(|_| "Не удалось открыть окно выбора папки.")?;
@@ -152,6 +152,27 @@ pub(super) async fn pick_folder_and_import(
             folder_path: Some(folder.display().to_string()),
             imported_notes,
         })
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn pick_brain_folder_and_import(
+    state: State<'_, Shared>,
+    root_parent_id: Option<String>,
+) -> Result<Option<TreeImportReport>> {
+    let folder = tauri::async_runtime::spawn_blocking(pick_folder)
+        .await
+        .map_err(|_| "Не удалось выбрать папку.")??;
+    let Some(folder) = folder else {
+        return Ok(None);
+    };
+    with_services(state, move |services| {
+        services
+            .vault
+            .import_directory_tree(&folder, root_parent_id.as_deref())
+            .map(Some)
+            .map_err(|e| format!("Не удалось импортировать папку: {e}"))
     })
     .await
 }

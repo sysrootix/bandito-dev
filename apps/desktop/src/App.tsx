@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
   BookOpen,
@@ -7,7 +7,6 @@ import {
   Command,
   Compass,
   Layers3,
-  LockKeyhole,
   Menu,
   PanelLeft,
   Plus,
@@ -30,6 +29,8 @@ import type {
   VaultSettings,
   VaultSnapshot,
 } from "./lib/model";
+import { FolderTree } from "./components/FolderTree";
+import { folderHierarchy } from "./components/folderHierarchy";
 import { CreateTopic } from "./components/CreateTopic";
 import { Memory } from "./components/Memory";
 import { CalendarView } from "./components/CalendarView";
@@ -41,7 +42,7 @@ import { SelectDropdown } from "./components/SelectDropdown";
 import { UsageDock } from "./components/UsageDock";
 import { UsageView } from "./components/UsageView";
 import { TopicView } from "./components/TopicView";
-import { errorMessage, IconButton, Mark, TopicIcon } from "./components/shared";
+import { errorMessage, IconButton, Mark } from "./components/shared";
 const sections = [
   { id: "memory", title: "Память", icon: Layers3 },
   { id: "topics", title: "Темы", icon: BookOpen },
@@ -149,7 +150,7 @@ function Workspace({
   updateSession: (next: CloudSessionStatus) => void;
   refreshSession: () => Promise<void>;
 }) {
-  const [creatingTopic, setCreatingTopic] = useState(false);
+  const [createParent, setCreateParent] = useState<string | null>(null);
   const [guide, setGuide] = useState(() => newAccount || showWelcome());
   const [discovery, setDiscovery] = useState<DiscoveryReport | null>(null);
   const [snapshot, setSnapshot] = useState<VaultSnapshot | null>(null),
@@ -228,6 +229,10 @@ function Workspace({
   const save = (settings: VaultSettings) =>
     act(() => backend.saveSettings(settings));
   const topics = snapshot?.topics || [];
+  const hierarchy = useMemo(
+    () => folderHierarchy(snapshot?.topics ?? []),
+    [snapshot?.topics],
+  );
   const current = topics.find((t) => t.id === topicId) || topics[0];
   const openTopic = (id: string, note = "") => {
     setTopicId(id);
@@ -433,38 +438,22 @@ function Workspace({
               data-tour="add-topic"
               label="Создать тему"
               disabled={!snapshot || busy}
-              onClick={() => setCreatingTopic(true)}
+              onClick={() => setCreateParent("")}
             >
               <Plus size={15} />
             </IconButton>
           </div>
-          {[...new Set(topics.map((t) => t.group))].map((group) => (
-            <div key={group} className="topic-group">
-              <h3>{group}</h3>
-              {topics
-                .filter((t) => t.group === group)
-                .map((t) => (
-                  <button
-                    key={t.id}
-                    className={
-                      "topic-link" +
-                      (current?.id === t.id && view === "topics"
-                        ? " current"
-                        : "")
-                    }
-                    onClick={() => openTopic(t.id)}
-                  >
-                    <TopicIcon topic={t} />
-                    <span>{t.title}</span>
-                    {t.unread > 0 ? (
-                      <i>{t.unread}</i>
-                    ) : t.private_by_default ? (
-                      <LockKeyhole size={12} />
-                    ) : null}
-                  </button>
-                ))}
-            </div>
-          ))}
+          {snapshot && (
+            <FolderTree
+              key={snapshot.vault_path}
+              storageKey={"bandito.folder-tree." + snapshot.vault_path}
+              hierarchy={hierarchy}
+              selectedId={view === "topics" ? current?.id : undefined}
+              busy={busy}
+              open={openTopic}
+              create={setCreateParent}
+            />
+          )}
         </div>
         <AccountButton
           session={session}
@@ -551,6 +540,8 @@ function Workspace({
               <TopicView
                 key={current?.id}
                 topic={current}
+                hierarchy={hierarchy}
+                open={openTopic}
                 onDeleted={() => go("memory")}
                 focusNote={focusNote}
                 act={act}
@@ -616,11 +607,14 @@ function Workspace({
           }}
         />
       )}
-      {creatingTopic && (
+      {createParent !== null && (
         <CreateTopic
+          topics={topics}
+          hierarchy={hierarchy}
+          initialParent={createParent}
           act={act}
           busy={busy}
-          close={() => setCreatingTopic(false)}
+          close={() => setCreateParent(null)}
           open={openTopic}
         />
       )}

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import {
   Check,
+  ChevronRight,
+  Folder,
   Plus,
   TextQuote,
   SquarePen,
@@ -9,6 +11,7 @@ import {
 } from "lucide-react";
 import { backend } from "../lib/backend";
 import { reservedTopicIds, type Note, type Topic } from "../lib/model";
+import type { FolderHierarchy } from "./folderHierarchy";
 import { IconButton, Modal, TopicIcon, when } from "./shared";
 import "./task-row.css";
 
@@ -113,12 +116,16 @@ function NoteEditor({
 }
 export function TopicView({
   topic,
+  hierarchy,
+  open,
   focusNote,
   onDeleted,
   act,
   busy,
 }: {
   topic?: Topic;
+  hierarchy: FolderHierarchy;
+  open: (id: string) => void;
   focusNote?: string;
   onDeleted: () => void;
   act: Act;
@@ -142,13 +149,30 @@ export function TopicView({
   const latestNote = [...topic.notes].sort((a, b) =>
     b.updated_at.localeCompare(a.updated_at),
   )[0];
+  const ancestors = hierarchy.ancestors(topic.id);
+  const children = hierarchy.children.get(topic.id);
   const openTasks = topic.tasks.filter((t) => !t.done).length;
   return (
     <div className="page topic-page">
+      {ancestors.length > 0 && (
+        <nav aria-label="Путь к теме">
+          <ol className="folder-crumbs">
+            {ancestors.map((part) => (
+              <li key={part.id}>
+                <button type="button" onClick={() => open(part.id)}>
+                  {part.title}
+                </button>
+                <ChevronRight size={12} aria-hidden="true" />
+              </li>
+            ))}
+            <li aria-current="page">{topic.title}</li>
+          </ol>
+        </nav>
+      )}
       <div className="page-title">
         <TopicIcon topic={topic} />
         <div>
-          <small>{topic.group}</small>
+          <small>{ancestors[0]?.group ?? topic.group}</small>
           <h1>{topic.title}</h1>
         </div>
         {!reservedTopicIds.includes(topic.id) && (
@@ -161,6 +185,23 @@ export function TopicView({
           />
         )}
       </div>
+      {children && (
+        <nav aria-label="Вложенные папки" className="subfolders">
+          {children.map((child) => (
+            <button
+              key={child.id}
+              type="button"
+              className="pill"
+              title={child.title}
+              onClick={() => open(child.id)}
+            >
+              <Folder size={14} />
+              <span>{child.title}</span>
+              <ChevronRight size={12} />
+            </button>
+          ))}
+        </nav>
+      )}
       <div className="summary">
         <div className="section-line">
           <TextQuote size={18} />

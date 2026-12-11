@@ -176,7 +176,68 @@ pub(crate) fn has_extra_files(root: &Path, id: &str) -> Result<bool> {
 // Keep legacy starter IDs reserved and preserve their order when opening old vaults.
 pub(crate) const RESERVED_TOPIC_IDS: [&str; 5] = ["today", "calls", "tokyo", "product", "home"];
 
+/// Preorder positions, depths and effective privacy. Starting from the roots
+/// lets us detect cycles and missing parents without recursion on deep imports.
+pub(crate) fn tree_order<'a, T>(
+    entries: &'a [T],
+    node: impl Fn(&'a T) -> (&'a str, Option<&'a str>, bool),
+) -> Result<Vec<(usize, usize, bool)>> {
+    let mut children = std::collections::BTreeMap::<Option<&str>, Vec<usize>>::new();
+    for (i, entry) in entries.iter().enumerate() {
+        children.entry(node(entry).1).or_default().push(i);
+    }
+    let mut stack = Vec::new();
+    if let Some(roots) = children.get(&None) {
+        stack.extend(roots.iter().rev().map(|&i| (i, 0, false)));
+    }
+    let mut ordered = Vec::with_capacity(entries.len());
+    while let Some((i, depth, ancestor_private)) = stack.pop() {
+        let (id, _, private) = node(&entries[i]);
+        let private = private || ancestor_private;
+        ordered.push((i, depth, private));
+        if let Some(kids) = children.get(&Some(id)) {
+            stack.extend(kids.iter().rev().map(|&child| (child, depth + 1, private)));
+        }
+    }
+    ensure!(
+        ordered.len() == entries.len(),
+        "missing parent or cycle in topic tree"
+    );
+    Ok(ordered)
+}
+
+pub(crate) fn visible_metadata(topics: &mut [Topic]) -> Result<()> {
+    let tree = tree_order(topics, |t| {
+        (&t.id, t.parent_id.as_deref(), t.private_by_default)
+    })?;
+    for (position, _, private) in tree {
+        topics[position].private_by_default = private;
+    }
+    Ok(())
+}
+
+pub(crate) fn inherited_private(root: &Path, id: &str) -> Result<bool> {
+    let mut current = Some(id.to_owned());
+    let mut visited = std::collections::HashSet::new();
+    let mut private = false;
+    while let Some(id) = current {
+        ensure!(visited.insert(id.clone()), "cycle in topic parents: {id}");
+        let topic = metadata(root, &id)?.with_context(|| format!("unknown parent topic: {id}"))?;
+        private |= topic.private_by_default;
+        current = topic.parent_id;
+    }
+    Ok(private)
+}
+
 pub(crate) fn list_topics(root: &Path) -> Result<Vec<Topic>> {
+    read_topics(root, get_topic)
+}
+
+pub(crate) fn list_metadata(root: &Path) -> Result<Vec<Topic>> {
+    read_topics(root, metadata)
+}
+
+fn read_topics(root: &Path, read: fn(&Path, &str) -> Result<Option<Topic>>) -> Result<Vec<Topic>> {
     let mut topics = Vec::new();
     let dir = path(root, Path::new("topics"))?;
     if !dir.try_exists()? {
@@ -193,9 +254,7 @@ pub(crate) fn list_topics(root: &Path) -> Result<Vec<Topic>> {
         if kind.is_dir() {
             let name = entry.file_name();
             let id = name.to_str().context("invalid topic directory name")?;
-            topics.push(
-                get_topic(root, id)?.with_context(|| format!("missing topic.yaml for {id}"))?,
-            );
+            topics.push(read(root, id)?.with_context(|| format!("missing topic.yaml for {id}"))?);
         }
     }
     topics.sort_by(|a, b| {

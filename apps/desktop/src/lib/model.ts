@@ -14,6 +14,7 @@ export interface Note {
   source: string;
 }
 export interface Topic {
+  parent_id?: string | null;
   id: string;
   group: string;
   title: string;
@@ -26,6 +27,22 @@ export interface Topic {
   private_by_default: boolean;
   tasks: TaskItem[];
   notes: Note[];
+}
+export const brainFolders = [
+  ["inbox", "Входящие", "inbox"],
+  ["me", "О себе", "home"],
+  ["projects", "Проекты", "rocket"],
+  ["areas", "Сферы", "layers"],
+  ["knowledge", "База знаний", "book"],
+  ["archive", "Архив", "folder"],
+] as const;
+
+export interface TreeImportReport {
+  folder_name: string;
+  created_topics: number;
+  imported_notes: number;
+  skipped_duplicates: number;
+  skipped_files: number;
 }
 export interface SearchHit {
   topic_id: string;

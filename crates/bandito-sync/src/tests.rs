@@ -160,6 +160,65 @@ fn two_devices_push_restore_pull_and_keep_both_edits() -> Result<()> {
 }
 
 #[test]
+fn sync_regenerates_the_managed_index_after_independent_topic_changes() -> Result<()> {
+    let dir = tempdir()?;
+    let remote = bare_remote(dir.path())?;
+    let url = remote.to_str().unwrap();
+    let a = SyncEngine::new(dir.path().join("a"));
+    let va = Vault::open(a.root())?;
+    a.init_repo()?;
+    a.set_remote(url)?;
+    a.sync_remote()?;
+    let b = SyncEngine::new(dir.path().join("b"));
+    SyncEngine::restore_from_remote(url, b.root())?;
+    let vb = Vault::open(b.root())?;
+
+    va.create_topic_nested("First", "Group", "folder", false, Some("today"))?;
+    vb.create_topic_nested("Second", "Group", "folder", false, Some("today"))?;
+    a.sync_remote()?;
+    assert!(b.sync_remote()?.synced);
+    assert!(a.sync_remote()?.synced);
+    let index = a.read(&["show", "HEAD:INDEX.md"])?;
+    assert!(index.contains("topics/first/") && index.contains("topics/second/"));
+    assert_eq!(index, b.read(&["show", "HEAD:INDEX.md"])?);
+    assert!(b
+        .read(&["show", "HEAD:AGENTS.md"])?
+        .starts_with("<!-- bandito:managed -->"));
+    Ok(())
+}
+
+#[test]
+fn concurrent_parent_deletion_keeps_the_local_branch_readable() -> Result<()> {
+    let dir = tempdir()?;
+    let remote = bare_remote(dir.path())?;
+    let url = remote.to_str().unwrap();
+    let a = SyncEngine::new(dir.path().join("a"));
+    let va = Vault::open(a.root())?;
+    va.create_topic("parent", "Group", "Parent")?;
+    fs::write(a.root().join("INDEX.md"), "Custom navigation")?;
+    a.init_repo()?;
+    a.set_remote(url)?;
+    a.sync_remote()?;
+    let b = SyncEngine::new(dir.path().join("b"));
+    SyncEngine::restore_from_remote(url, b.root())?;
+    let vb = Vault::open(b.root())?;
+    let child = vb.create_topic_nested("Child", "Group", "folder", false, Some("parent"))?;
+    let original = b.commit_all("Add child")?.unwrap();
+
+    va.delete_topic("parent")?;
+    a.sync_remote()?;
+    assert!(b.sync_remote().is_err());
+    assert_eq!(b.status()?.last_commit, Some(original));
+    let reopened = Vault::open(b.root())?;
+    assert_eq!(
+        reopened.get_topic(&child.id)?.unwrap().parent_id.as_deref(),
+        Some("parent")
+    );
+    assert!(reopened.get_topic("parent")?.is_some());
+    Ok(())
+}
+
+#[test]
 fn sync_protects_local_credentials_on_pull_and_private_history_on_first_push() -> Result<()> {
     let dir = tempdir()?;
     let remote = bare_remote(dir.path())?;

@@ -15,6 +15,8 @@ import {
   demoConnectCalendar,
   demoDisconnectCalendar,
   demoImportFolder,
+  demoImportFolderTree,
+  demoApplyBrainStructure,
   demoCreateTopic,
   demoDeleteTopic,
   demoClearSamples,
@@ -40,6 +42,7 @@ import type {
   CalendarEventItem,
   CalendarSource,
   FolderImportResult,
+  TreeImportReport,
   MemoryAnswer,
   DiscoveryReport,
   GranolaImportReport,
@@ -158,6 +161,14 @@ export const backend = {
     call<FolderImportResult>("pick_folder_and_import", args, () =>
       demoImportFolder(topic(args.targetTopicId || "today")),
     ),
+  pickBrainFolderAndImport: (args: { rootParentId?: string } = {}) =>
+    call<TreeImportReport | null>("pick_brain_folder_and_import", args, () =>
+      demoImportFolderTree(demo!, args.rootParentId),
+    ),
+  applyBrainStructure: () =>
+    call<Topic[]>("apply_brain_structure", {}, () =>
+      demoApplyBrainStructure(demo!),
+    ),
   discover: () =>
     call<DiscoveryReport>("discover_environment", {}, () => demoDiscovery),
   connectTool: (toolId: string, allowedTopics: string[]) =>
@@ -216,11 +227,13 @@ export const backend = {
     group: string,
     icon: string,
     privateByDefault: boolean,
+    parentId?: string | null,
   ) =>
     call<Topic>(
       "create_topic_custom",
-      { title, group, icon, privateByDefault },
-      () => demoCreateTopic(demo!, title, group, icon, privateByDefault),
+      { title, group, icon, privateByDefault, parentId },
+      () =>
+        demoCreateTopic(demo!, title, group, icon, privateByDefault, parentId),
     ),
   deleteNote: (topicId: string, noteId: string) =>
     call<void>("delete_note", { topicId, noteId }, () => {

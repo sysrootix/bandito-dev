@@ -3,7 +3,7 @@
 //! undo journal. Removing that journal after the SQLite commit publishes the
 //! batch. A surviving journal is rolled back before any subsequent Vault read.
 use crate::{
-    index,
+    brain_index, index,
     model::{Note, Topic},
     storage,
 };
@@ -68,12 +68,17 @@ pub(crate) fn connection(root: &Path) -> Result<Connection> {
 // obsolete schema or damaged SQLite file without touching any user document.
 pub(crate) fn rebuild(root: &Path) -> Result<()> {
     let topics = storage::list_topics(root)?;
+    storage::tree_order(&topics, |t| {
+        (&t.id, t.parent_id.as_deref(), t.private_by_default)
+    })?;
     let temp = temporary(root)?;
     {
         let mut db = Connection::open(temp.path())?;
         let tx = db.transaction()?;
         index::init(&tx)?;
         for topic in &topics {
+            index::put_topic(&tx, topic)?;
+            index::count_notes(&tx, &topic.id, topic.notes.len().try_into()?)?;
             for note in &topic.notes {
                 index::insert(&tx, &topic.title, note)?;
             }
@@ -96,6 +101,7 @@ pub(crate) struct Batch {
     deleted_notes: Vec<(String, String)>,
     deleted_topics: BTreeSet<String>,
     notes: Vec<(String, Note)>,
+    topics: BTreeMap<String, Topic>,
     rebuild_index: bool,
 }
 
@@ -113,6 +119,9 @@ impl Batch {
     }
 
     pub(crate) fn topic(&mut self, topic: &Topic) -> Result<()> {
+        let mut metadata = topic.clone();
+        metadata.notes.clear();
+        self.topics.insert(topic.id.clone(), metadata);
         self.files.insert(
             storage::topic_file(&topic.id)?,
             Some(storage::encode_topic(topic)?),
@@ -150,15 +159,20 @@ impl Batch {
         Ok(())
     }
 
-    pub(crate) fn apply(self, root: &Path) -> Result<()> {
-        if self.files.is_empty() && self.deleted_topics.is_empty() {
-            return Ok(());
-        }
-        let mut undo = Journal::capture(root, self.files.keys())?;
+    pub(crate) fn apply(mut self, root: &Path) -> Result<()> {
+        ensure!(
+            self.files.keys().all(|p| !brain_index::is_derived(p)),
+            "canonical batch contains a derived document"
+        );
+        let managed = brain_index::managed_paths(root)?;
+        let mut undo = Journal::capture(root, self.files.keys().chain(managed.iter()))?;
         undo.deleted_topics = self.deleted_topics;
         undo.validate()?;
         let mut db = connection(root)?;
         let tx = db.transaction()?;
+        for topic in self.topics.values() {
+            index::put_topic(&tx, topic)?;
+        }
         for (title, note) in &self.notes {
             let path = storage::note_file(&note.topic_id, &note.id)?;
             if undo.previous[&path].is_some() {
@@ -166,6 +180,8 @@ impl Batch {
                     "DELETE FROM notes_fts WHERE topic_id = ?1 AND note_id = ?2",
                     [&note.topic_id, &note.id],
                 )?;
+            } else {
+                index::count_notes(&tx, &note.topic_id, 1)?;
             }
             index::insert(&tx, title, note)?;
         }
@@ -174,6 +190,23 @@ impl Batch {
                 "DELETE FROM notes_fts WHERE topic_id = ?1 AND note_id = ?2",
                 [&topic_id, &note_id],
             )?;
+            index::count_notes(&tx, &topic_id, -1)?;
+        }
+        if !self.rebuild_index {
+            for id in &undo.deleted_topics {
+                tx.execute("DELETE FROM notes_fts WHERE topic_id=?1", [id])?;
+                tx.execute("DELETE FROM topics WHERE id=?1", [id])?;
+            }
+            let index = brain_index::render_index(&tx)?;
+            for path in &managed {
+                let contents = brain_index::contents(&index, path)?;
+                if undo.previous[path].as_ref() != Some(&contents) {
+                    self.files.insert(path.clone(), Some(contents));
+                }
+            }
+        }
+        if self.files.is_empty() && undo.deleted_topics.is_empty() {
+            return Ok(());
         }
         replace(root, Path::new(JOURNAL), &serde_json::to_vec(&undo)?)?;
 
@@ -184,6 +217,9 @@ impl Batch {
                 sync_dir(path.parent().context("missing parent directory")?)?;
             }
             for (path, contents) in self.files {
+                if brain_index::is_derived(&path) && !brain_index::writable(root, &path)? {
+                    continue;
+                }
                 if let Some(contents) = contents {
                     replace(root, &path, contents.as_bytes())?;
                 } else {
@@ -209,8 +245,17 @@ impl Batch {
         // Windows requires the old SQLite database to be closed before replacement.
         drop(db);
         let result = result.and_then(|()| {
-            if self.rebuild_index || !undo.deleted_topics.is_empty() {
+            if self.rebuild_index {
                 rebuild(root)?;
+                let index = brain_index::render_index(&connection(root)?)?;
+                for path in &managed {
+                    let contents = brain_index::contents(&index, path)?;
+                    if undo.previous[path].as_ref() != Some(&contents)
+                        && brain_index::writable(root, path)?
+                    {
+                        replace(root, path, contents.as_bytes())?;
+                    }
+                }
             }
             clear_journal(root)
         });
@@ -265,13 +310,16 @@ impl Journal {
             ensure!(id != "today", "invalid deleted topic in vault journal");
         }
         let mut parents = BTreeSet::new();
-        for file in self.previous.keys() {
+        for (file, previous) in &self.previous {
             let parts: Vec<_> = file
                 .iter()
                 .map(|part| part.to_str().unwrap_or(""))
                 .collect();
             let valid = match parts.as_slice() {
                 [".bandito", "settings.json"] => true,
+                ["INDEX.md" | "AGENTS.md"] => previous
+                    .as_ref()
+                    .is_none_or(|text| brain_index::is_managed_document(text.as_bytes())),
                 ["topics", id, "topic.yaml"] => storage::topic_file(id)? == *file,
                 ["topics", id, "notes", name] => name
                     .strip_suffix(".md")
@@ -333,6 +381,10 @@ fn recover(root: &Path) -> Result<()> {
     }
     discard_trash(root)?;
     for (file, previous) in &undo.previous {
+        // An owner can take over a generated file while Bandito is stopped.
+        if brain_index::is_derived(file) && !brain_index::writable(root, file)? {
+            continue;
+        }
         let path = storage::path(root, file)?;
         if let Some(contents) = previous {
             // Files later in an interrupted batch may never have been touched.

@@ -688,3 +688,258 @@ fn windows_migration_waits_for_an_open_legacy_child() -> Result<()> {
     assert!(root.join(".bandito/held").is_file());
     Ok(())
 }
+
+#[test]
+fn nested_topics_keep_flat_disk_paths_and_legacy_wire_format() -> Result<()> {
+    let dir = tempdir()?;
+    let vault = Vault::open(dir.path())?;
+    let parent = vault.create_topic_custom("Проект", "Работа", "folder", false)?;
+    assert!(serde_json::to_value(&parent)?.get("parent_id").is_none());
+    let child = vault.create_topic_nested("Встречи", "Работа", "mic", false, Some(&parent.id))?;
+    assert_eq!(child.parent_id.as_ref(), Some(&parent.id));
+    assert!(vault
+        .create_topic_nested("Недоступно", "", "", false, Some("missing"))
+        .is_err());
+    let metadata = fs::read_to_string(dir.path().join(storage::topic_file(&child.id)?))?;
+    assert_eq!(
+        serde_yaml::from_str::<Topic>(&metadata)?.parent_id,
+        Some(parent.id.clone())
+    );
+    let reopened = Vault::open(dir.path())?;
+    let db = transaction::connection(dir.path())?;
+    let indexed_parent: String = db.query_row(
+        "SELECT parent_id FROM topics WHERE id=?1",
+        [&child.id],
+        |r| r.get(0),
+    )?;
+    assert_eq!(indexed_parent, parent.id);
+    assert_eq!(reopened.get_topic(&child.id)?, Some(child));
+    Ok(())
+}
+
+#[test]
+fn applying_brain_structure_is_opt_in_atomic_and_preserves_existing_content() -> Result<()> {
+    let dir = tempdir()?;
+    let vault = Vault::open(dir.path())?;
+    assert!(vault.get_topic("projects")?.is_none());
+    vault.create_topic("projects", "Работа", "Существующие проекты")?;
+    let note = vault.create_note("projects", "Встреча", "Сохрани", "тест")?;
+    let first = vault.apply_brain_structure()?;
+    assert_eq!(
+        first.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+        ["inbox", "me", "projects", "areas", "knowledge", "archive"]
+    );
+    assert!(first.iter().all(|t| t.parent_id.is_none()));
+    assert_eq!(first[0].group, "Второй мозг");
+    assert!(first[1].private_by_default);
+    assert_eq!(first[2].notes, [note]);
+    assert_eq!(first[2].title, "Существующие проекты");
+    let index = fs::read(dir.path().join("INDEX.md"))?;
+    assert_eq!(vault.apply_brain_structure()?, first);
+    assert_eq!(fs::read(dir.path().join("INDEX.md"))?, index);
+    Ok(())
+}
+
+#[test]
+fn map_tracks_counts_time_and_hides_private_subtrees() -> Result<()> {
+    let dir = tempdir()?;
+    let vault = Vault::open(dir.path())?;
+    let child = vault.create_topic_nested("Совещания", "", "", false, Some("today"))?;
+    let note = vault.create_note(&child.id, "Не выводить текст", "Содержимое", "тест")?;
+    let task = vault.add_task(&child.id, "Не выводить задачу", "тест")?;
+    let child_after = vault.get_topic(&child.id)?.unwrap();
+    let private = vault.create_topic_nested("Скрытая ветвь", "", "", false, Some("home"))?;
+    assert!(private.private_by_default);
+    // Imported/hand-edited metadata can predate the inherited bit.
+    let mut raw = private.clone();
+    raw.private_by_default = false;
+    fs::write(
+        dir.path().join(storage::topic_file(&raw.id)?),
+        storage::encode_topic(&raw)?,
+    )?;
+    let reopened = Vault::open(dir.path())?;
+    assert!(reopened.get_topic(&raw.id)?.unwrap().private_by_default);
+    assert!(
+        reopened
+            .list_topics()?
+            .iter()
+            .find(|t| t.id == raw.id)
+            .unwrap()
+            .private_by_default
+    );
+    let map = || fs::read_to_string(dir.path().join("INDEX.md"));
+    let text = map()?;
+    assert!(text.contains("\n  - Совещания — заметок 1, открытых задач 1"));
+    assert!(text.contains(&child_after.updated_at));
+    assert!(text.contains(&format!("topics/{}/", child.id)));
+    for excluded in [
+        "Скрытая ветвь",
+        &raw.id,
+        "Личное",
+        "Не выводить",
+        "Содержимое",
+    ] {
+        assert!(!text.contains(excluded));
+    }
+    reopened.toggle_task(&child.id, &task.id)?;
+    reopened.delete_note(&child.id, &note.id)?;
+    assert!(map()?.contains("Совещания — заметок 0, открытых задач 0"));
+    reopened.delete_topic(&child.id)?;
+    assert!(!map()?.contains("Совещания"));
+    let guide = fs::read_to_string(dir.path().join("AGENTS.md"))?;
+    for word in [
+        "<!-- bandito:managed -->",
+        "INDEX.md",
+        "list_topics",
+        "search_memory",
+        "read_topic",
+        "add_note",
+        "add_task",
+        "toggle_task",
+    ] {
+        assert!(guide.contains(word));
+    }
+    Ok(())
+}
+
+#[test]
+fn deleting_a_parent_promotes_children_without_losing_content_or_privacy() -> Result<()> {
+    let dir = tempdir()?;
+    let vault = Vault::open(dir.path())?;
+    let parent = vault.create_topic_nested("Группа", "", "", true, Some("today"))?;
+    let child = vault.create_topic_nested("Дочерняя", "", "", false, Some(&parent.id))?;
+    let grandchild = vault.create_topic_nested("Раздел", "", "", false, Some(&child.id))?;
+    let note = vault.create_note(&child.id, "Любимая книга", "Содержание", "тест")?;
+    vault.delete_topic(&parent.id)?;
+    let promoted = vault.get_topic(&child.id)?.unwrap();
+    assert_eq!(promoted.parent_id.as_deref(), Some("today"));
+    assert!(promoted.private_by_default);
+    assert_eq!(promoted.notes, [note]);
+    assert_eq!(
+        vault.get_topic(&grandchild.id)?.unwrap().parent_id,
+        Some(child.id)
+    );
+    Ok(())
+}
+
+#[test]
+fn invalid_remote_parent_and_cycles_roll_back_documents_and_search() -> Result<()> {
+    let dir = tempdir()?;
+    let vault = Vault::open(dir.path())?;
+    let a = vault.create_topic_custom("A", "", "", false)?;
+    let b = vault.create_topic_nested("B", "", "", false, Some(&a.id))?;
+    let note = vault.create_note(&a.id, "Сохранено", "Поисковый текст", "test")?;
+    let before = fs::read(dir.path().join("INDEX.md"))?;
+    for parent in ["../outside", "missing", &a.id, &b.id] {
+        let mut bad = a.clone();
+        bad.parent_id = Some(parent.into());
+        let docs = BTreeMap::from([(
+            storage::topic_file(&a.id)?,
+            Some(storage::encode_topic(&bad)?),
+        )]);
+        assert!(VaultFileGuard::acquire(dir.path())?
+            .apply_documents(docs, BTreeSet::new())
+            .is_err());
+        assert_eq!(vault.get_topic(&a.id)?.unwrap().parent_id, None);
+        assert_eq!(fs::read(dir.path().join("INDEX.md"))?, before);
+        assert_eq!(vault.search("Поисковый", None)?[0].note_id, note.id);
+    }
+    Ok(())
+}
+
+#[test]
+fn root_documents_preserve_user_files_and_regenerate_only_managed_ones() -> Result<()> {
+    let dir = tempdir()?;
+    let map = dir.path().join("INDEX.md");
+    let guide = dir.path().join("AGENTS.md");
+    fs::write(&map, b"# my index\n\xff")?;
+    fs::write(&guide, b"# my guide\n<!-- bandito:managed -->\n")?;
+    let vault = Vault::open(dir.path())?;
+    vault.create_topic("one", "", "Первая")?;
+    assert_eq!(fs::read(&map)?, b"# my index\n\xff");
+    assert_eq!(fs::read(&guide)?, b"# my guide\n<!-- bandito:managed -->\n");
+    fs::write(&map, "<!-- bandito:managed -->\nold\n")?;
+    fs::remove_file(&guide)?;
+    Vault::open(dir.path())?;
+    assert!(fs::read_to_string(map)?.contains("Первая"));
+    assert!(fs::read_to_string(guide)?.starts_with("<!-- bandito:managed -->\n"));
+    Ok(())
+}
+
+#[test]
+fn recovery_preserves_a_root_document_taken_over_after_a_crash() -> Result<()> {
+    let dir = tempdir()?;
+    let vault = Vault::open(dir.path())?;
+    let original = fs::read_to_string(dir.path().join("INDEX.md"))?;
+    let journal = serde_json::json!({"previous": {"INDEX.md": original}, "created_dirs": []});
+    fs::write(
+        dir.path().join(".bandito/index.db-undo"),
+        serde_json::to_vec(&journal)?,
+    )?;
+    fs::write(dir.path().join("INDEX.md"), b"Owner's replacement")?;
+    vault.add_task("today", "Новое", "test")?;
+    assert_eq!(
+        fs::read(dir.path().join("INDEX.md"))?,
+        b"Owner's replacement"
+    );
+    fs::write(
+        dir.path().join("AGENTS.md"),
+        b"<!-- bandito:managed -->\r\noutdated",
+    )?;
+    Vault::open(dir.path())?;
+    assert!(fs::read_to_string(dir.path().join("AGENTS.md"))?.contains("search_memory"));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn derived_docs_never_write_through_symlinks() -> Result<()> {
+    use std::os::unix::fs::symlink;
+    let dir = tempdir()?;
+    let outside = tempdir()?;
+    let target = outside.path().join("guide");
+    fs::write(&target, "<!-- bandito:managed -->\nExternally owned")?;
+    symlink(&target, dir.path().join("AGENTS.md"))?;
+    let vault = Vault::open(dir.path())?;
+    vault.apply_brain_structure()?;
+    assert!(dir.path().join("AGENTS.md").is_symlink());
+    assert_eq!(
+        fs::read_to_string(target)?,
+        "<!-- bandito:managed -->\nExternally owned"
+    );
+    Ok(())
+}
+
+#[test]
+fn reopened_brain_import_preserves_project_paths_and_private_scope() -> Result<()> {
+    let tmp = tempdir()?;
+    let source = tmp.path().join("Brain");
+    for name in ["00-inbox", "10-me", "20-projects/own/bandito", ".git"] {
+        fs::create_dir_all(source.join(name))?;
+    }
+    fs::write(
+        source.join("20-projects/own/bandito/README.md"),
+        "# Project",
+    )?;
+    fs::write(source.join("10-me/profile.md"), "Private fixture")?;
+    fs::write(source.join(".git/config"), "ignored")?;
+    let vault_dir = tmp.path().join("vault");
+    Vault::open(&vault_dir)?.import_directory_tree(&source, None)?;
+    let vault = Vault::open(&vault_dir)?;
+    let report = vault.import_directory_tree(&source, None)?;
+    assert_eq!(
+        (
+            report.created_topics,
+            report.imported_notes,
+            report.skipped_duplicates
+        ),
+        (0, 0, 2)
+    );
+    let project = vault.get_topic("bandito")?.unwrap();
+    assert_eq!(project.parent_id.as_deref(), Some("own"));
+    assert_eq!(project.notes[0].body, "# Project");
+    let map = fs::read_to_string(vault_dir.join("INDEX.md"))?;
+    assert!(map.contains("      - bandito"));
+    assert!(!map.contains("О себе") && !map.contains("Private fixture"));
+    Ok(())
+}

@@ -94,11 +94,28 @@ async fn create_topic_custom(
     group: String,
     icon: String,
     private_by_default: bool,
+    parent_id: Option<String>,
 ) -> Result<Topic> {
     with_services(state, move |s| {
         s.vault
-            .create_topic_custom(&title, &group, &icon, private_by_default)
+            .create_topic_nested(
+                &title,
+                &group,
+                &icon,
+                private_by_default,
+                parent_id.as_deref(),
+            )
             .map_err(|_| "Не удалось создать тему".into())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn apply_brain_structure(state: State<'_, Shared>) -> Result<Vec<Topic>> {
+    with_services(state, |s| {
+        s.vault
+            .apply_brain_structure()
+            .map_err(|_| "Не удалось создать структуру Brain.".into())
     })
     .await
 }
@@ -420,6 +437,7 @@ pub fn run() {
             get_sync_status,
             create_note,
             create_topic_custom,
+            apply_brain_structure,
             delete_note,
             delete_topic,
             clear_sample_data,
@@ -443,6 +461,7 @@ pub fn run() {
             calendar::disconnect_calendar_source,
             calendar::get_calendar_events,
             folder::pick_folder_and_import,
+            folder::pick_brain_folder_and_import,
             save_settings,
             sync_now,
             discovery::discover_environment,

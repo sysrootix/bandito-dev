@@ -8,6 +8,8 @@ import {
 } from "react";
 import {
   Mic,
+  BookOpen,
+  Inbox,
   Plane,
   Rocket,
   Layers3,
@@ -47,6 +49,10 @@ const symbols: Record<string, LucideIcon> = {
   house: House,
   home: House,
   mic: Mic,
+  inbox: Inbox,
+  rocket: Rocket,
+  book: BookOpen,
+  folder: Folder,
 };
 export function TopicIcon({
   topic,

@@ -1,4 +1,4 @@
-use crate::model::{Note, SearchHit};
+use crate::model::{Note, SearchHit, Topic};
 use anyhow::Result;
 use rusqlite::{functions::FunctionFlags, params, Connection};
 
@@ -6,8 +6,36 @@ pub(crate) fn init(db: &Connection) -> Result<()> {
     db.execute_batch(
         "CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
             topic_id, topic_title, note_id, title, body, tokenize='unicode61'
+        );
+        CREATE TABLE IF NOT EXISTS topics (
+            id TEXT PRIMARY KEY, parent_id TEXT, title TEXT NOT NULL, private INTEGER NOT NULL,
+            updated_at TEXT NOT NULL, open_tasks INTEGER NOT NULL, note_count INTEGER NOT NULL DEFAULT 0
         )",
     )?;
+    Ok(())
+}
+
+pub(crate) fn put_topic(db: &Connection, topic: &Topic) -> Result<()> {
+    db.prepare_cached(
+        "INSERT INTO topics(id,parent_id,title,private,updated_at,open_tasks)
+         VALUES (?1,?2,?3,?4,?5,?6)
+         ON CONFLICT(id) DO UPDATE SET parent_id=excluded.parent_id,title=excluded.title,
+         private=excluded.private,updated_at=excluded.updated_at,open_tasks=excluded.open_tasks",
+    )?
+    .execute(params![
+        topic.id,
+        topic.parent_id,
+        topic.title,
+        topic.private_by_default,
+        topic.updated_at,
+        topic.tasks.iter().filter(|task| !task.done).count(),
+    ])?;
+    Ok(())
+}
+
+pub(crate) fn count_notes(db: &Connection, topic_id: &str, delta: i64) -> Result<()> {
+    db.prepare_cached("UPDATE topics SET note_count=note_count+?2 WHERE id=?1")?
+        .execute(params![topic_id, delta])?;
     Ok(())
 }
 
