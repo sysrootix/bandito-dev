@@ -114,10 +114,11 @@ pub(super) async fn discover_environment() -> Result<DiscoveryReport> {
     tauri::async_runtime::spawn_blocking(|| {
         let binary = bandito_binary();
         let env = DiscoveryEnv::system().with_memory_cli(binary.as_deref());
-        if let Some(binary) = binary.as_deref().and_then(Path::to_str) {
-            if env.migrate_mcp_configs(binary).is_err() {
-                eprintln!("Не удалось обновить одно или несколько подключений MCP.");
-            }
+        if env
+            .refresh_mcp_configs(binary.as_deref().and_then(Path::to_str))
+            .is_err()
+        {
+            eprintln!("Не удалось обновить одно или несколько подключений MCP.");
         }
         let mut report = env.discover_all("bandito");
         if report.github.authenticated {
@@ -149,32 +150,34 @@ pub(super) async fn discover_environment() -> Result<DiscoveryReport> {
 pub(super) async fn connect_discovered_tool(
     state: State<'_, Shared>,
     tool_id: String,
-    allowed_topics: Option<Vec<String>>,
 ) -> Result<String> {
     with_services(state, move |s| {
         let binary = bandito_binary()
             .ok_or("Для подключения установите команду bandito и повторите попытку.")?;
-        let topics = s
-            .vault
-            .list_topics()
-            .map_err(|_| "Не удалось проверить темы.")?;
-        if !allowed_topics
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .all(|id| topics.iter().any(|t| &t.id == id && !t.private_by_default))
-        {
-            return Err("Выберите доступные темы из списка.".into());
-        }
         DiscoveryEnv::system()
-            .connect_scoped_tool(
+            .connect_agent(
                 &tool_id,
                 binary.to_str().ok_or("Не удалось открыть bandito.")?,
                 s.vault.root(),
-                allowed_topics.as_deref(),
             )
             .map_err(|_| {
                 "Не удалось изменить настройки приложения. Проверьте доступ к его файлам.".into()
+            })
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn set_memory_instruction(
+    state: State<'_, Shared>,
+    tool_id: String,
+    enabled: bool,
+) -> Result<()> {
+    with_services(state, move |_| {
+        DiscoveryEnv::system()
+            .set_memory_instruction(&tool_id, enabled)
+            .map_err(|_| {
+                "Не удалось сохранить подсказку. Проверьте файл инструкций помощника.".into()
             })
     })
     .await
@@ -188,7 +191,7 @@ pub(super) async fn disconnect_discovered_tool(
     with_services(state, move |_| {
         DiscoveryEnv::system()
             .with_memory_cli(bandito_binary().as_deref())
-            .disconnect_tool(&tool_id)
+            .disconnect_agent(&tool_id)
             .map_err(|_| {
                 "Не удалось отключить приложение. Проверьте доступ к его настройкам.".into()
             })

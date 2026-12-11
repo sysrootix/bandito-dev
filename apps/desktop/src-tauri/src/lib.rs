@@ -60,6 +60,9 @@ async fn with_services<T: Send + 'static>(
 async fn get_snapshot(state: State<'_, Shared>) -> Result<VaultSnapshot> {
     with_services(state, |s| {
         s.vault
+            .refresh_agent_access()
+            .map_err(|_| "Не удалось обновить доступ помощников")?;
+        s.vault
             .snapshot()
             .map_err(|_| "Не удалось прочитать память".into())
     })
@@ -486,6 +489,7 @@ pub fn run() {
             sync_now,
             discovery::discover_environment,
             discovery::connect_discovered_tool,
+            discovery::set_memory_instruction,
             discovery::disconnect_discovered_tool,
             discovery::import_granola_now,
             discovery::github_create_repo_and_attach,

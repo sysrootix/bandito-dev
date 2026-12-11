@@ -146,7 +146,7 @@ fn toml_cli(entry: &Item, memory_cli: Option<&Path>) -> Option<&'static str> {
 enum Edit<'a> {
     Connect(&'a Server<'a>),
     Disconnect,
-    Migrate(&'a str),
+    Migrate(Option<&'a str>),
 }
 
 #[derive(Clone, Copy)]
@@ -196,6 +196,34 @@ struct Server<'a> {
 }
 
 impl DiscoveryEnv {
+    pub fn connect_agent(&self, tool_id: &str, binary: &str, vault: &Path) -> Result<String> {
+        self.edit_agent(tool_id, true, || {
+            self.connect_scoped_tool(tool_id, binary, vault, None)
+        })
+    }
+
+    pub fn disconnect_agent(&self, tool_id: &str) -> Result<String> {
+        self.edit_agent(tool_id, false, || self.disconnect_tool(tool_id))
+    }
+
+    fn edit_agent(
+        &self,
+        id: &str,
+        enabled: bool,
+        edit: impl FnOnce() -> Result<String>,
+    ) -> Result<String> {
+        if matches!(Client::from_id(id)?, Client::Cursor) {
+            return edit();
+        }
+        let previous = self.memory_instruction_enabled(id)?;
+        self.set_memory_instruction(id, enabled)?;
+        let result = edit();
+        if result.is_err() && previous != enabled {
+            self.set_memory_instruction(id, previous)?;
+        }
+        result
+    }
+
     pub fn connect_tool(
         &self,
         tool_id: &str,
@@ -249,6 +277,10 @@ impl DiscoveryEnv {
     /// and conflicting server definitions intact for the user to reconcile.
     pub fn migrate_mcp_configs(&self, bandito_bin: &str) -> Result<()> {
         ensure!(!bandito_bin.trim().is_empty(), "Missing Bandito executable");
+        self.refresh_mcp_configs(Some(bandito_bin))
+    }
+
+    pub fn refresh_mcp_configs(&self, bandito_bin: Option<&str>) -> Result<()> {
         let mut errors = Vec::new();
         for client in [
             Client::Claude,
@@ -276,7 +308,7 @@ impl DiscoveryEnv {
         }
         let memory_cli = match edit {
             Edit::Connect(server) => Some(Path::new(server.command)),
-            Edit::Migrate(binary) => Some(Path::new(binary)),
+            Edit::Migrate(binary) => binary.map(Path::new),
             Edit::Disconnect => self.memory_cli.as_deref(),
         };
         let update = |previous: Option<&str>| {
@@ -369,13 +401,29 @@ fn edit_json(text: &str, edit: Edit, memory_cli: Option<&Path>) -> Result<Option
             }
         }
         Edit::Migrate(binary) => {
-            if servers
-                .get(SERVER)
-                .and_then(|entry| json_cli(entry, memory_cli))
-                == Some(LEGACY)
-            {
-                servers[SERVER]["command"] = json!(binary);
-                changed = true;
+            let conflict = servers
+                .get(LEGACY)
+                .and_then(|v| json_cli(v, memory_cli))
+                .is_some();
+            if let Some(entry) = servers.get_mut(SERVER).filter(|_| !conflict) {
+                if let Some(cli) = json_cli(entry, memory_cli) {
+                    let args = entry["args"].as_array().unwrap();
+                    let Some((command, indexes)) =
+                        public_scope_edit(cli, args.iter().map(|v| v.as_str().unwrap()), binary)
+                    else {
+                        return Ok(None);
+                    };
+                    if command.is_some() || !indexes.is_empty() {
+                        if let Some(binary) = command {
+                            entry["command"] = json!(binary);
+                        }
+                        let args = entry["args"].as_array_mut().unwrap();
+                        for index in indexes.into_iter().rev() {
+                            args.remove(index);
+                        }
+                        changed = true;
+                    }
+                }
             }
         }
     }
@@ -451,16 +499,64 @@ fn edit_toml(text: &str, edit: Edit, memory_cli: Option<&Path>) -> Result<Option
             }
         }
         Edit::Migrate(binary) => {
-            if let Some(current) = servers
-                .get_mut(SERVER)
-                .filter(|entry| toml_cli(entry, memory_cli) == Some(LEGACY))
-            {
-                set_toml_command(current, binary);
-                changed = true;
+            let conflict = servers
+                .get(LEGACY)
+                .and_then(|v| toml_cli(v, memory_cli))
+                .is_some();
+            if let Some(entry) = servers.get_mut(SERVER).filter(|_| !conflict) {
+                if let Some(cli) = toml_cli(entry, memory_cli) {
+                    let args = entry["args"].as_array().unwrap();
+                    let Some((command, indexes)) =
+                        public_scope_edit(cli, args.iter().map(|v| v.as_str().unwrap()), binary)
+                    else {
+                        return Ok(None);
+                    };
+                    if command.is_some() || !indexes.is_empty() {
+                        if let Some(binary) = command {
+                            set_toml_command(entry, binary);
+                        }
+                        let args = entry["args"].as_array_mut().unwrap();
+                        for index in indexes.into_iter().rev() {
+                            args.remove(index);
+                        }
+                        changed = true;
+                    }
+                }
             }
         }
     }
     Ok(changed.then(|| doc.to_string()))
+}
+
+// A vault argument identifies our CLI even when Finder cannot locate the binary.
+fn public_scope_edit<'a, 'b>(
+    cli: &str,
+    args: impl Iterator<Item = &'b str>,
+    binary: Option<&'a str>,
+) -> Option<(Option<&'a str>, Vec<usize>)> {
+    let mut has_vault = false;
+    let mut indexes = Vec::new();
+    let mut args = args.enumerate();
+    while let Some((i, arg)) = args.next() {
+        match arg {
+            "--vault" => {
+                has_vault = true;
+                args.next();
+            }
+            "--topics" => {
+                indexes.push(i);
+                if let Some((value, _)) = args.next() {
+                    indexes.push(value);
+                }
+            }
+            _ if arg.starts_with("--vault=") => has_vault = true,
+            _ if arg.starts_with("--topics=") => indexes.push(i),
+            _ => {}
+        }
+    }
+    let needs_command = cli == LEGACY || (!indexes.is_empty() && !has_vault);
+    let command = if needs_command { Some(binary?) } else { None };
+    Some((command, indexes))
 }
 
 fn same_json_server(old: &Value, current: &Value) -> bool {
