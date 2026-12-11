@@ -571,6 +571,7 @@ pub fn run() {
             cloud::cloud_login,
             cloud::cloud_logout,
             cloud::cloud_sync_now,
+            cloud::cloud_sync_resolve,
             passwords::list_passwords,
             passwords::save_password,
             passwords::reveal_password,

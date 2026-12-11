@@ -36,12 +36,26 @@ interface AccountProps {
 
 function CloudBackup({ busy, session, sync }: AccountProps) {
   const [error, setError] = useState("");
+  const [resolving, setResolving] = useState<"" | "push" | "pull">("");
+  const isConflict = error.includes("Копии памяти различаются");
   async function syncNow() {
     setError("");
     try {
       await sync();
     } catch (cause) {
       setError(errorMessage(cause));
+    }
+  }
+  async function resolveConflict(direction: "push" | "pull") {
+    setResolving(direction);
+    setError("");
+    try {
+      await backend.cloudSyncResolve(direction);
+      await sync();
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setResolving("");
     }
   }
 
@@ -106,9 +120,32 @@ function CloudBackup({ busy, session, sync }: AccountProps) {
         </>
       )}
       {error && (
-        <p role="alert" className="protection-error">
-          {error}
-        </p>
+        <>
+          <p role="alert" className="protection-error">
+            {error}
+          </p>
+          {isConflict && (
+            <div className="protection-actions">
+              <button
+                className="primary"
+                disabled={busy || !!resolving}
+                onClick={() => void resolveConflict("push")}
+              >
+                {resolving === "push"
+                  ? "Отправляем…"
+                  : "Отправить копию с этого Mac"}
+              </button>
+              <button
+                disabled={busy || !!resolving}
+                onClick={() => void resolveConflict("pull")}
+              >
+                {resolving === "pull"
+                  ? "Загружаем…"
+                  : "Загрузить из облака"}
+              </button>
+            </div>
+          )}
+        </>
       )}
     </section>
   );

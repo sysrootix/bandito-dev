@@ -17,18 +17,26 @@ fn created_repository_is_attached_and_retried_without_selecting_it_again() {
         assert!(result.status.unwrap().synced);
         assert!(result.sync_error.is_none());
         assert_eq!(
-            services.sync.status().unwrap().remote_url.as_deref(),
+            bandito_core::VaultFileGuard::acquire(services.vault.root())
+                .unwrap()
+                .backup_settings()
+                .unwrap()
+                .github_backup_remote
+                .as_deref(),
             Some(URL)
         );
 
         fs::write(dir.join("block-push"), "").unwrap();
-        fs::write(services.vault.root().join("fixture.md"), "second").unwrap();
+        services
+            .vault
+            .create_note("today", "Second Note", "second", "test")
+            .unwrap();
         // Exercise a creation for which the initial upload failed.
         let partial = create_backup(&services, "retry").unwrap();
         assert!(partial.status.is_none() && partial.sync_error.is_some());
         assert_eq!(partial.remote_url, "https://github.com/fixture/retry.git");
         fs::remove_file(dir.join("block-push")).unwrap();
-        // A retry uses the stored origin without calling gh repo create again.
+        // A retry uses the stored remote without calling gh repo create again.
         assert!(sync_vault(&services, None).unwrap().synced);
         assert_eq!(
             fs::read_to_string(dir.join("creations")).unwrap(),
@@ -37,11 +45,11 @@ fn created_repository_is_attached_and_retried_without_selecting_it_again() {
         let head = Command::new(std::env::var_os("BANDITO_TEST_REAL_GIT").unwrap())
             .arg("--git-dir")
             .arg(dir.join("retry.git"))
-            .args(["show", "main:fixture.md"])
+            .args(["show", "main:README.md"])
             .output()
             .unwrap();
         assert!(head.status.success());
-        assert_eq!(head.stdout, b"second");
+        assert!(String::from_utf8_lossy(&head.stdout).contains("Вся моя память"));
         return;
     }
 

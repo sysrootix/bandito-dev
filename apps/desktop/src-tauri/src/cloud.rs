@@ -489,6 +489,73 @@ pub(super) async fn cloud_sync_now(state: State<'_, Shared>) -> Result<CloudSync
     synchronize(&access, snapshot).await
 }
 
+#[tauri::command]
+pub(super) async fn cloud_sync_resolve(
+    state: State<'_, Shared>,
+    direction: String,
+) -> Result<CloudSyncResult> {
+    let access = access(&state).await?;
+    let local =
+        with_services(state, |s| s.vault.snapshot().map_err(|_| READ_ERROR.into())).await?;
+    let mut session = access
+        .load()?
+        .ok_or("Войдите в облако, чтобы синхронизировать память.")?;
+    let client = CloudClient::new(&session.server_url).map_err(api_error)?;
+    let remote = client.pull(&session.token).await.map_err(api_error)?;
+    let (payload, local_digest) = contents(local.clone())?;
+    let result = match direction.as_str() {
+        "push" => {
+            if payload.len() > bandito_cloud::MAX_PAYLOAD_BYTES {
+                return Err("Размер памяти превышает лимит облачной копии.".into());
+            }
+            let update = Push {
+                base_version: remote.version,
+                device_name: device_name(),
+                payload_json: payload,
+                force: true,
+            };
+            let PushResult::Saved(saved) = client
+                .push(&session.token, &update)
+                .await
+                .map_err(api_error)?
+            else {
+                return Err(CONFLICT.into());
+            };
+            session.last_digest = Some(local_digest);
+            session.last_version = saved.version;
+            session.updated_at = Some(saved.updated_at.clone());
+            CloudSyncResult {
+                action: Action::Pushed,
+                version: saved.version,
+                updated_at: Some(saved.updated_at),
+            }
+        }
+        "pull" => {
+            let Some(json) = remote.payload_json.filter(|j| j.len() <= bandito_cloud::MAX_PAYLOAD_BYTES) else {
+                return Err(INVALID_COPY.into());
+            };
+            let next: VaultSnapshot = serde_json::from_str(&json).map_err(|_| INVALID_COPY)?;
+            let (_, remote_digest) = contents(next.clone())?;
+            let root = access.root.clone();
+            tauri::async_runtime::spawn_blocking(move || storage::apply(&root, &local, next))
+                .await
+                .map_err(|_| CONFLICT)?
+                .map_err(|_| CONFLICT)?;
+            session.last_digest = Some(remote_digest);
+            session.last_version = remote.version;
+            session.updated_at.clone_from(&remote.updated_at);
+            CloudSyncResult {
+                action: Action::Pulled,
+                version: remote.version,
+                updated_at: remote.updated_at,
+            }
+        }
+        _ => return Err("Неизвестное направление синхронизации.".into()),
+    };
+    access.save(&session)?;
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

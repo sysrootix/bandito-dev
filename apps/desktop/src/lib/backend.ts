@@ -350,6 +350,10 @@ export const backend = {
   cloudLogout: () => call<CloudSessionStatus>("cloud_logout", {}, demoLogout),
   cloudSyncNow: () =>
     call<CloudSyncResult>("cloud_sync_now", {}, () => demoCloudSync(demo!)),
+  cloudSyncResolve: (direction: "push" | "pull") =>
+    call<CloudSyncResult>("cloud_sync_resolve", { direction }, () =>
+      demoCloudSync(demo!),
+    ),
   snapshot: () => call<VaultSnapshot>("get_snapshot", {}, () => demo!),
   status: () => call<SyncStatus>("get_sync_status", {}, () => demoSync),
   createTopicCustom: (
