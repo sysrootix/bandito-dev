@@ -48,7 +48,9 @@ struct Sealed {
 }
 
 mod credentials;
-pub use credentials::{PasswordDetails, PasswordSummary, SavePasswordInput};
+mod totp;
+pub use credentials::{PasswordBulkAction, PasswordDetails, PasswordSummary, SavePasswordInput};
+pub use totp::TotpCodes;
 
 const DATABASE: &str = "secrets.enc.json";
 

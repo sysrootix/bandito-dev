@@ -31,6 +31,8 @@ import {
 import { APP_NAME } from "../config/brand";
 import { backend, isDesktop } from "../lib/backend";
 import { IconButton, Modal, Toggle } from "./shared";
+import { bulkUpdatePasswords, getPasswordTotp } from "../lib/passwords";
+import { createPasswordFocusGuard } from "./passwordFocus";
 import "./passwords.css";
 
 type Category = "website" | "server" | "api";
@@ -41,11 +43,12 @@ type Summary = {
   serviceUrl: string;
   username: string;
   category: Category;
+  hasTotp?: boolean | null;
   allowAgents: boolean;
   updatedAt: string;
 };
 type Secret = { password: string; notes: string };
-type Draft = Omit<Summary, "updatedAt" | "id"> & {
+type Draft = Omit<Summary, "updatedAt" | "id" | "hasTotp"> & {
   id?: string;
   expectedUpdatedAt?: string;
 } & Secret;
@@ -68,8 +71,8 @@ const categories = {
     plural: t("Серверы", "Servers"),
   },
   api: {
-    title: t("API-ключ", "API key"),
-    plural: t("API-ключи", "API keys"),
+    title: t("Ключ / Токен", "Key / Token"),
+    plural: t("Ключи / Токены", "Keys / Tokens"),
   },
 };
 const filters = [
@@ -163,6 +166,20 @@ const sources = {
       t(
         "Выберите этот CSV для импорта.",
         "Select the CSV to import your logins.",
+      ),
+    ],
+  },
+  env: {
+    icon: KeyRound,
+    label: "Brain / .env",
+    steps: [
+      t(
+        "Выберите ключ .sops.json из ~/brain/secrets/kv или файл .env со строками NAME=value.",
+        "Choose a .sops.json key from ~/brain/secrets/kv or a .env file with NAME=value entries.",
+      ),
+      t(
+        "Для ключей Brain нужен установленный brain-secret. Чтобы увидеть .env в Finder, нажмите ⌘⇧.",
+        "Brain keys require the installed brain-secret tool. Press ⌘⇧. in Finder to show .env files.",
       ),
     ],
   },
@@ -266,12 +283,47 @@ function Access({
   );
 }
 
+const publicDomain = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/i;
+
+function serviceHostname(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed || /[\\\s]/.test(trimmed)) return "";
+  try {
+    const url = new URL(
+      /^https?:\/\//i.test(trimmed) ? trimmed : "https://" + trimmed,
+    );
+    return !url.username && !url.password ? url.hostname : "";
+  } catch {
+    return "";
+  }
+}
+
 function Badge({ item }: { item: Summary }) {
-  const host = safeUrl(item.serviceUrl)?.hostname.replace(/^www\./i, "");
-  const name = host || item.title.trim();
+  const title = item.title.trim();
+  const host =
+    serviceHostname(item.serviceUrl) || (publicDomain.test(title) ? title : "");
+  const domain =
+    publicDomain.test(host) &&
+    !/\.(local|localhost|internal|lan|test|invalid|example)$/i.test(host)
+      ? host
+      : "";
+  const [failedHost, setFailedHost] = useState("");
+  const name = host.replace(/^www\./i, "") || title;
   return (
     <span className={"pw-badge " + item.category} aria-hidden="true">
-      {Array.from(name)[0]?.toLocaleUpperCase() || "•"}
+      {domain && domain !== failedHost ? (
+        <img
+          alt=""
+          width="28"
+          height="28"
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`}
+          onError={() => setFailedHost(domain)}
+        />
+      ) : (
+        Array.from(name)[0]?.toLocaleUpperCase() || "•"
+      )}
     </span>
   );
 }
@@ -502,9 +554,9 @@ function ImportDialog({
         setResult(summary);
         imported();
       }
-    } catch {
+    } catch (error) {
       setError(
-        t(
+        typeof error === "string" && source === "env" ? error : t(
           "Не удалось импортировать файл. Проверьте формат экспорта и повторите попытку.",
           "Could not import the file. Check its format and try again.",
         ),
@@ -595,13 +647,15 @@ function ImportDialog({
             )}
           </>
         )}
-        <p className="pw-warning">
-          <CircleAlert size={16} />
-          {t(
-            "После импорта не забудьте удалить временный CSV-файл из Загрузок",
-            "After importing, remember to delete the temporary CSV file from Downloads.",
-          )}
-        </p>
+        {source !== "env" && (
+          <p className="pw-warning">
+            <CircleAlert size={16} />
+            {t(
+              "После импорта не забудьте удалить временный CSV-файл из Загрузок",
+              "After importing, remember to delete the temporary CSV file from Downloads.",
+            )}
+          </p>
+        )}
         {error && (
           <p role="alert" className="pw-error">
             {error}
@@ -642,33 +696,39 @@ function Detail({
   remove: (id: string) => void;
 }) {
   const [shownPassword, setShownPassword] = useState<string | null>(null);
+  const [totp, setTotp] = useState<Awaited<
+    ReturnType<typeof getPasswordTotp>
+  > | null>(null);
+  const [missingTotp, setMissingTotp] = useState(false);
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [shownNotes, setShownNotes] = useState<string | null>(null);
   const [edit, setEdit] = useState<Draft | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [loading, setLoading] = useState<"password" | "notes" | "edit" | null>(
-    null,
-  );
+  const [loading, setLoading] = useState<
+    "password" | "notes" | "edit" | "totp" | null
+  >(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const revision = useRef(0);
-  const privacyEpoch = useRef(0);
+  const authenticatingRef = useRef(createPasswordFocusGuard());
   const writing = useRef(false);
   type RevealPart = "password" | "notes" | "edit";
-  const [confirmed, setConfirmed] = useState<{
-    part: RevealPart;
-    value: Secret;
-    base: Summary;
-  } | null>(null);
   const hide = useCallback(() => {
-    privacyEpoch.current++;
+    authenticatingRef.current.reset();
+    revision.current++;
+    setLoading(null);
     setShownPassword(null);
     setShownNotes(null);
-    setConfirmed(null);
+    setTotp(null);
   }, []);
-  useHideOnBlur(hide);
+  const focusLost = useCallback(() => {
+    if (!authenticatingRef.current.active) hide();
+  }, [hide]);
+  useHideOnBlur(focusLost);
   useLayoutEffect(
     () => () => {
+      authenticatingRef.current.reset();
       revision.current++;
     },
     [],
@@ -679,13 +739,7 @@ function Detail({
       return () => clearTimeout(timer);
     }
   }, [notice]);
-  useEffect(() => {
-    if (!confirmed) return;
-    const timer = setTimeout(() => setConfirmed(null), 30000);
-    return () => clearTimeout(timer);
-  }, [confirmed]);
   function displaySecret(part: RevealPart, secret: Secret, base: Summary) {
-    setConfirmed(null);
     if (part === "edit") {
       const {
         id,
@@ -711,30 +765,73 @@ function Detail({
       if (part === "password") setShownPassword(secret.password);
     }
   }
-  async function reveal(part: RevealPart) {
-    if (part === "edit") hide();
-    setConfirmed(null);
-    const epoch = privacyEpoch.current;
-    const request = ++revision.current;
+  async function reveal(part: RevealPart | "totp") {
+    hide();
+    const request = revision.current;
+    const finish = authenticatingRef.current.begin();
     setError("");
     setLoading(part);
+    let display: (() => void) | undefined;
     try {
-      const secret = await invoke<Secret>("reveal_password", { id: item.id });
+      if (part === "totp") {
+        const codes = await getPasswordTotp(item.id);
+        display = () => {
+          const second = Math.floor(Date.now() / 1000);
+          if (!codes) {
+            setMissingTotp(true);
+            setNotice(
+              t("У записи нет кода 2FA.", "This entry has no verification code."),
+            );
+          } else if (second < codes.hideAt) {
+            setNow(second);
+            setTotp(codes);
+          }
+        };
+      } else {
+        const secret = await invoke<Secret>("reveal_password", { id: item.id });
+        display = () => displaySecret(part, secret, item);
+      }
       if (request !== revision.current) return;
-      // Touch ID can take focus while authorizing. Require another gesture before
-      // rendering its result if the window lost focus during the request.
-      if (
-        epoch !== privacyEpoch.current ||
-        document.hidden ||
-        !document.hasFocus()
-      ) {
-        setConfirmed({ part, value: secret, base: item });
-      } else displaySecret(part, secret, item);
+      if (part !== "edit" && !document.hidden && document.hasFocus()) {
+        display();
+        display = undefined;
+      }
     } catch {
       if (request === revision.current)
         setError(t("Не удалось открыть запись.", "Could not open this entry."));
     } finally {
-      if (request === revision.current) setLoading(null);
+      finish(() => {
+        if (document.hidden || !document.hasFocus()) hide();
+        else display?.();
+        setLoading(null);
+      });
+    }
+  }
+  useEffect(() => {
+    if (!totp) return;
+    const timer = window.setInterval(() => {
+      const second = Math.floor(Date.now() / 1000);
+      if (second >= totp.hideAt || second >= totp.nextValidUntil) setTotp(null);
+      setNow(second);
+    }, 200);
+    return () => window.clearInterval(timer);
+  }, [totp]);
+  function currentCode(second: number) {
+    if (!totp || second >= totp.hideAt || second >= totp.nextValidUntil)
+      return null;
+    return second < totp.validUntil
+      ? { code: totp.code, seconds: totp.validUntil - second }
+      : { code: totp.nextCode, seconds: totp.nextValidUntil - second };
+  }
+  const current = currentCode(now);
+  async function copyCode() {
+    const live = currentCode(Math.floor(Date.now() / 1000));
+    if (!live) return;
+    try {
+      await navigator.clipboard.writeText(live.code);
+      setNotice(t("Код скопирован", "Code copied"));
+    } catch {
+      setError(t("Не удалось скопировать код.", "Could not copy the code."));
     }
   }
   async function access() {
@@ -903,6 +1000,59 @@ function Detail({
             <Copy size={16} />
           </IconButton>
         </div>
+        {item.hasTotp !== false && !missingTotp && (
+          <div className="pw-field">
+            <div>
+              <small>{t("Одноразовый код", "Verification code")}</small>
+              {current ? (
+                <span className="pw-totp selectable-text">{current.code}</span>
+              ) : (
+                <button
+                  className="pw-action"
+                  disabled={loading !== null}
+                  onClick={() => void reveal("totp")}
+                >
+                  {item.hasTotp
+                    ? t("Показать код", "Show code")
+                    : t("Проверить 2FA", "Check for 2FA")}
+                </button>
+              )}
+            </div>
+            {current && (
+              <>
+                <span
+                  className="pw-countdown"
+                  aria-label={
+                    t("Осталось секунд", "Seconds remaining") +
+                    " " +
+                    current.seconds
+                  }
+                >
+                  <svg viewBox="0 0 32 32" aria-hidden="true">
+                    <circle cx="16" cy="16" r="14" />
+                    <circle
+                      cx="16"
+                      cy="16"
+                      r="14"
+                      pathLength="30"
+                      strokeDasharray={`${Math.min(current.seconds, 30)} 30`}
+                    />
+                  </svg>
+                  {current.seconds}
+                </span>
+                <IconButton
+                  label={t("Скопировать код", "Copy code")}
+                  onClick={() => void copyCode()}
+                >
+                  <Copy size={16} />
+                </IconButton>
+                <IconButton label={t("Скрыть код", "Hide code")} onClick={hide}>
+                  <EyeOff size={16} />
+                </IconButton>
+              </>
+            )}
+          </div>
+        )}
         <div className="pw-field">
           <div>
             <small>{t("Заметки", "Notes")}</small>
@@ -960,21 +1110,6 @@ function Detail({
           {t("Удалить", "Delete")}
         </button>
       </footer>
-      {confirmed && (
-        <button
-          className="pw-btn pw-confirmed"
-          onClick={() => {
-            if (!document.hidden && document.hasFocus())
-              displaySecret(confirmed.part, confirmed.value, confirmed.base);
-          }}
-        >
-          {confirmed.part === "edit"
-            ? t("Продолжить редактирование", "Continue editing")
-            : confirmed.part === "notes"
-              ? t("Открыть подтверждённые заметки", "View authorized notes")
-              : t("Открыть подтверждённый пароль", "View authorized password")}
-        </button>
-      )}
       {notice && (
         <p className="pw-notice" role="status">
           {notice}
@@ -1034,11 +1169,22 @@ function Detail({
   );
 }
 
-export default function PasswordsView({ covered = false }: { covered?: boolean }) {
+export default function PasswordsView({
+  covered = false,
+}: {
+  covered?: boolean;
+}) {
   const [items, setItems] = useState<Summary[]>([]);
   const [load, setLoad] = useState<"loading" | "ready" | "error">("loading");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
+  const [bulkAction, setBulkAction] = useState<
+    "delete" | "allow_agents" | null
+  >(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkError, setBulkError] = useState("");
+  const bulkWriting = useRef(false);
   const [selectedId, setSelectedId] = useState("");
   const [compactDetail, setCompactDetail] = useState(false);
   const [dialog, setDialog] = useState<"add" | "import" | null>(null);
@@ -1085,6 +1231,37 @@ export default function PasswordsView({ covered = false }: { covered?: boolean }
     .sort((a, b) =>
       a.title.localeCompare(b.title, document.documentElement.lang),
     );
+  const checked = filtered.filter((item) => checkedIds.has(item.id));
+  function setChecked(ids: Set<string>) {
+    setBulkError("");
+    setCheckedIds(ids);
+  }
+  async function applyBulk(action: "delete" | "allow_agents" | "deny_agents") {
+    if (bulkWriting.current || !checked.length) return;
+    bulkWriting.current = true;
+    setBulkBusy(true);
+    setBulkError("");
+    try {
+      await bulkUpdatePasswords(
+        checked.map((item) => item.id),
+        action,
+      );
+      setCheckedIds(new Set());
+      await refresh();
+    } catch {
+      setBulkError(
+        t(
+          "Не удалось применить действие к выбранным записям.",
+          "Could not apply this action to the selected entries.",
+        ),
+      );
+      await refresh(true);
+    } finally {
+      bulkWriting.current = false;
+      setBulkBusy(false);
+      setBulkAction(null);
+    }
+  }
   const selected =
     filtered.find((item) => item.id === selectedId) ?? filtered[0];
   const emptyLabel = items.length
@@ -1131,7 +1308,11 @@ export default function PasswordsView({ covered = false }: { covered?: boolean }
             aria-label={searchLabel}
             placeholder={searchLabel}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            disabled={bulkBusy}
+            onChange={(e) => {
+              setChecked(new Set());
+              setQuery(e.target.value);
+            }}
           />
         </div>
         <div
@@ -1143,7 +1324,11 @@ export default function PasswordsView({ covered = false }: { covered?: boolean }
             <button
               aria-pressed={filter === id}
               key={id}
-              onClick={() => setFilter(id)}
+              disabled={bulkBusy}
+              onClick={() => {
+                setChecked(new Set());
+                setFilter(id);
+              }}
             >
               {label}
             </button>
@@ -1161,40 +1346,128 @@ export default function PasswordsView({ covered = false }: { covered?: boolean }
             {t("Открываем пароли…", "Opening passwords…")}
           </p>
         ) : (
-          <div className="pw-list" aria-label={t("Записи", "Entries")}>
-            {filtered.map((item) => (
-              <button
-                key={item.id}
-                aria-current={selected?.id === item.id ? "true" : undefined}
-                onClick={() => {
-                  setSelectedId(item.id);
-                  setCompactDetail(true);
-                }}
-              >
-                <Badge item={item} />
-                <span className="pw-row-text">
-                  <strong>{item.title}</strong>
-                  <small>
-                    {item.username || categories[item.category].title}
-                  </small>
-                </span>
-                {item.allowAgents && (
-                  <ShieldCheck
-                    className="pw-row-shield"
-                    size={16}
-                    aria-label={t("Доступно агентам", "Agent access enabled")}
+          <>
+            {filtered.length > 0 && (
+              <label className="pw-select-all">
+                <input
+                  type="checkbox"
+                  disabled={bulkBusy}
+                  checked={checked.length === filtered.length}
+                  ref={(input) => {
+                    if (input)
+                      input.indeterminate =
+                        checked.length > 0 && checked.length < filtered.length;
+                  }}
+                  onChange={(e) =>
+                    setChecked(
+                      new Set(
+                        e.target.checked ? filtered.map((row) => row.id) : [],
+                      ),
+                    )
+                  }
+                />
+                {t("Выбрать все", "Select all")}
+              </label>
+            )}
+            <div
+              className={"pw-list" + (checked.length ? " selecting" : "")}
+              aria-label={t("Записи", "Entries")}
+            >
+              {filtered.map((item) => (
+                <div className="pw-list-row" key={item.id}>
+                  <input
+                    type="checkbox"
+                    checked={checkedIds.has(item.id)}
+                    disabled={bulkBusy}
+                    aria-label={t("Выбрать", "Select") + " " + item.title}
+                    onChange={(e) => {
+                      const next = new Set(checkedIds);
+                      if (e.target.checked) next.add(item.id);
+                      else next.delete(item.id);
+                      setChecked(next);
+                    }}
                   />
-                )}
-              </button>
-            ))}
-            {!filtered.length && <p className="pw-list-status">{emptyLabel}</p>}
-          </div>
+                  <button
+                    aria-current={selected?.id === item.id ? "true" : undefined}
+                    onClick={() => {
+                      setSelectedId(item.id);
+                      setCompactDetail(true);
+                    }}
+                  >
+                    <Badge item={item} />
+                    <span className="pw-row-text">
+                      <strong>{item.title}</strong>
+                      <small>
+                        {item.username || categories[item.category].title}
+                      </small>
+                    </span>
+                    {item.allowAgents && (
+                      <ShieldCheck
+                        className="pw-row-shield"
+                        size={16}
+                        aria-label={t(
+                          "Доступно агентам",
+                          "Agent access enabled",
+                        )}
+                      />
+                    )}
+                  </button>
+                </div>
+              ))}
+              {!filtered.length && (
+                <p className="pw-list-status">{emptyLabel}</p>
+              )}
+            </div>
+            {checked.length > 0 && (
+              <div className="pw-bulk">
+                <strong>
+                  {t("Выбрано", "Selected")} · {checked.length}
+                </strong>
+                <button
+                  disabled={bulkBusy}
+                  className="pw-action"
+                  onClick={() => setChecked(new Set())}
+                >
+                  {t("Снять выбор", "Clear")}
+                </button>
+                <div>
+                  <button
+                    disabled={bulkBusy}
+                    className="pw-btn"
+                    onClick={() => setBulkAction("allow_agents")}
+                  >
+                    {t("Доступ агентам", "Allow agents")}
+                  </button>
+                  <button
+                    disabled={bulkBusy}
+                    className="pw-btn"
+                    onClick={() => void applyBulk("deny_agents")}
+                  >
+                    {t("Закрыть доступ", "Deny agents")}
+                  </button>
+                  <IconButton
+                    disabled={bulkBusy}
+                    label={t("Удалить выбранные", "Delete selected")}
+                    onClick={() => setBulkAction("delete")}
+                  >
+                    <Trash2 size={16} />
+                  </IconButton>
+                </div>
+              </div>
+            )}
+            {bulkError && (
+              <p className="pw-error" role="alert">
+                {bulkError}
+              </p>
+            )}
+          </>
         )}
       </aside>
       <section className="pw-canvas">
         {selected && load === "ready" ? (
           !covered &&
-          !dialog && (
+          !dialog &&
+          !bulkAction && (
             <Detail
               key={selected.id}
               item={selected}
@@ -1238,6 +1511,51 @@ export default function PasswordsView({ covered = false }: { covered?: boolean }
           </div>
         )}
       </section>
+      {bulkAction && (
+        <Modal
+          title={
+            bulkAction === "delete"
+              ? t("Удалить выбранные записи?", "Delete selected entries?")
+              : t("Разрешить доступ агентам?", "Allow agent access?")
+          }
+          close={() => {
+            if (!bulkWriting.current) setBulkAction(null);
+          }}
+        >
+          <p>
+            {bulkAction === "delete"
+              ? t(
+                  "Записи будут удалены без возможности восстановления.",
+                  "These entries will be permanently deleted.",
+                )
+              : accessDescription}
+          </p>
+          <p>
+            {t("Выбрано записей", "Selected entries")} · {checked.length}
+          </p>
+          <div className="pw-actions">
+            <button
+              className="pw-btn"
+              disabled={bulkBusy}
+              onClick={() => setBulkAction(null)}
+            >
+              {t("Отмена", "Cancel")}
+            </button>
+            <button
+              className={
+                "pw-btn " +
+                (bulkAction === "delete" ? "destructive" : "primary")
+              }
+              disabled={bulkBusy}
+              onClick={() => void applyBulk(bulkAction)}
+            >
+              {bulkAction === "delete"
+                ? t("Удалить", "Delete")
+                : t("Разрешить", "Allow")}
+            </button>
+          </div>
+        </Modal>
+      )}
       {dialog === "add" && (
         <Editor
           initial={blank}

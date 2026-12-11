@@ -1,4 +1,4 @@
-use super::{Attachment, Outgoing, Result};
+use super::{Attachment, Outgoing, OutgoingAttachment, Result, MAX_ATTACHMENT_BYTES};
 use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD},
     Engine,
@@ -275,6 +275,93 @@ fn mailboxes(value: &str) -> Result<String> {
     Ok(addresses.join(",\r\n "))
 }
 
+fn write_base64_part(raw: &mut String, encoded: &str) {
+    raw.push_str("Content-Transfer-Encoding: base64\r\n\r\n");
+    for line in encoded.as_bytes().chunks(76) {
+        raw.push_str(std::str::from_utf8(line).expect("validated base64"));
+        raw.push_str("\r\n");
+    }
+}
+
+fn write_text(raw: &mut String, subtype: &str, body: &str) {
+    raw.push_str(&format!("Content-Type: text/{subtype}; charset=UTF-8\r\n"));
+    let normalized = body
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\n', "\r\n");
+    write_base64_part(raw, &STANDARD.encode(normalized));
+}
+
+fn begin_multipart(raw: &mut String, subtype: &str) -> String {
+    // The underscore cannot occur in a base64 body.
+    let boundary = format!("bandito_{}_{:032x}", subtype, rand::random::<u128>());
+    raw.push_str(&format!(
+        "Content-Type: multipart/{subtype}; boundary=\"{boundary}\"\r\n\r\n--{boundary}\r\n"
+    ));
+    boundary
+}
+
+fn write_attachment(raw: &mut String, file: &OutgoingAttachment) -> Result<()> {
+    use std::fmt::Write;
+    if file.filename.is_empty()
+        || file.filename.len() > 255
+        || !header_safe(&file.filename)
+        || file.filename.contains(['/', '\\'])
+    {
+        return Err("Недопустимое имя вложения.".into());
+    }
+    if file.size > MAX_ATTACHMENT_BYTES
+        || file.data.len() != file.size.div_ceil(3) * 4
+        || STANDARD
+            .decode(&file.data)
+            .map_or(true, |bytes| bytes.len() != file.size)
+    {
+        return Err("Не удалось проверить содержимое или размер вложения.".into());
+    }
+    let extension = std::path::Path::new(&file.filename)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let mime_type = match extension.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "heic" => "image/heic",
+        "pdf" => "application/pdf",
+        _ => "application/octet-stream",
+    };
+    write!(
+        raw,
+        "Content-Type: {mime_type}\r\nContent-Disposition: attachment"
+    )
+    .unwrap();
+    // RFC 2231 continuations preserve Unicode names and keep header lines short.
+    let mut remaining = file.filename.as_str();
+    for index in 0.. {
+        if remaining.is_empty() {
+            break;
+        }
+        let mut end = remaining.len().min(16);
+        while !remaining.is_char_boundary(end) {
+            end -= 1;
+        }
+        let (chunk, rest) = remaining.split_at(end);
+        remaining = rest;
+        write!(raw, ";\r\n filename*{index}*=").unwrap();
+        if index == 0 {
+            raw.push_str("UTF-8''");
+        }
+        for byte in chunk.bytes() {
+            write!(raw, "%{byte:02X}").unwrap();
+        }
+    }
+    raw.push_str("\r\n");
+    write_base64_part(raw, &file.data);
+    Ok(())
+}
+
 pub(super) fn compose(sender: &str, draft: &Outgoing) -> Result<String> {
     let from = mailboxes(sender)?;
     let to = mailboxes(&draft.to)?;
@@ -308,25 +395,25 @@ pub(super) fn compose(sender: &str, draft: &Outgoing) -> Result<String> {
         (None, None) => {}
         _ => return Err("Чтобы ответить в цепочке, откройте исходное письмо ещё раз.".into()),
     }
-    headers.extend(
-        [
-            "MIME-Version: 1.0",
-            "Content-Type: text/plain; charset=UTF-8",
-            "Content-Transfer-Encoding: base64",
-        ]
-        .map(String::from),
-    );
-    let body = draft
-        .body
-        .replace("\r\n", "\n")
-        .replace('\r', "\n")
-        .replace('\n', "\r\n");
-    let body = STANDARD.encode(body);
+    headers.push("MIME-Version: 1.0".into());
     let mut raw = headers.join("\r\n");
-    raw.push_str("\r\n\r\n");
-    for line in body.as_bytes().chunks(76) {
-        raw.push_str(std::str::from_utf8(line).expect("base64 is ASCII"));
-        raw.push_str("\r\n");
+    raw.push_str("\r\n");
+    let mixed = (!draft.attachments.is_empty()).then(|| begin_multipart(&mut raw, "mixed"));
+    if let Some(html) = &draft.html {
+        let alternative = begin_multipart(&mut raw, "alternative");
+        write_text(&mut raw, "plain", &draft.body);
+        raw.push_str(&format!("\r\n--{alternative}\r\n"));
+        write_text(&mut raw, "html", html);
+        raw.push_str(&format!("\r\n--{alternative}--\r\n"));
+    } else {
+        write_text(&mut raw, "plain", &draft.body);
+    }
+    if let Some(boundary) = mixed {
+        for file in &draft.attachments {
+            raw.push_str(&format!("\r\n--{boundary}\r\n"));
+            write_attachment(&mut raw, file)?;
+        }
+        raw.push_str(&format!("\r\n--{boundary}--\r\n"));
     }
     Ok(URL_SAFE_NO_PAD.encode(raw))
 }

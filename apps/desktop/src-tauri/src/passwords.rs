@@ -1,5 +1,7 @@
 use super::{authenticate, with_services, Result, Services, Shared};
-use bandito_secrets::{PasswordDetails, PasswordSummary, SavePasswordInput, SecretVault};
+use bandito_secrets::{
+    PasswordBulkAction, PasswordDetails, PasswordSummary, SavePasswordInput, SecretVault, TotpCodes,
+};
 use serde::Serialize;
 use std::{
     fs::File,
@@ -9,6 +11,7 @@ use std::{
 use tauri::State;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
+mod brain;
 mod import;
 
 fn authorize(s: &Services, verify: fn() -> Result<()>) -> Result<()> {
@@ -103,6 +106,38 @@ pub(super) async fn set_password_agent_access(
     .await
 }
 
+fn totp(s: &Services, id: &str, verify: fn() -> Result<()>) -> Result<Option<TotpCodes>> {
+    authorize(s, verify)?;
+    s.secrets()?
+        .password_totp(id)
+        .map_err(|_| "Не удалось получить код 2FA.".into())
+}
+
+#[tauri::command]
+pub(super) async fn get_password_totp(
+    state: State<'_, Shared>,
+    id: String,
+) -> Result<Option<TotpCodes>> {
+    with_services(state, move |s| totp(s, &id, authenticate)).await
+}
+
+#[tauri::command]
+pub(super) async fn bulk_update_passwords(
+    state: State<'_, Shared>,
+    ids: Vec<String>,
+    action: PasswordBulkAction,
+) -> Result<()> {
+    with_services(state, move |s| {
+        if !ids.is_empty() && action != PasswordBulkAction::DenyAgents {
+            authorize(s, authenticate)?;
+        }
+        s.secrets()?
+            .bulk_update_passwords(&ids, action)
+            .map_err(|_| "Не удалось обновить выбранные записи.".into())
+    })
+    .await
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ImportReport {
@@ -131,10 +166,18 @@ fn read_export(path: &Path, hint: &str) -> Result<import::Parsed> {
     let mut text = String::new();
     file.take(LIMIT + 1)
         .read_to_string(&mut text)
-        .map_err(|_| "Выберите экспорт CSV или JSON в кодировке UTF-8.")?;
+        .map_err(|_| "Выберите файл экспорта в кодировке UTF-8.")?;
     if text.len() as u64 > LIMIT {
         return Err("Файл превышает 64 МБ.".into());
     }
+    let file_name = path.file_name().and_then(|v| v.to_str()).unwrap_or("");
+    let hint = if hint.is_empty()
+        && (file_name == ".env" || file_name.starts_with(".env.") || file_name.ends_with(".env"))
+    {
+        "env"
+    } else {
+        hint
+    };
     import::parse(&text, hint)
 }
 
@@ -167,12 +210,29 @@ pub(super) async fn pick_and_import_passwords(
     state: State<'_, Shared>,
     source_hint: String,
 ) -> Result<Option<ImportReport>> {
-    let file = rfd::AsyncFileDialog::new()
-        .set_title("Импортировать пароли")
-        .add_filter("CSV / JSON", &["csv", "json"])
-        .pick_file()
-        .await;
+    let dialog = rfd::AsyncFileDialog::new().set_title("Импортировать пароли");
+    let dialog = if matches!(source_hint.as_str(), "env" | "brain") {
+        match dirs::home_dir()
+            .map(|home| home.join("brain"))
+            .filter(|dir| dir.is_dir())
+        {
+            Some(dir) => dialog.set_directory(dir),
+            None => dialog,
+        }
+    } else {
+        dialog.add_filter("CSV / JSON", &["csv", "json"])
+    };
+    let file = dialog.pick_file().await;
     let Some(file) = file else { return Ok(None) };
+    if matches!(source_hint.as_str(), "env" | "brain") && brain::is_key_file(file.path()) {
+        let path = file.path().to_owned();
+        return with_services(state, move |s| {
+            authorize(s, authenticate)?;
+            let home = dirs::home_dir().ok_or("Не удалось определить домашнюю папку.")?;
+            import_parsed(&s.secrets()?, brain::read_selected(&home, &path)?, false).map(Some)
+        })
+        .await;
+    }
     process_export(state, file.path().to_owned(), source_hint, false)
         .await
         .map(Some)
@@ -238,7 +298,7 @@ mod tests {
             sync: bandito_sync::SyncEngine::new(dir.path()),
         };
         let input = serde_json::from_value(
-            json!({"title":"Fixture","category":"api","password":"example"}),
+            json!({"title":"Fixture","category":"api","password":"example", "totpSecret":"JBSWY3DPEHPK3PXP"}),
         )
         .unwrap();
         let id = s.secrets().unwrap().save_password(input).unwrap().id;
@@ -249,6 +309,14 @@ mod tests {
             reveal(&s, &id, || Err("denied".into())).err().unwrap(),
             "denied"
         );
+        assert_eq!(
+            totp(&s, &id, || Err("denied".into())).err().unwrap(),
+            "denied"
+        );
+        let codes = serde_json::to_value(totp(&s, &id, || Ok(())).unwrap()).unwrap();
+        assert_eq!(codes["code"].as_str().unwrap().len(), 6);
+        assert_eq!(codes["nextCode"].as_str().unwrap().len(), 6);
+        assert!(!codes.to_string().contains("JBSWY3DPEHPK3PXP"));
         assert_eq!(reveal(&s, &id, || Ok(())).unwrap().password, "example");
         settings.touch_id_secrets = false;
         s.vault.save_settings(&settings).unwrap();
@@ -258,6 +326,20 @@ mod tests {
                 .password,
             "example"
         );
+    }
+
+    #[test]
+    fn env_export_imports_literal_values_without_agent_grants() {
+        let export = "# test\nexport APP_KEY='abc=#123' # comment\nTOKEN=literal${HOME} # tail\n!invalid=x\nEMPTY=\n";
+        let parsed = import::parse(export, "env").unwrap();
+        assert_eq!((parsed.failed, parsed.inputs.len()), (2, 2));
+        assert!(parsed
+            .inputs
+            .iter()
+            .all(|i| i.category == "api" && !i.allow_agents));
+        assert_eq!(parsed.inputs[0].title, "APP_KEY");
+        assert_eq!(parsed.inputs[0].password, "abc=#123");
+        assert_eq!(parsed.inputs[1].password, "literal${HOME}");
     }
 
     #[test]
@@ -274,8 +356,8 @@ mod tests {
     #[test]
     fn supported_csv_exports_preserve_quoted_passwords_and_multiline_notes() {
         for (headers, row, format) in [
-            ("Title,URL,Username,Password,Notes,OTPAuth", "Site,https://example.invalid,login,{pw},{notes},otp-fixture", "Apple Passwords CSV"),
-            ("folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp", ",0,login,Site,{notes},,0,https://example.invalid,login,{pw},otp-fixture", "Bitwarden CSV"),
+            ("Title,URL,Username,Password,Notes,OTPAuth", "Site,https://example.invalid,login,{pw},{notes},JBSWY3DPEHPK3PXP", "Apple Passwords CSV"),
+            ("folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp", ",0,login,Site,{notes},,0,https://example.invalid,login,{pw},JBSWY3DPEHPK3PXP", "Bitwarden CSV"),
             ("Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes", "Site,https://example.invalid,login,{pw},,false,false,,{notes}", "1Password CSV"),
             ("Title,Website,Username,Password,Notes", "Site,https://example.invalid,login,{pw},{notes}", "1Password CSV"),
             ("name,url,username,password,note", "Site,https://example.invalid,login,{pw},{notes}", "Chrome / Edge / Brave CSV"),
@@ -293,7 +375,7 @@ mod tests {
             assert_eq!(imported.password, "x,\"y\" ");
             assert!(!imported.allow_agents);
             if format != "Firefox CSV" { assert!(imported.notes.starts_with("a, b\nline 2")); }
-            if row.ends_with("otp-fixture") { assert!(imported.notes.ends_with("OTP: otp-fixture")); }
+            if row.ends_with("JBSWY3DPEHPK3PXP") { assert_eq!(imported.totp_secret.as_deref(),Some("JBSWY3DPEHPK3PXP")); }
         }
     }
 
@@ -302,7 +384,7 @@ mod tests {
         let export = json!({"encrypted":false,"items":[
             {"type":1,"name":"One","notes":"first,\nsecond","login":{
                 "uris":[{"uri":"https://one.invalid"},{"uri":"https://two.invalid"}],
-                "username":"sample","password":" p,\"q\" ","totp":"sample-code"}},
+                "username":"sample","password":" p,\"q\" ","totp":"JBSWY3DPEHPK3PXP"}},
             {"type":2,"name":"Non-login"}, {"type":1,"login":{}}
         ]});
         let parsed = import::parse(&export.to_string(), "").unwrap();
@@ -322,9 +404,10 @@ mod tests {
                 "https://one.invalid",
                 "sample",
                 " p,\"q\" ",
-                "first,\nsecond\n\nOTP: sample-code"
+                "first,\nsecond"
             )
         );
+        assert_eq!(first.totp_secret.as_deref(), Some("JBSWY3DPEHPK3PXP"));
         assert!(import::parse(r#"{"encrypted":true,"items":[]}"#, "").is_err());
     }
 

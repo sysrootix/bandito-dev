@@ -15,6 +15,7 @@ cargo test --workspace
 
 if [ -f "apps/desktop/package.json" ]; then
   echo "==> Desktop frontend typecheck & build"
+  pnpm --filter @bandito/desktop test
   pnpm --filter @bandito/desktop typecheck
   pnpm --filter @bandito/desktop build
 fi

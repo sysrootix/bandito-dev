@@ -39,11 +39,19 @@ export interface MailPage {
   nextPageTokens: Record<string, string>;
 }
 
+export interface MailAttachment {
+  filename: string;
+  size: number;
+  data: string;
+}
+
 export interface OutgoingMail {
   accountId: string;
   to: string;
   subject: string;
   body: string;
+  html?: string;
+  attachments?: MailAttachment[];
   threadId?: string;
   inReplyTo?: string;
 }
