@@ -1,0 +1,33 @@
+.task-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.task-row > [role="checkbox"] {
+  flex: 1;
+  min-width: 0;
+}
+.topic-page .task-row {
+  border-bottom: 1px solid var(--line);
+}
+.task-row .task {
+  border-bottom: 0;
+  overflow-wrap: anywhere;
+}
+.task-row .task i {
+  flex-shrink: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  .task-row:not(:hover):not(:focus-within) > .icon-button {
+    opacity: 0;
+  }
+}
+@media (any-pointer: coarse) {
+  .task-row:not(:hover):not(:focus-within) > .icon-button {
+    opacity: 1;
+  }
+  .task-row > .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+}

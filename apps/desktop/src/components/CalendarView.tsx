@@ -16,6 +16,7 @@ import {
   Plus,
   RefreshCw,
   SquarePen,
+  Trash2,
   X,
 } from "lucide-react";
 import { APP_NAME } from "../config/brand";
@@ -25,6 +26,7 @@ import type { CalendarEventItem, Topic } from "../lib/model";
 import { calendarError } from "./CalendarPicker";
 import { IconButton } from "./shared";
 import "./calendar.css";
+import "./task-row.css";
 
 const fullDate = new Intl.DateTimeFormat("ru-RU", {
   weekday: "long",
@@ -528,7 +530,7 @@ export function CalendarView({
             {dayTasks.length > 0 && (
               <ul className="cal-task-list">
                 {dayTasks.map(({ topic, task, scheduled }) => (
-                  <li key={topic.id + "/" + task.id}>
+                  <li key={topic.id + "/" + task.id} className="task-row">
                     <button
                       className="cal-task"
                       type="button"
@@ -551,6 +553,18 @@ export function CalendarView({
                         {scheduled ? "Календарь" : "Без даты"} · {topic.title}
                       </span>
                     </button>
+                    <IconButton
+                      label="Удалить задачу"
+                      disabled={busy}
+                      onClick={() =>
+                        void save(async () => {
+                          await backend.deleteTask(topic.id, task.id);
+                          await reload();
+                        })
+                      }
+                    >
+                      <Trash2 size={15} />
+                    </IconButton>
                   </li>
                 ))}
               </ul>

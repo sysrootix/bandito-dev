@@ -1,0 +1,170 @@
+.raccoon-progress {
+  padding: clamp(12px, 3vw, 26px) 0 6px;
+}
+.raccoon-heading,
+.raccoon-steps,
+.raccoon-steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.raccoon-heading {
+  justify-content: space-between;
+}
+.raccoon-count {
+  padding: 4px 10px;
+  border: 1px solid #69503b;
+  border-radius: 99px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #ebc6a5;
+  background: #30271f;
+}
+.raccoon-scene {
+  overflow: hidden;
+  display: grid;
+  align-items: center;
+  height: 115px;
+  margin: 20px 0;
+  padding: 0 32px;
+  border: 1px solid #3b3028;
+  border-radius: 14px;
+  background:
+    radial-gradient(ellipse at 30% 97%, #422f2066, transparent 75%),
+    var(--canvas);
+}
+.raccoon-track {
+  position: relative;
+  height: 4px;
+  border-radius: 4px;
+  background: #3d352d;
+}
+.raccoon-fill,
+.raccoon-trail,
+.raccoon-sparks,
+.raccoon-runner {
+  position: absolute;
+}
+.raccoon-fill {
+  inset: 0 auto 0 0;
+  width: var(--progress);
+  border-radius: inherit;
+  background: linear-gradient(90deg, #985320, #eb8728 70%, #ffc889);
+  box-shadow: 0 0 9px #eb87285c;
+}
+.raccoon-trail {
+  inset: 9px auto auto 0;
+  width: var(--progress);
+  color: #d99b5e;
+}
+.raccoon-sparks {
+  inset: -8px 0 auto var(--progress);
+  color: #f3c775;
+}
+.raccoon-trail svg,
+.raccoon-sparks svg {
+  position: absolute;
+  fill: currentColor;
+}
+.raccoon-trail svg {
+  transform: rotate(62deg);
+  opacity: 0.58;
+}
+.raccoon-trail svg:nth-child(even) {
+  top: 4px;
+}
+.raccoon-sparks svg {
+  filter: drop-shadow(0 0 3px #e5aa4b80);
+  animation: raccoon-spark 1.8s ease-in-out infinite alternate;
+}
+.raccoon-runner {
+  left: var(--progress);
+  top: 50%;
+  display: grid;
+  place-items: center;
+  transform: translate(-50%, -50%);
+}
+.raccoon-runner img {
+  display: block;
+  width: 48px;
+  height: 48px;
+  border: 2px solid #f5ad67;
+  border-radius: 50%;
+  object-fit: cover;
+  box-shadow:
+    0 0 0 4px #eb872815,
+    0 3px 14px #0009;
+  animation: raccoon-bound 0.7s ease-in-out infinite alternate;
+}
+.raccoon-fill,
+.raccoon-trail,
+.raccoon-runner,
+.raccoon-sparks {
+  transition:
+    left 0.36s ease-out,
+    width 0.36s ease-out;
+}
+.raccoon-progress[data-stage="synthesizing"]
+  :is(.raccoon-fill, .raccoon-trail, .raccoon-runner, .raccoon-sparks) {
+  transition-duration: 1.6s;
+}
+.raccoon-progress .raccoon-caption {
+  color: var(--text);
+  font-size: clamp(16px, 2.7vw, 21px);
+  line-height: 1.3;
+  letter-spacing: -0.035em;
+  margin: 0 0 14px;
+}
+.raccoon-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: 6px;
+}
+.raccoon-steps li {
+  gap: 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.raccoon-steps li[data-complete="true"] svg {
+  color: #abcca9;
+}
+.raccoon-steps li[aria-current="step"] {
+  border-color: #795135;
+  color: #f5bf92;
+  background: #34271f;
+}
+.raccoon-detail {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 12px 0 0;
+}
+@keyframes raccoon-bound {
+  from {
+    transform: translateY(1px) rotate(-3deg);
+  }
+  to {
+    transform: translateY(-4px) rotate(3deg);
+  }
+}
+@keyframes raccoon-spark {
+  from {
+    transform: translateY(1px);
+    opacity: 0.5;
+  }
+  to {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .raccoon-progress *,
+  .raccoon-progress[data-stage] * {
+    animation: none;
+    transition: none;
+  }
+}

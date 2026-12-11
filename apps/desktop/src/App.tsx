@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { APP_NAME } from "./config/brand";
 import { backend, isDesktop } from "./lib/backend";
+import { listenForInterfaceSounds } from "./lib/sound";
 import { AccountButton, AuthScreen } from "./components/AuthScreen";
 import { BrandIcon } from "./components/BrandIcons";
 import { Guide, showWelcome } from "./components/Guide";
@@ -51,6 +52,7 @@ const sections = [
 ] as const;
 type Section = (typeof sections)[number]["id"];
 export default function App() {
+  useEffect(listenForInterfaceSounds, []);
   const [newAccount, setNewAccount] = useState(false);
   const [session, setSession] = useState<CloudSessionStatus | null>(null);
   const [statusError, setStatusError] = useState("");
@@ -350,7 +352,7 @@ function Workspace({
         <button
           type="button"
           className="brand-mark"
-          title={APP_NAME + " — на главную"}
+          data-tooltip="На главную"
           aria-label={APP_NAME + " — на главную"}
           onClick={() => go("memory")}
         >
@@ -360,6 +362,7 @@ function Workspace({
           {sections.map((s) => (
             <button
               className={"rail-link" + (s.id === view ? " selected" : "")}
+              data-tooltip={s.title}
               aria-label={s.title}
               aria-current={s.id === view ? "page" : undefined}
               key={s.id}
@@ -377,13 +380,24 @@ function Workspace({
             )}
             onOpen={() => go("usage")}
           />
-          <button className="rail-link" onClick={() => setGuide(true)}>
+          <button
+            className="rail-link"
+            aria-label="Гид"
+            data-tooltip="Гид"
+            onClick={() => setGuide(true)}
+          >
             <Compass size={19} />
             <span>Гид</span>
           </button>
-          <IconButton label="Быстрый поиск" onClick={() => setSearch(true)}>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Быстрый поиск"
+            data-tooltip="Быстрый поиск"
+            onClick={() => setSearch(true)}
+          >
             <Command size={18} />
-          </IconButton>
+          </button>
         </div>
       </nav>
       {drawer && (

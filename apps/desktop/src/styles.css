@@ -155,6 +155,7 @@ kbd,
   flex-direction: column;
 }
 .rail {
+  overflow: visible;
   align-items: center;
   background: var(--rail);
   border-right: 1px solid var(--line);
@@ -167,6 +168,8 @@ kbd,
   flex-shrink: 0;
 }
 .brand-mark {
+  width: calc(100% - 10px);
+  border-radius: 10px;
   display: grid;
   place-items: center;
   color: var(--accent);
@@ -222,7 +225,71 @@ kbd,
   left: -5px;
   top: 17px;
 }
-.rail-link:hover,
+.rail [data-tooltip] {
+  position: relative;
+}
+.rail [data-tooltip]::after {
+  content: attr(data-tooltip);
+  content: attr(data-tooltip) / "";
+  position: absolute;
+  z-index: 60;
+  left: calc(100% + 10px);
+  top: 50%;
+  padding: 5px 10px;
+  border: 1px solid #323238;
+  border-radius: 999px;
+  background: #1c1c20;
+  box-shadow: 0 3px 10px #0004;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-4px, -50%);
+  transition:
+    opacity 140ms ease-out,
+    transform 140ms ease-out;
+}
+.rail [data-tooltip]:focus-visible::after {
+  opacity: 1;
+  transform: translate(0, -50%);
+}
+.rail :is(.rail-link, .brand-mark) {
+  transition:
+    transform 210ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    background-color 140ms ease-out,
+    color 140ms ease-out;
+}
+@media (hover: hover) {
+  .rail [data-tooltip]:hover::after {
+    opacity: 1;
+    transform: translate(0, -50%);
+  }
+  .rail :is(.rail-link, .brand-mark):hover {
+    background: #252529;
+    color: var(--text);
+    transform: scale(1.07);
+  }
+  .brand-mark:hover .mascot-mark {
+    filter: brightness(1.12);
+  }
+}
+.rail :is(.rail-link, .brand-mark):focus-visible {
+  background: #252529;
+  color: var(--text);
+}
+.rail :is(.rail-link, .brand-mark):active {
+  transform: scale(0.95);
+}
+@media (prefers-reduced-motion: reduce) {
+  .rail :is(.rail-link, .brand-mark):is(:hover, :active) {
+    transform: none;
+  }
+  .rail [data-tooltip]::after {
+    transform: translate(0, -50%);
+  }
+}
 .icon-button:hover {
   background: var(--hover);
   color: var(--text);

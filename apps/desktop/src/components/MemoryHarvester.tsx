@@ -6,7 +6,7 @@ import {
   Folder,
   FolderPlus,
   Laptop,
-  MessagesSquare,
+  NotebookText,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
@@ -16,11 +16,27 @@ import type {
   HarvestCandidate,
   HarvestExtractResult,
   HarvestSourceInfo,
+  HarvestProgress,
   Topic,
 } from "../lib/model";
 import { errorMessage, Modal, Toggle } from "./shared";
 import { SelectDropdown } from "./SelectDropdown";
+import { BrandIcon, type BrandId } from "./BrandIcons";
+import { HarvestFilterControls, useHarvestFilters } from "./HarvestFilters";
+import { RaccoonProgress } from "./RaccoonProgress";
 import "./harvester.css";
+
+const brands: Record<string, BrandId | undefined> = {
+  codex: "codex",
+  "claude code": "claude",
+  claude: "claude",
+  granola: "granola",
+};
+
+function SourceIcon({ source, size }: { source: string; size: number }) {
+  const id = brands[source.split(" · ")[0].toLowerCase()];
+  return id ? <BrandIcon id={id} size={size} /> : <NotebookText size={size} />;
+}
 
 type ReviewItem = HarvestCandidate & { topicId: string };
 type Phase = "sources" | "analyzing" | "review";
@@ -116,7 +132,7 @@ function ReviewCard({
           )}
           <div className="harvest-card-tools">
             <small className="harvest-chip">
-              <MessagesSquare size={12} />
+              <SourceIcon source={item.sourceLabel} size={12} />
               {item.sourceLabel}
             </small>
             <SelectDropdown
@@ -150,6 +166,8 @@ export function MemoryHarvester({
   const [phase, setPhase] = useState<Phase>("sources");
   const [sources, setSources] = useState<HarvestSourceInfo[] | null>(null);
   const [sourceIds, setSourceIds] = useState<string[]>([]);
+  const selection = useHarvestFilters(sourceIds, phase === "sources");
+  const [progress, setProgress] = useState<HarvestProgress | null>(null);
   const [useAi, setUseAi] = useState(true);
   const [result, setResult] = useState<HarvestExtractResult | null>(null);
   const [items, setItems] = useState<ReviewItem[]>([]);
@@ -192,13 +210,42 @@ export function MemoryHarvester({
   }, [phase]);
 
   async function extract() {
-    if (!sourceIds.length || analyzing.current) return;
+    if (selection.invalid || !selection.count?.matching || analyzing.current)
+      return;
+    setProgress({
+      stage: "reading",
+      runId: "",
+      processed: 0,
+      total: selection.count.matching,
+      label: "Ищем выбранные файлы на этом Mac…",
+    });
     analyzing.current = true;
     setError("");
     setPhase("analyzing");
     try {
-      const found = await backend.extractDeviceMemories(sourceIds, useAi);
+      const found = await backend.extractDeviceMemories(
+        sourceIds,
+        useAi,
+        selection.filters,
+        (next) => {
+          if (alive.current) setProgress(next);
+        },
+      );
       if (!alive.current) return;
+      setProgress(
+        (last) =>
+          last && {
+            ...last,
+            stage: "done",
+            processed: found.scannedSessions,
+            label: "Карточки готовы к проверке",
+          },
+      );
+      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        // Let the badge arrive at the end of the track before presenting the cards.
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 380));
+        if (!alive.current) return;
+      }
       setResult(found);
       setItems(
         found.candidates.map((item) => ({
@@ -282,7 +329,7 @@ export function MemoryHarvester({
                   {sources.map((source) => (
                     <div key={source.id} className="harvest-source">
                       <span className="harvest-icon">
-                        <MessagesSquare size={18} />
+                        <SourceIcon source={source.id} size={20} />
                       </span>
                       <div>
                         <strong>{source.name}</strong>
@@ -311,6 +358,7 @@ export function MemoryHarvester({
                     </div>
                   ))}
                 </div>
+                <HarvestFilterControls state={selection} />
                 {!sources.some((s) => s.available && s.sessionCount > 0) && (
                   <p className="harvest-muted">
                     Чаты пока не найдены. Начните разговор в Codex или Claude на
@@ -342,14 +390,8 @@ export function MemoryHarvester({
             </div>
           </>
         )}
-        {phase === "analyzing" && (
-          <div className="harvest-analyzing" role="status">
-            <span className="harvest-pulse">
-              <MessagesSquare size={27} />
-            </span>
-            <h3>Читаем свежие чаты и собираем карточки памяти…</h3>
-            <p>Вы сможете проверить и изменить каждую запись.</p>
-          </div>
+        {phase === "analyzing" && progress && (
+          <RaccoonProgress progress={progress} />
         )}
         {phase === "review" && result && (
           <>
@@ -445,7 +487,7 @@ export function MemoryHarvester({
           ) : (
             <button
               className="primary"
-              disabled={!sourceIds.length}
+              disabled={!!selection.invalid || !selection.count?.matching}
               onClick={() => void extract()}
             >
               Найти важное в чатах <ArrowRight size={15} />
