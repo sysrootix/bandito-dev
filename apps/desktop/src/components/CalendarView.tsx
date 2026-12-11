@@ -782,7 +782,7 @@ export function CalendarView({
         {timeZone && <small title="Часовой пояс расписания">{timeZone}</small>}
       </div>
       {!loaded && (
-        <p className="cal-placeholder" role="status">
+        <p className="loading-pill" role="status">
           Загружаем расписание…
         </p>
       )}

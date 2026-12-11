@@ -64,6 +64,107 @@ const timestamp = (date: number) =>
     timeStyle: "short",
   });
 
+function senderParts(from: string) {
+  const parts = from.match(/^(.*?)\s*<([^<>]+)>\s*$/);
+  const email = parts?.[2] ?? (from.includes("@") ? from : "");
+  const name =
+    (parts?.[1] ?? from).trim().replace(/^"|"$/g, "") || email || "Без имени";
+  return { name, email, initial: Array.from(name)[0].toLocaleUpperCase() };
+}
+
+function InboxSkeleton({ label }: { label: string }) {
+  return (
+    <div className="mail-inbox-skeleton" role="status" aria-label={label}>
+      {Array.from({ length: 5 }, (_, i) => (
+        <div className="mail-skeleton-row" key={i} aria-hidden="true">
+          <i className="mail-sheen mail-avatar" />
+          <div className="mail-skeleton-lines">
+            <i className="mail-sheen" />
+            <i className="mail-sheen" />
+            <i className="mail-sheen" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ThreadSkeleton() {
+  return (
+    <div
+      className="mail-letter mail-thread-skeleton"
+      role="status"
+      aria-label="Открываем переписку…"
+    >
+      <header aria-hidden="true">
+        <i className="mail-sheen mail-avatar" />
+        <i className="mail-sheen" />
+      </header>
+      <div className="mail-skeleton-lines" aria-hidden="true">
+        <i className="mail-sheen" />
+        <i className="mail-sheen" />
+        <i className="mail-sheen" />
+        <i className="mail-sheen" />
+      </div>
+    </div>
+  );
+}
+
+// MIME processing returns visible text for both HTML and plain messages.
+function MessageBody({
+  body,
+  report,
+}: {
+  body: string;
+  report: Actions["report"];
+}) {
+  const blocks: { quote: boolean; lines: string[] }[] = [];
+  for (const line of body.split("\n")) {
+    const quote = /^\s*>/.test(line);
+    const last = blocks.at(-1);
+    if (!last || last.quote !== quote) blocks.push({ quote, lines: [] });
+    blocks[blocks.length - 1].lines.push(
+      quote ? line.replace(/^\s*> ?/, "") : line,
+    );
+  }
+  return (
+    <div className="mail-body">
+      {blocks.map(({ quote, lines }, i) => {
+        const Block = quote ? "blockquote" : "p";
+        return (
+          <Block key={i}>
+            {lines
+              .join("\n")
+              .split(/(`[^`\n]+`|https:\/\/[^\s<>`"]+)/g)
+              .map((part, j) => {
+                if (j % 2 === 0) return part;
+                if (part.startsWith("`"))
+                  return <code key={j}>{part.slice(1, -1)}</code>;
+                const url = part.replace(/[.,;:!?]+$/, "");
+                return (
+                  <span key={j}>
+                    <a
+                      href={url}
+                      onClick={(event) => {
+                        event.preventDefault();
+                        void backend
+                          .openExternalUrl(url)
+                          .catch((e) => report(errorMessage(e)));
+                      }}
+                    >
+                      {url}
+                    </a>
+                    {part.slice(url.length)}
+                  </span>
+                );
+              })}
+          </Block>
+        );
+      })}
+    </div>
+  );
+}
+
 function Compose({
   accounts,
   from,
@@ -254,27 +355,38 @@ function Reader({
           <button onClick={() => setAttempt((v) => v + 1)}>Повторить</button>
         </div>
       )}
-      {!thread && !loadError && <p role="status">Открываем переписку…</p>}
+      {!thread && !loadError && <ThreadSkeleton />}
       {thread && original && (
         <>
-          {thread.messages.map((m) => (
-            <section className="mail-letter" key={m.id}>
-              <header>
-                <strong>От {m.from}</strong>
-                <time dateTime={new Date(m.date).toISOString()}>
-                  {timestamp(m.date)}
-                </time>
-              </header>
-              <div className="mail-to">Кому {m.to}</div>
-              <p className="mail-body">{m.body}</p>
-              {m.attachments.map((a, i) => (
-                <span key={i} className="mail-attachment">
-                  <Paperclip size={13} />
-                  {a.filename} · {Math.max(1, Math.round(a.size / 1024))} КБ
-                </span>
-              ))}
-            </section>
-          ))}
+          {thread.messages.map((m) => {
+            const sender = senderParts(m.from);
+            return (
+              <section className="mail-letter selectable-text" key={m.id}>
+                <header>
+                  <span className="mail-avatar" aria-hidden="true">
+                    {sender.initial}
+                  </span>
+                  <div className="mail-sender">
+                    <strong>{sender.name}</strong>
+                    {sender.email && sender.email !== sender.name && (
+                      <span>{sender.email}</span>
+                    )}
+                  </div>
+                  <time dateTime={new Date(m.date).toISOString()}>
+                    {timestamp(m.date)}
+                  </time>
+                </header>
+                <div className="mail-to">Кому {m.to}</div>
+                <MessageBody body={m.body} report={report} />
+                {m.attachments.map((a, i) => (
+                  <span key={i} className="mail-attachment">
+                    <Paperclip size={13} />
+                    {a.filename} · {Math.max(1, Math.round(a.size / 1024))} КБ
+                  </span>
+                ))}
+              </section>
+            );
+          })}
           <div className="mail-tools">
             <button
               className="mail-plain"
@@ -423,30 +535,31 @@ function InboxPanes({
             {accounts.find((a) => a.id === e.accountId)?.email} · {e.message}
           </div>
         ))}
-        {page?.messages.map((m) => (
-          <button
-            key={messageKey(m)}
-            aria-pressed={!!selected && messageKey(m) === messageKey(selected)}
-            className={"mail-row" + (m.unread ? " unread" : "")}
-            onClick={() => setSelected(m)}
-          >
-            <span className="mail-row-meta">
-              <b>
-                {m.from.replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "") ||
-                  m.from}
-              </b>
-              <time>{when(new Date(m.date).toISOString())}</time>
-            </span>
-            <strong>{m.subject || "Без темы"}</strong>
-            <span className="mail-snippet">{m.snippet}</span>
-            <AccountBadge color={m.accountColor} email={m.accountEmail} />
-          </button>
-        ))}
-        {loading && !page && (
-          <p className="mail-status" role="status">
-            Загружаем письма…
-          </p>
-        )}
+        {page?.messages.map((m) => {
+          const sender = senderParts(m.from);
+          return (
+            <button
+              key={messageKey(m)}
+              aria-pressed={
+                !!selected && messageKey(m) === messageKey(selected)
+              }
+              className={"mail-row" + (m.unread ? " unread" : "")}
+              onClick={() => setSelected(m)}
+            >
+              <span className="mail-avatar" aria-hidden="true">
+                {sender.initial}
+              </span>
+              <span className="mail-row-meta">
+                <b>{sender.name}</b>
+                <time>{when(new Date(m.date).toISOString())}</time>
+              </span>
+              <strong>{m.subject || "Без темы"}</strong>
+              <span className="mail-snippet">{m.snippet}</span>
+              <AccountBadge color={m.accountColor} email={m.accountEmail} />
+            </button>
+          );
+        })}
+        {!page && !error && <InboxSkeleton label="Загружаем письма…" />}
         {!loading &&
           !error &&
           page &&
@@ -550,12 +663,7 @@ export function MailView(actions: Actions) {
         <button onClick={() => setRevision((v) => v + 1)}>Повторить</button>
       </div>
     );
-  if (!accounts)
-    return (
-      <p className="mail-status" role="status">
-        Открываем почту…
-      </p>
-    );
+  if (!accounts) return <InboxSkeleton label="Открываем почту…" />;
   if (!accounts.length)
     return (
       <main className="mail-welcome">
@@ -589,7 +697,7 @@ export function MailView(actions: Actions) {
           Входящие
         </h1>
         {refreshing && (
-          <small role="status" style={{ color: "var(--muted)" }}>
+          <small role="status" className="loading-pill">
             Обновление…
           </small>
         )}

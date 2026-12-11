@@ -23,6 +23,8 @@ import {
   Settings,
   X,
 } from "lucide-react";
+import avatar from "./assets/bandito-avatar.png";
+import "./styles/loading.css";
 import { APP_NAME } from "./config/brand";
 import { backend, isDesktop } from "./lib/backend";
 import { listenForInterfaceSounds, listenForTypingSounds, playSound } from "./lib/sound";
@@ -112,8 +114,14 @@ export default function App() {
     return (
       <main className="session-gate">
         {isDesktop && <div className="mac-title" data-tauri-drag-region />}
-        <Mark size={48} />
-        <p role={statusError ? "alert" : "status"}>
+        <span className={"boot-badge" + (statusError ? "" : " breathing")}>
+          <img src={avatar} alt="" width="80" height="80" />
+        </span>
+        <h1 className="boot-title">{APP_NAME}</h1>
+        <p
+          className={statusError ? "boot-error" : "loading-pill"}
+          role={statusError ? "alert" : "status"}
+        >
           {statusError || "Проверяем аккаунт…"}
         </p>
         {statusError && (
