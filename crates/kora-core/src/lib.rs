@@ -8,7 +8,7 @@ use anyhow::{ensure, Context, Result};
 use chrono::Utc;
 use model::{Note, PluginOutput, SearchHit, TaskItem, Topic, VaultSettings, VaultSnapshot};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -27,6 +27,22 @@ impl VaultFileGuard {
         let root = root.canonicalize()?;
         let lock = transaction::lock(&root)?;
         Ok(Self { root, _lock: lock })
+    }
+
+    /// Publish canonical document changes from a validated remote snapshot.
+    /// Unknown local files inside remotely deleted topics must survive the import.
+    pub fn apply_documents(
+        &self,
+        files: BTreeMap<PathBuf, Option<String>>,
+        deleted_topics: BTreeSet<String>,
+    ) -> Result<()> {
+        for id in &deleted_topics {
+            ensure!(
+                !storage::has_extra_files(&self.root, id)?,
+                "topic contains local files"
+            );
+        }
+        Batch::documents(files, deleted_topics).apply(&self.root)
     }
 
     /// Refresh derived data after Git checks out new documents.
@@ -73,6 +89,10 @@ impl Vault {
 
     pub fn snapshot(&self) -> Result<VaultSnapshot> {
         let _guard = transaction::lock(&self.root)?;
+        self.read_snapshot()
+    }
+
+    fn read_snapshot(&self) -> Result<VaultSnapshot> {
         Ok(VaultSnapshot {
             vault_path: self.root.display().to_string(),
             topics: storage::list_topics(&self.root)?,
@@ -93,11 +113,41 @@ impl Vault {
     /// Create an empty topic. The stable ID is also its directory name.
     pub fn create_topic(&self, id: &str, group: &str, title: &str) -> Result<Topic> {
         let _guard = transaction::lock(&self.root)?;
-        let file = storage::topic_file(id)?;
-        let directory = storage::path(
-            &self.root,
-            file.parent().context("missing topic directory")?,
-        )?;
+        self.create_topic_locked(id, group, title, "✦", false)
+    }
+
+    pub fn create_topic_custom(
+        &self,
+        title: &str,
+        group: &str,
+        icon: &str,
+        private_by_default: bool,
+    ) -> Result<Topic> {
+        let _guard = transaction::lock(&self.root)?;
+        let base = topic_slug(title);
+        let mut id = base.clone();
+        let mut suffix = 2;
+        while storage::STARTER_IDS.contains(&id.as_str()) || self.topic_dir(&id)?.try_exists()? {
+            id = format!("{base}-{suffix}");
+            suffix += 1;
+        }
+        self.create_topic_locked(&id, group, title.trim(), icon, private_by_default)
+    }
+
+    fn topic_dir(&self, id: &str) -> Result<PathBuf> {
+        storage::check_id(id)?;
+        storage::path(&self.root, &Path::new("topics").join(id))
+    }
+
+    fn create_topic_locked(
+        &self,
+        id: &str,
+        group: &str,
+        title: &str,
+        icon: &str,
+        private_by_default: bool,
+    ) -> Result<Topic> {
+        let directory = self.topic_dir(id)?;
         ensure!(
             !directory.try_exists()?,
             "topic directory already exists: {id}"
@@ -108,12 +158,12 @@ impl Vault {
             title: title.into(),
             group: group.into(),
             subtitle: String::new(),
-            icon: "✦".into(),
+            icon: icon.into(),
             icon_bg: "#453425".into(),
             updated_at: Utc::now().to_rfc3339(),
             unread: 0,
             summary: String::new(),
-            private_by_default: false,
+            private_by_default,
             tasks: Vec::new(),
             notes: Vec::new(),
         };
@@ -155,6 +205,67 @@ impl Vault {
         batch.topic(&topic)?;
         batch.apply(&self.root)?;
         Ok(note)
+    }
+
+    pub fn delete_note(&self, topic_id: &str, note_id: &str) -> Result<()> {
+        let _guard = transaction::lock(&self.root)?;
+        storage::check_id(note_id)?;
+        let mut topic = storage::get_topic(&self.root, topic_id)?.context("unknown topic")?;
+        ensure!(topic.notes.iter().any(|n| n.id == note_id), "unknown note");
+        let mut batch = Batch::default();
+        batch.delete_note(topic_id, note_id)?;
+        topic.unread = unread_after_removal(&topic, |n| n.id == note_id);
+        topic.updated_at = Utc::now().to_rfc3339();
+        batch.topic(&topic)?;
+        batch.apply(&self.root)
+    }
+
+    pub fn delete_topic(&self, topic_id: &str) -> Result<()> {
+        let _guard = transaction::lock(&self.root)?;
+        ensure!(topic_id != "today", "cannot delete the main topic");
+        self.metadata(topic_id)?;
+        let mut batch = Batch::default();
+        batch.delete_topic(topic_id)?;
+        let mut settings = self.read_settings()?;
+        if remove_topic_access(&mut settings, topic_id) {
+            batch.settings(&settings)?;
+        }
+        batch.apply(&self.root)
+    }
+
+    pub fn clear_sample_data(&self) -> Result<VaultSnapshot> {
+        let _guard = transaction::lock(&self.root)?;
+        let mut batch = Batch::default();
+        let mut settings = self.read_settings()?;
+        for mut topic in storage::list_topics(&self.root)? {
+            let task_count = topic.tasks.len();
+            topic
+                .tasks
+                .retain(|task| task.source != starter::SAMPLE_SOURCE);
+            let (samples, remaining): (Vec<_>, Vec<_>) = topic
+                .notes
+                .iter()
+                .partition(|note| note.source == starter::SAMPLE_SOURCE);
+            if starter::is_demo_topic(&topic)
+                && remaining.is_empty()
+                && topic.tasks.is_empty()
+                && !storage::has_extra_files(&self.root, &topic.id)?
+            {
+                batch.delete_topic(&topic.id)?;
+                if remove_topic_access(&mut settings, &topic.id) {
+                    batch.settings(&settings)?;
+                }
+            } else if !samples.is_empty() || task_count != topic.tasks.len() {
+                for note in samples {
+                    batch.delete_note(&topic.id, &note.id)?;
+                }
+                topic.unread = unread_after_removal(&topic, |n| n.source == starter::SAMPLE_SOURCE);
+                topic.updated_at = Utc::now().to_rfc3339();
+                batch.topic(&topic)?;
+            }
+        }
+        batch.apply(&self.root)?;
+        self.read_snapshot()
     }
 
     fn edit_topic<T>(&self, id: &str, edit: impl FnOnce(&mut Topic) -> Result<T>) -> Result<T> {
@@ -246,6 +357,65 @@ impl Vault {
         batch.settings(settings)?;
         batch.apply(&self.root)
     }
+}
+
+fn topic_slug(title: &str) -> String {
+    let mut slug = String::new();
+    let mut separator = false;
+    for c in title.chars().flat_map(char::to_lowercase) {
+        if !c.is_alphanumeric() {
+            separator = true;
+            continue;
+        }
+        if slug.len() + 1 + c.len_utf8() > 180 {
+            break;
+        }
+        if separator && !slug.is_empty() {
+            slug.push('-');
+        }
+        slug.push(c);
+        separator = false;
+    }
+    if slug.is_empty() {
+        return "topic".into();
+    }
+    // Topic directories travel between macOS and Windows.
+    if matches!(slug.as_str(), "con" | "prn" | "aux" | "nul")
+        || slug
+            .strip_prefix("com")
+            .or_else(|| slug.strip_prefix("lpt"))
+            .is_some_and(|digit| {
+                matches!(
+                    digit,
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            })
+    {
+        slug.insert_str(0, "topic-");
+    }
+    slug
+}
+
+// A topic becomes read as a whole. Notes appended since then are the newest
+// by creation time, even if an older note has subsequently been edited.
+fn unread_after_removal(topic: &Topic, removed: impl Fn(&Note) -> bool) -> u32 {
+    let mut notes: Vec<_> = topic.notes.iter().collect();
+    notes.sort_unstable_by(|a, b| b.created_at.cmp(&a.created_at).then(a.id.cmp(&b.id)));
+    notes
+        .into_iter()
+        .take(topic.unread as usize)
+        .filter(|n| !removed(n))
+        .count() as u32
+}
+
+fn remove_topic_access(settings: &mut VaultSettings, topic_id: &str) -> bool {
+    let mut changed = false;
+    for connection in &mut settings.ai_connections {
+        let count = connection.allowed_topics.len();
+        connection.allowed_topics.retain(|id| id != topic_id);
+        changed |= count != connection.allowed_topics.len();
+    }
+    changed
 }
 
 fn append_note(

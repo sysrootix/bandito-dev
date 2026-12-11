@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type FormEvent,
-  type KeyboardEvent,
-} from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -21,11 +14,7 @@ import {
   ShieldCheck,
   Smartphone,
 } from "lucide-react";
-import {
-  APP_NAME,
-  DEFAULT_CLOUD_SERVER,
-  DEFAULT_VAULT_DIR,
-} from "../config/brand";
+import { APP_NAME, DEFAULT_VAULT_DIR } from "../config/brand";
 import { backend, isDesktop } from "../lib/backend";
 import type {
   CloudSessionStatus,
@@ -34,78 +23,35 @@ import type {
   SyncStatus,
 } from "../lib/model";
 import { errorMessage, Modal, Toggle } from "./shared";
+import { SelectDropdown } from "./SelectDropdown";
 import type { SettingsProps } from "./Connections";
 import "./protection.css";
 
 type Report = (message: string) => void;
 
+interface AccountProps {
+  session: CloudSessionStatus | null;
+  statusError: string;
+  refreshSession: () => Promise<void>;
+  updateSession: (value: CloudSessionStatus) => void;
+  openAuth: () => void;
+}
+
 function Account({
   reload,
   report,
-}: {
+  session,
+  statusError,
+  refreshSession,
+  updateSession,
+  openAuth,
+}: AccountProps & {
   reload: () => Promise<void>;
   report: Report;
 }) {
-  const [session, setSession] = useState<CloudSessionStatus | null>(null);
-  const [statusAttempt, setStatusAttempt] = useState(0);
-  const [statusError, setStatusError] = useState("");
-  const [server, setServer] = useState(DEFAULT_CLOUD_SERVER);
-  const [register, setRegister] = useState(false);
-  const tabId = useId();
-  const tabs = useRef<HTMLDivElement>(null);
-  function selectMode(next: boolean) {
-    if (next === register) return;
-    setRegister(next);
-    setPassword("");
-    setError("");
-  }
-  function navigateTabs(event: KeyboardEvent<HTMLDivElement>) {
-    let next = register;
-    switch (event.key) {
-      case "ArrowLeft":
-      case "ArrowRight":
-        next = !register;
-        break;
-      case "Home":
-        next = false;
-        break;
-      case "End":
-        next = true;
-        break;
-      default:
-        return;
-    }
-    event.preventDefault();
-    selectMode(next);
-    tabs.current
-      ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
-      [Number(next)]?.focus();
-  }
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [name, setName] = useState("");
   const [action, setAction] = useState("");
   const [error, setError] = useState("");
   const lock = useRef(false);
-
-  useEffect(() => {
-    let active = true;
-    setStatusError("");
-    backend
-      .cloudStatus()
-      .then((result) => {
-        if (active) {
-          setSession(result);
-          setServer(result.server_url || DEFAULT_CLOUD_SERVER);
-        }
-      })
-      .catch((cause) => {
-        if (active) setStatusError(errorMessage(cause));
-      });
-    return () => {
-      active = false;
-    };
-  }, [statusAttempt]);
 
   async function run(label: string, work: () => Promise<void>) {
     if (lock.current) return;
@@ -116,41 +62,22 @@ function Account({
       await work();
     } catch (cause) {
       setError(errorMessage(cause));
+      await refreshSession();
     } finally {
       lock.current = false;
       setAction("");
     }
   }
 
-  function authenticate(event: FormEvent) {
-    event.preventDefault();
-    void run("auth", async () => {
-      const address = server.trim() || DEFAULT_CLOUD_SERVER;
-      const result = register
-        ? await backend.cloudRegister(
-            address,
-            email.trim(),
-            password,
-            name.trim() || null,
-          )
-        : await backend.cloudLogin(address, email.trim(), password);
-      setPassword("");
-      setSession(result);
-      setServer(result.server_url || address);
-    });
-  }
-
   function sync() {
+    if (!session?.signed_in) return;
     void run("sync", async () => {
       const result = await backend.cloudSyncNow();
-      setSession(
-        (current) =>
-          current && {
-            ...current,
-            sync_version: result.version,
-            updated_at: result.updated_at,
-          },
-      );
+      updateSession({
+        ...session,
+        sync_version: result.version,
+        updated_at: result.updated_at,
+      });
       await reload();
       const copy = isDesktop
         ? "Память синхронизирована"
@@ -161,19 +88,13 @@ function Account({
 
   function logout() {
     void run("logout", async () => {
-      const result = await backend.cloudLogout();
-      setPassword("");
-      setName("");
-      setRegister(false);
-      setSession(result);
-      setStatusError("");
-      setServer(result.server_url || DEFAULT_CLOUD_SERVER);
+      updateSession(await backend.cloudLogout());
     });
   }
 
   const identity = session?.display_name || session?.email || APP_NAME;
   return (
-    <section className="backup account-card">
+    <section id="cloud-account" tabIndex={-1} className="backup account-card">
       <div className="account-heading">
         <span className="account-emblem">
           <Cloud size={23} />
@@ -193,7 +114,7 @@ function Account({
               <button
                 disabled={!!action}
                 className="pill"
-                onClick={() => setStatusAttempt((n) => n + 1)}
+                onClick={() => void run("refresh", refreshSession)}
               >
                 Проверить ещё раз
               </button>
@@ -254,101 +175,12 @@ function Account({
           </div>
         </>
       ) : (
-        <form className="fields protection-form" onSubmit={authenticate}>
-          <p className="muted">
-            Войдите, чтобы синхронизировать память между устройствами.
-          </p>
-          <div
-            ref={tabs}
-            className="protection-tabs"
-            role="tablist"
-            aria-label="Аккаунт"
-            onKeyDown={navigateTabs}
-          >
-            {["Вход", "Регистрация"].map((mode, index) => (
-              <button
-                key={mode}
-                type="button"
-                role="tab"
-                id={tabId + "-tab-" + index}
-                aria-selected={Number(register) === index}
-                aria-controls={tabId + "-panel"}
-                tabIndex={Number(register) === index ? 0 : -1}
-                disabled={!!action}
-                onClick={() => selectMode(index === 1)}
-              >
-                {mode}
-              </button>
-            ))}
-          </div>
-          <fieldset
-            disabled={!!action}
-            role="tabpanel"
-            id={tabId + "-panel"}
-            aria-labelledby={tabId + "-tab-" + Number(register)}
-          >
-            <div className="account-inputs">
-              <label>
-                Почта
-                <input
-                  type="email"
-                  autoComplete="email"
-                  placeholder="name@example.com"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                />
-              </label>
-              <label>
-                Пароль
-                <input
-                  type="password"
-                  autoComplete={register ? "new-password" : "current-password"}
-                  placeholder={register ? "От 8 символов" : undefined}
-                  minLength={register ? 8 : undefined}
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
-              </label>
-              {register && (
-                <label>
-                  Имя (по желанию)
-                  <input
-                    autoComplete="nickname"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                  />
-                </label>
-              )}
-            </div>
-            <details className="protection-disclosure">
-              <summary>
-                Изменить адрес сервера <ChevronDown size={13} />
-              </summary>
-              <label>
-                Адрес сервера
-                <input
-                  type="url"
-                  placeholder={DEFAULT_CLOUD_SERVER}
-                  value={server}
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  onChange={(e) => setServer(e.target.value)}
-                />
-              </label>
-            </details>
-            <div className="protection-actions">
-              <button className="primary" disabled={!email.trim() || !password}>
-                {action === "auth"
-                  ? "Подождите…"
-                  : register
-                    ? "Создать аккаунт"
-                    : "Войти"}
-              </button>
-            </div>
-          </fieldset>
-        </form>
+        <div className="account-invite">
+          <p>Войдите, чтобы синхронизировать память между устройствами.</p>
+          <button className="primary" onClick={openAuth}>
+            Войти или создать аккаунт
+          </button>
+        </div>
       )}
       {error && (
         <p role="alert" className="protection-error">
@@ -469,6 +301,9 @@ function GitBackup({
       if (area === "github") setGithubAddress(result.remote_url || target);
       else setSshAddress(result.remote_url || target);
       await reload();
+      if (source === "create" && refreshDiscovery) {
+        await refreshDiscovery().catch((cause) => report(errorMessage(cause)));
+      }
       setFeedback({
         area,
         error: "",
@@ -551,7 +386,8 @@ function GitBackup({
         </p>
         {confirmed && isGithubAddress(savedRemote) && (
           <p className="protection-caption">
-            {isDesktop ? "Подключено" : "Демо-копия"} · {savedRemote}
+            {isDesktop ? "Подключено" : "Демо-копия"} ·{" "}
+            <span className="selectable-text">{savedRemote}</span>
           </p>
         )}
         <fieldset disabled={!!action} className="fields protection-controls">
@@ -589,20 +425,24 @@ function GitBackup({
                     void attach("github", githubUrl(repo), "list");
                   }}
                 >
-                  <label>
-                    Выбрать существующий
-                    <select
+                  <div className="protection-repo-field">
+                    <label htmlFor="github-repo">Выбрать существующий</label>
+                    <SelectDropdown
+                      id="github-repo"
+                      label="Выбрать существующий"
                       value={repo}
-                      onChange={(e) => setRepo(e.target.value)}
-                    >
-                      <option value="">Выберите из списка</option>
-                      {repos.map((slug) => (
-                        <option key={slug} value={slug}>
-                          {slug}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      disabled={!!action}
+                      onChange={setRepo}
+                      options={[
+                        { value: "", label: "Выберите из списка" },
+                        ...repos.map((slug) => ({
+                          value: slug,
+                          label: slug,
+                          icon: <Github size={15} />,
+                        })),
+                      ]}
+                    />
+                  </div>
                   <button className="pill" disabled={!repos.includes(repo)}>
                     Подключить
                   </button>
@@ -663,7 +503,8 @@ function GitBackup({
           isServerAddress(savedRemote) &&
           !isGithubAddress(savedRemote) && (
             <p className="protection-caption">
-              {isDesktop ? "Подключено" : "Демо-копия"} · {savedRemote}
+              {isDesktop ? "Подключено" : "Демо-копия"} ·{" "}
+              <span className="selectable-text">{savedRemote}</span>
             </p>
           )}
         <fieldset disabled={!!action} className="fields protection-controls">
@@ -805,7 +646,9 @@ export function Protection({
   discovery,
   reload,
   refreshDiscovery,
+  account,
 }: SettingsProps & {
+  account: AccountProps;
   report: Report;
   refreshDiscovery?: () => Promise<void>;
   discovery: DiscoveryReport | null;
@@ -843,7 +686,7 @@ export function Protection({
   return (
     <div className="page protection-page">
       <h1>Защита</h1>
-      <Account reload={reload} report={report} />
+      <Account {...account} reload={reload} report={report} />
       <GitBackup
         discovery={discovery}
         reload={reload}

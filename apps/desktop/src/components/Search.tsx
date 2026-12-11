@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Search as Glass, FileText, ArrowUpRight } from "lucide-react";
 import { backend } from "../lib/backend";
 import type { SearchHit, Topic } from "../lib/model";
@@ -13,6 +13,7 @@ export function Search({
   close: () => void;
   open: (id: string, note?: string) => void;
 }) {
+  const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [error, setError] = useState("");
@@ -59,11 +60,12 @@ export function Search({
       pick(displayedHits[0].topic_id, displayedHits[0].note_id);
   };
   return (
-    <Modal title="Быстрый поиск" close={close}>
+    <Modal title="Быстрый поиск" close={close} initialFocus={input}>
       <label className="search-input">
         <Glass size={18} />
         <input
-          autoFocus
+          ref={input}
+          aria-label="Найти тему или запись"
           placeholder="Найти тему или запись…"
           value={query}
           onChange={(e) => {

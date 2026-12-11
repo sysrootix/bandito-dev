@@ -142,3 +142,5 @@ export interface CloudSyncResult {
   version: number;
   updated_at: string | null;
 }
+
+export const starterTopicIds = ["today", "calls", "product", "tokyo", "home"];

@@ -163,7 +163,6 @@ export function Guide({
             <ArrowLeft size={16} />
           </button>
           <button
-            autoFocus
             className="guide-next"
             onClick={() => (step < 3 ? setStep(step + 1) : finish())}
           >

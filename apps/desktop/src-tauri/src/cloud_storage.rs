@@ -12,7 +12,6 @@ use std::{
 };
 
 const SETTINGS: &str = ".kora/settings.json";
-const JOURNAL: &str = ".kora/index.db-undo";
 type Documents = BTreeMap<PathBuf, String>;
 
 pub(super) fn safe_path(root: &Path, relative: &Path) -> Result<PathBuf> {
@@ -203,26 +202,15 @@ pub(super) fn apply(root: &Path, expected: &VaultSnapshot, incoming: VaultSnapsh
         "snapshot does not round-trip"
     );
 
-    // kora-core's journal can restore notes but cannot recreate a deleted
-    // topic directory. Refuse this shape before modifying either copy.
-    ensure!(
-        current
-            .keys()
-            .filter(|p| p.ends_with("topic.yaml"))
-            .all(|p| next.contains_key(p)),
-        "topic removed remotely"
-    );
-
-    #[derive(Serialize)]
-    struct Journal {
-        previous: BTreeMap<PathBuf, Option<String>>,
-        created_dirs: BTreeSet<PathBuf>,
+    let mut deleted_topics = BTreeSet::new();
+    for topic in &expected.topics {
+        let metadata = Path::new("topics").join(&topic.id).join("topic.yaml");
+        if !next.contains_key(&metadata) {
+            deleted_topics.insert(topic.id.clone());
+        }
     }
     let paths: BTreeSet<_> = current.keys().chain(next.keys()).collect();
-    let mut journal = Journal {
-        previous: BTreeMap::new(),
-        created_dirs: BTreeSet::new(),
-    };
+    let mut changes = BTreeMap::new();
     for path in paths {
         // Preserve the actual bytes of untouched files, including handwritten
         // frontmatter, comments and attributes outside VaultSnapshot.
@@ -240,43 +228,46 @@ pub(super) fn apply(root: &Path, expected: &VaultSnapshot, incoming: VaultSnapsh
             current.contains_key(path) || !dest.try_exists()?,
             "ambiguous local path"
         );
-        journal
-            .previous
-            .insert(path.clone(), current.get(path).cloned());
-        for parent in path.ancestors().skip(1) {
-            if root.join(parent).try_exists()? {
-                break;
-            }
-            journal.created_dirs.insert(parent.into());
+        // The core journal moves a removed topic as one directory, including its notes.
+        let removed_with_topic = path
+            .strip_prefix("topics")
+            .ok()
+            .and_then(|relative| relative.iter().next())
+            .and_then(|name| name.to_str())
+            .is_some_and(|id| deleted_topics.contains(id));
+        if !removed_with_topic {
+            changes.insert(path.clone(), next.get(path).cloned());
         }
     }
-    if journal.previous.is_empty() {
-        return Ok(());
+    guard.apply_documents(changes, deleted_topics)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_topic_deletion_survives_reopen_and_protects_local_files() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let vault = Vault::open(dir.path())?;
+        let local = vault.snapshot()?;
+        let mut remote = local.clone();
+        remote.topics.retain(|topic| topic.id != "tokyo");
+        let tickets = dir.path().join("topics/tokyo/notes/tickets.pdf");
+        fs::write(&tickets, b"personal attachment")?;
+        assert!(apply(dir.path(), &local, remote.clone()).is_err());
+        assert_eq!(vault.snapshot()?, local);
+        assert_eq!(fs::read(&tickets)?, b"personal attachment");
+        let retained = dir.path().join("topics/home/tickets.pdf");
+        fs::rename(tickets, &retained)?;
+        apply(dir.path(), &local, remote.clone())?;
+        assert_eq!(
+            portable(Vault::open(dir.path())?.snapshot()?),
+            portable(remote)
+        );
+        assert!(!dir.path().join("topics/tokyo").exists());
+        assert!(vault.search("Токио", None)?.is_empty());
+        assert_eq!(fs::read(retained)?, b"personal attachment");
+        Ok(())
     }
-    replace(root, Path::new(JOURNAL), &serde_json::to_vec(&journal)?)?;
-    let result = (|| -> Result<()> {
-        for dir in &journal.created_dirs {
-            let path = safe_path(root, dir)?;
-            fs::create_dir(&path)?;
-            sync_dir(path.parent().context("missing parent")?)?;
-        }
-        for path in journal.previous.keys() {
-            if let Some(contents) = next.get(path) {
-                replace(root, path, contents.as_bytes())?;
-            } else {
-                let path = safe_path(root, path)?;
-                fs::remove_file(&path)?;
-                sync_dir(path.parent().context("missing parent")?)?;
-            }
-        }
-        guard.rebuild_index()?;
-        fs::remove_file(root.join(JOURNAL))?;
-        sync_dir(&root.join(".kora"))
-    })();
-    drop(guard);
-    if result.is_err() {
-        // The same recovery also runs automatically after a process crash.
-        VaultFileGuard::acquire(root).context("failed to roll back cloud import")?;
-    }
-    result
 }

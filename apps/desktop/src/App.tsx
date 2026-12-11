@@ -2,16 +2,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Asterisk,
   BookOpen,
-  ChevronDown,
   ChevronRight,
   Command,
   Compass,
   Cpu,
-  HardDrive,
   Layers3,
   LockKeyhole,
   Menu,
   PanelLeft,
+  Plus,
   Search as Glass,
   ShieldCheck,
   Workflow,
@@ -19,16 +18,20 @@ import {
 } from "lucide-react";
 import { APP_NAME } from "./config/brand";
 import { backend, isDesktop } from "./lib/backend";
+import { AccountButton, AuthScreen } from "./components/AuthScreen";
 import { Guide, showWelcome } from "./components/Guide";
 import type {
+  CloudSessionStatus,
   DiscoveryReport,
   VaultSettings,
   VaultSnapshot,
 } from "./lib/model";
+import { CreateTopic } from "./components/CreateTopic";
 import { Memory } from "./components/Memory";
 import { Connections } from "./components/Connections";
 import { Protection } from "./components/Protection";
 import { Search } from "./components/Search";
+import { SelectDropdown } from "./components/SelectDropdown";
 import { TopicView } from "./components/TopicView";
 import { errorMessage, IconButton, Mark, TopicIcon } from "./components/shared";
 const sections = [
@@ -39,7 +42,37 @@ const sections = [
 ] as const;
 type Section = (typeof sections)[number]["id"];
 export default function App() {
+  const [creatingTopic, setCreatingTopic] = useState(false);
   const [guide, setGuide] = useState(showWelcome);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [session, setSession] = useState<CloudSessionStatus | null>(null);
+  const [statusError, setStatusError] = useState("");
+  const sessionGeneration = useRef(0);
+  const updateSession = useCallback((next: CloudSessionStatus) => {
+    ++sessionGeneration.current;
+    setSession(next);
+    setStatusError("");
+  }, []);
+  const refreshSession = useCallback(async () => {
+    const request = ++sessionGeneration.current;
+    try {
+      const next = await backend.cloudStatus();
+      if (request === sessionGeneration.current) updateSession(next);
+    } catch (cause) {
+      if (request === sessionGeneration.current) {
+        setSession(null);
+        setStatusError(errorMessage(cause));
+      }
+    }
+  }, [updateSession]);
+  useEffect(() => {
+    void refreshSession();
+    window.addEventListener("focus", refreshSession);
+    return () => {
+      ++sessionGeneration.current;
+      window.removeEventListener("focus", refreshSession);
+    };
+  }, [refreshSession]);
   const [discovery, setDiscovery] = useState<DiscoveryReport | null>(null);
   const [snapshot, setSnapshot] = useState<VaultSnapshot | null>(null),
     [loadError, setLoadError] = useState("");
@@ -85,7 +118,7 @@ export default function App() {
   }, [reload]);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (guide) return;
+      if (guide || (document.querySelector("dialog[open]") && !search)) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSearch((value) => !value);
@@ -95,7 +128,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [guide]);
+  }, [guide, search]);
   const act = async (job: () => Promise<unknown>) => {
     if (saving.current) return false;
     saving.current = true;
@@ -142,8 +175,19 @@ export default function App() {
     providerList.find((a) => a.enabled);
   const active = sections.find((s) => s.id === view)!;
   useEffect(() => {
-    document.title = active.title + " · " + APP_NAME;
-  }, [active]);
+    document.title = (authOpen ? "Аккаунт" : active.title) + " · " + APP_NAME;
+  }, [active, authOpen]);
+  function openAccount() {
+    setDrawer(false);
+    if (session && !session.signed_in) {
+      setAuthOpen(true);
+    } else {
+      go("protection");
+      requestAnimationFrame(() =>
+        document.getElementById("cloud-account")?.focus(),
+      );
+    }
+  }
   return (
     <main className={"shell" + (isDesktop ? " native" : "")}>
       {isDesktop && <div className="mac-title" data-tauri-drag-region />}
@@ -203,6 +247,13 @@ export default function App() {
           </button>
           <div className="sidebar-label">
             Мои темы<span>{topics.length}</span>
+            <IconButton
+              label="Создать тему"
+              disabled={!snapshot || busy}
+              onClick={() => setCreatingTopic(true)}
+            >
+              <Plus size={15} />
+            </IconButton>
           </div>
           {[...new Set(topics.map((t) => t.group))].map((group) => (
             <div key={group} className="topic-group">
@@ -232,18 +283,11 @@ export default function App() {
             </div>
           ))}
         </div>
-        <button className="vault-foot" onClick={() => go("protection")}>
-          <span className="disk">
-            <HardDrive size={17} />
-          </span>
-          <span>
-            <strong>{isDesktop ? "На этом Mac" : "Демо-пространство"}</strong>
-            <small>
-              {isDesktop ? "Локальное хранилище" : "Пример личной памяти"}
-            </small>
-          </span>
-          <ChevronRight size={14} />
-        </button>
+        <AccountButton
+          session={session}
+          statusError={statusError}
+          onClick={openAccount}
+        />
       </aside>
       <div className="workspace">
         <header className="topbar" data-tauri-drag-region>
@@ -261,29 +305,36 @@ export default function App() {
             <strong>{active.title}</strong>
           </div>
           {view === "memory" && (
-            <label className="ai-select">
-              {provider?.id === "claude" ? (
-                <Asterisk size={16} />
-              ) : (
-                <Cpu size={15} />
-              )}
-              <select
-                aria-label="Выбрать помощника"
-                value={provider?.id || "self"}
-                onChange={(e) => setProviderId(e.target.value)}
-              >
-                {!providerList.some((a) => a.enabled) && (
-                  <option value="self">Локально</option>
-                )}
-                {providerList.map((a) => (
-                  <option key={a.id} value={a.id} disabled={!a.enabled}>
-                    {a.id === "local" ? "Локально" : a.name}
-                    {a.enabled ? "" : " · выключено"}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={12} />
-            </label>
+            <SelectDropdown
+              label="Выбрать помощника"
+              className="ai-select"
+              value={provider?.id || "self"}
+              onChange={setProviderId}
+              options={[
+                ...(!providerList.some((a) => a.enabled)
+                  ? [
+                      {
+                        value: "self",
+                        label: "Локально",
+                        icon: <Cpu size={15} />,
+                      },
+                    ]
+                  : []),
+                ...providerList.map((a) => ({
+                  value: a.id,
+                  label:
+                    (a.id === "local" ? "Локально" : a.name) +
+                    (a.enabled ? "" : " · выключено"),
+                  icon:
+                    a.id === "claude" ? (
+                      <Asterisk size={16} />
+                    ) : (
+                      <Cpu size={15} />
+                    ),
+                  disabled: !a.enabled,
+                })),
+              ]}
+            />
           )}
         </header>
         {!snapshot ? (
@@ -304,6 +355,8 @@ export default function App() {
             <div className="memory-slot" hidden={view !== "memory"}>
               <Memory
                 topics={topics}
+                clearSamples={() => act(backend.clearSampleData)}
+                vaultBusy={busy}
                 provider={provider}
                 open={openTopic}
                 reload={reload}
@@ -315,6 +368,7 @@ export default function App() {
               <TopicView
                 key={current?.id}
                 topic={current}
+                onDeleted={() => go("memory")}
                 focusNote={focusNote}
                 act={act}
                 busy={busy}
@@ -334,6 +388,13 @@ export default function App() {
             )}
             {view === "protection" && (
               <Protection
+                account={{
+                  session,
+                  statusError,
+                  updateSession,
+                  refreshSession,
+                  openAuth: () => setAuthOpen(true),
+                }}
                 refreshDiscovery={refreshDiscovery}
                 discovery={discovery}
                 reload={reload}
@@ -346,6 +407,24 @@ export default function App() {
           </>
         )}
       </div>
+      {creatingTopic && (
+        <CreateTopic
+          act={act}
+          busy={busy}
+          close={() => setCreatingTopic(false)}
+          open={openTopic}
+        />
+      )}
+      {authOpen && (
+        <AuthScreen
+          serverUrl={session?.server_url || ""}
+          close={() => setAuthOpen(false)}
+          onAuthenticated={(result) => {
+            updateSession(result);
+            setAuthOpen(false);
+          }}
+        />
+      )}
       {guide && <Guide close={() => setGuide(false)} navigate={go} />}
       {search && (
         <Search

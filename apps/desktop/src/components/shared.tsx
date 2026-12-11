@@ -1,5 +1,6 @@
 import {
-  useEffect,
+  useLayoutEffect,
+  type RefObject,
   useId,
   useRef,
   type KeyboardEventHandler,
@@ -52,7 +53,11 @@ const symbols: Record<string, LucideIcon> = {
   compass: Compass,
   house: House,
 };
-export function TopicIcon({ topic }: { topic: Topic }) {
+export function TopicIcon({
+  topic,
+}: {
+  topic: Pick<Topic, "icon" | "icon_bg" | "private_by_default">;
+}) {
   const Icon =
     symbols[topic.icon] ?? (topic.private_by_default ? LockKeyhole : Folder);
   return (
@@ -122,27 +127,31 @@ export function Toggle({
 export function Modal({
   title,
   close,
+  initialFocus,
   onKeyDown,
   children,
 }: {
   title: string;
   close: () => void;
+  initialFocus?: RefObject<HTMLElement | null>;
   onKeyDown?: KeyboardEventHandler<HTMLDialogElement>;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
+    (initialFocus?.current ?? dialog).focus({ preventScroll: true });
     return () => {
       dialog.close();
     };
-  }, []);
+  }, [initialFocus]);
   return (
     <dialog
       ref={ref}
       className="modal"
+      tabIndex={-1}
       aria-labelledby={id}
       onKeyDown={onKeyDown}
       onCancel={(event) => {

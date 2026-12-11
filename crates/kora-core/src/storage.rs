@@ -150,6 +150,29 @@ pub(crate) fn get_topic(root: &Path, id: &str) -> Result<Option<Topic>> {
     Ok(Some(topic))
 }
 
+// A hand-edited vault can contain attachments or other files outside the snapshot.
+pub(crate) fn has_extra_files(root: &Path, id: &str) -> Result<bool> {
+    let metadata = topic_file(id)?;
+    let dir = path(root, metadata.parent().context("missing topic directory")?)?;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_name() == "topic.yaml" {
+            continue;
+        }
+        if entry.file_name() != "notes" || !entry.file_type()?.is_dir() {
+            return Ok(true);
+        }
+        for note in fs::read_dir(entry.path())? {
+            let note = note?;
+            if !note.file_type()?.is_file() || note.path().extension().is_none_or(|ext| ext != "md")
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 pub(crate) const STARTER_IDS: [&str; 5] = ["today", "calls", "tokyo", "product", "home"];
 
 pub(crate) fn list_topics(root: &Path) -> Result<Vec<Topic>> {

@@ -1,5 +1,11 @@
 use crate::model::{AiConnection, AppSource, DeviceNode, Note, Topic, VaultSettings};
 
+pub(crate) const SAMPLE_SOURCE: &str = "Пример";
+
+pub(crate) fn is_demo_topic(topic: &Topic) -> bool {
+    topic.id == "tokyo" && topic.title == "Поездка в Токио" && topic.subtitle == "Маршрут и места"
+}
+
 pub(crate) fn topics() -> Vec<Topic> {
     let now = chrono::Utc::now().to_rfc3339();
     [
@@ -49,7 +55,7 @@ pub(crate) fn topics() -> Vec<Topic> {
             body: body.into(),
             created_at: now.clone(),
             updated_at: now.clone(),
-            source: "Пример".into(),
+            source: SAMPLE_SOURCE.into(),
         }],
     })
     .collect()

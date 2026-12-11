@@ -1,10 +1,52 @@
 import { useEffect, useState } from "react";
-import { Check, Plus, TextQuote, SquarePen, FileText } from "lucide-react";
+import {
+  Check,
+  Plus,
+  TextQuote,
+  SquarePen,
+  FileText,
+  Trash2,
+} from "lucide-react";
 import { backend } from "../lib/backend";
-import type { Note, Topic } from "../lib/model";
+import { starterTopicIds, type Note, type Topic } from "../lib/model";
 import { Modal, TopicIcon, when } from "./shared";
 
 export type Act = (job: () => Promise<unknown>) => Promise<boolean>;
+function DeleteButton({
+  label,
+  busy,
+  remove,
+}: {
+  label: string;
+  busy: boolean;
+  remove: () => Promise<unknown>;
+}) {
+  const [armed, setArmed] = useState(false);
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      className={"delete-control" + (armed ? " armed" : "")}
+      aria-label={armed ? "Подтвердить удаление: " + label : "Удалить " + label}
+      title={armed ? "Подтвердить удаление" : "Удалить?"}
+      onBlur={() => setArmed(false)}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") setArmed(false);
+      }}
+      onClick={() => {
+        if (armed) {
+          setArmed(false);
+          void remove();
+        } else {
+          setArmed(true);
+        }
+      }}
+    >
+      <Trash2 size={14} />
+      {armed ? "Подтвердить" : "Удалить?"}
+    </button>
+  );
+}
 function NoteEditor({
   note,
   topicId,
@@ -21,18 +63,23 @@ function NoteEditor({
     <article id={"note-" + note.id} tabIndex={-1} className="note">
       <div className="section-line">
         <h3>{note.title}</h3>
-        <button
-          className="icon-button"
-          aria-label={"Редактировать " + note.title}
-          onClick={() => setDraft(note.body)}
-        >
-          <SquarePen size={16} />
-        </button>
+        <div className="note-actions">
+          <button
+            className="icon-button"
+            aria-label={"Редактировать " + note.title}
+            onClick={() => setDraft(note.body)}
+          >
+            <SquarePen size={16} />
+          </button>
+          <DeleteButton
+            label={"заметку «" + note.title + "»"}
+            busy={busy}
+            remove={() => act(() => backend.deleteNote(topicId, note.id))}
+          />
+        </div>
       </div>
       {draft === null ? (
-        <button className="note-body" onClick={() => setDraft(note.body)}>
-          {note.body || "Добавить текст"}
-        </button>
+        <p className="note-body selectable-text">{note.body}</p>
       ) : (
         <form
           onSubmit={async (e) => {
@@ -66,11 +113,13 @@ function NoteEditor({
 export function TopicView({
   topic,
   focusNote,
+  onDeleted,
   act,
   busy,
 }: {
   topic?: Topic;
   focusNote?: string;
+  onDeleted: () => void;
   act: Act;
   busy: boolean;
 }) {
@@ -101,6 +150,15 @@ export function TopicView({
           <small>{topic.group}</small>
           <h1>{topic.title}</h1>
         </div>
+        {!starterTopicIds.includes(topic.id) && (
+          <DeleteButton
+            label={"тему «" + topic.title + "»"}
+            busy={busy}
+            remove={async () => {
+              if (await act(() => backend.deleteTopic(topic.id))) onDeleted();
+            }}
+          />
+        )}
       </div>
       <div className="summary">
         <div className="section-line">

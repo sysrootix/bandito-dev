@@ -7,6 +7,7 @@ import {
   CornerDownLeft,
   FileText,
   History,
+  Eraser,
   ListChecks,
   MessageCircle,
   Mic,
@@ -21,6 +22,7 @@ import { backend } from "../lib/backend";
 import { APP_NAME } from "../config/brand";
 import type { AiConnection, Note, Topic } from "../lib/model";
 import { errorMessage, IconButton, Mark, TopicIcon, when } from "./shared";
+import { SelectDropdown } from "./SelectDropdown";
 import relief from "../assets/memory-relief.png";
 
 interface Source {
@@ -133,6 +135,8 @@ export function Memory({
   reload,
   report,
   showSearch,
+  clearSamples,
+  vaultBusy,
 }: {
   topics: Topic[];
   provider?: AiConnection;
@@ -140,13 +144,18 @@ export function Memory({
   reload: () => Promise<void>;
   report: (message: string) => void;
   showSearch: () => void;
+  clearSamples: () => Promise<boolean>;
+  vaultBusy: boolean;
 }) {
   const [threads, setThreads] = useState<Record<string, Exchange[]>>({});
   const scopeKey = JSON.stringify([provider?.id, provider?.allowed_topics]);
   const messages = threads[scopeKey] ?? [];
   const [draft, setDraft] = useState("");
   const [mode, setMode] = useState<"ask" | "save">("ask");
-  const [target, setTarget] = useState(topics[0]?.id || "");
+  const [selectedTarget, setTarget] = useState("");
+  const target = topics.some((topic) => topic.id === selectedTarget)
+    ? selectedTarget
+    : topics[0]?.id || "";
   const [attachment, setAttachment] = useState<{
     name: string;
     text: string;
@@ -324,6 +333,19 @@ export function Memory({
               <section className="recent">
                 <div className="section-line">
                   <h2>Недавние записи</h2>
+                  {topics.some((topic) =>
+                    topic.notes.some((note) => note.source === "Пример"),
+                  ) && (
+                    <button
+                      className="pill clear-samples"
+                      disabled={vaultBusy || busy}
+                      onClick={async () => {
+                        if (await clearSamples()) report("Примеры очищены");
+                      }}
+                    >
+                      <Eraser size={12} /> Очистить примеры
+                    </button>
+                  )}
                   <button className="subtle" onClick={showSearch}>
                     Все записи <ArrowUpRight size={13} />
                   </button>
@@ -373,7 +395,7 @@ export function Memory({
                     <Mark size={18} />
                     {APP_NAME}
                   </div>
-                  <p>{m.answer}</p>
+                  <p className="selectable-text">{m.answer}</p>
                   <div className="chips">
                     {m.sources.map((s) => (
                       <button
@@ -407,17 +429,18 @@ export function Memory({
             <div className="destination">
               <NotebookPen size={14} />
               Сохранить в{" "}
-              <select
-                aria-label="Тема для записи"
+              <SelectDropdown
+                label="Тема для записи"
                 value={target}
-                onChange={(e) => setTarget(e.target.value)}
-              >
-                {topics.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.title}
-                  </option>
-                ))}
-              </select>
+                onChange={setTarget}
+                options={topics.map((topic) => ({
+                  value: topic.id,
+                  label: topic.title,
+                  icon: <TopicIcon topic={topic} />,
+                }))}
+                disabled={!topics.length}
+                placeholder="Нет тем"
+              />
               <IconButton
                 label="Вернуться к вопросу"
                 onClick={() => {

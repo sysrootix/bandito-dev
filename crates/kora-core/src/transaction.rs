@@ -19,6 +19,7 @@ use std::{
 
 const JOURNAL: &str = ".kora/index.db-undo";
 const INDEX: &str = ".kora/index.db";
+const TRASH: &str = ".kora/index.db-trash";
 
 pub(crate) fn lock(root: &Path) -> Result<File> {
     let state = storage::path(root, Path::new(".kora"))?;
@@ -92,15 +93,30 @@ pub(crate) fn rebuild(root: &Path) -> Result<()> {
 
 #[derive(Default)]
 pub(crate) struct Batch {
-    files: BTreeMap<PathBuf, String>,
+    files: BTreeMap<PathBuf, Option<String>>,
+    deleted_notes: Vec<(String, String)>,
+    deleted_topics: BTreeSet<String>,
     notes: Vec<(String, Note)>,
+    rebuild_index: bool,
 }
 
 impl Batch {
+    pub(crate) fn documents(
+        files: BTreeMap<PathBuf, Option<String>>,
+        deleted_topics: BTreeSet<String>,
+    ) -> Self {
+        Self {
+            files,
+            deleted_topics,
+            rebuild_index: true,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn topic(&mut self, topic: &Topic) -> Result<()> {
         self.files.insert(
             storage::topic_file(&topic.id)?,
-            storage::encode_topic(topic)?,
+            Some(storage::encode_topic(topic)?),
         );
         Ok(())
     }
@@ -108,25 +124,40 @@ impl Batch {
     pub(crate) fn note(&mut self, title: &str, note: &Note) -> Result<()> {
         self.files.insert(
             storage::note_file(&note.topic_id, &note.id)?,
-            storage::encode_note(note)?,
+            Some(storage::encode_note(note)?),
         );
         self.notes.push((title.into(), note.clone()));
+        Ok(())
+    }
+
+    pub(crate) fn delete_note(&mut self, topic_id: &str, note_id: &str) -> Result<()> {
+        self.files
+            .insert(storage::note_file(topic_id, note_id)?, None);
+        self.deleted_notes.push((topic_id.into(), note_id.into()));
+        Ok(())
+    }
+
+    pub(crate) fn delete_topic(&mut self, topic_id: &str) -> Result<()> {
+        storage::check_id(topic_id)?;
+        self.deleted_topics.insert(topic_id.into());
         Ok(())
     }
 
     pub(crate) fn settings(&mut self, settings: &crate::model::VaultSettings) -> Result<()> {
         self.files.insert(
             ".kora/settings.json".into(),
-            serde_json::to_string_pretty(settings)? + "\n",
+            Some(serde_json::to_string_pretty(settings)? + "\n"),
         );
         Ok(())
     }
 
     pub(crate) fn apply(self, root: &Path) -> Result<()> {
-        if self.files.is_empty() {
+        if self.files.is_empty() && self.deleted_topics.is_empty() {
             return Ok(());
         }
-        let undo = Journal::capture(root, self.files.keys())?;
+        let mut undo = Journal::capture(root, self.files.keys())?;
+        undo.deleted_topics = self.deleted_topics;
+        undo.validate()?;
         let mut db = connection(root)?;
         let tx = db.transaction()?;
         for (title, note) in &self.notes {
@@ -139,6 +170,12 @@ impl Batch {
             }
             index::insert(&tx, title, note)?;
         }
+        for (topic_id, note_id) in self.deleted_notes {
+            tx.execute(
+                "DELETE FROM notes_fts WHERE topic_id = ?1 AND note_id = ?2",
+                [&topic_id, &note_id],
+            )?;
+        }
         replace(root, Path::new(JOURNAL), &serde_json::to_vec(&undo)?)?;
 
         let result = (|| -> Result<()> {
@@ -148,16 +185,43 @@ impl Batch {
                 sync_dir(path.parent().context("missing parent directory")?)?;
             }
             for (path, contents) in self.files {
-                replace(root, &path, contents.as_bytes())?;
+                if let Some(contents) = contents {
+                    replace(root, &path, contents.as_bytes())?;
+                } else {
+                    let file = storage::path(root, &path)?;
+                    fs::remove_file(&file)?;
+                    sync_dir(file.parent().context("missing parent directory")?)?;
+                }
+            }
+            if !undo.deleted_topics.is_empty() {
+                let trash = storage::path(root, Path::new(TRASH))?;
+                fs::create_dir(&trash)?;
+                sync_dir(&root.join(".kora"))?;
+                for id in &undo.deleted_topics {
+                    let topic = storage::path(root, &Path::new("topics").join(id))?;
+                    fs::rename(topic, trash.join(id))?;
+                }
+                sync_dir(&trash)?;
+                sync_dir(&root.join("topics"))?;
             }
             tx.commit()?;
-            clear_journal(root)
+            Ok(())
         })();
+        // Windows requires the old SQLite database to be closed before replacement.
+        drop(db);
+        let result = result.and_then(|()| {
+            if self.rebuild_index || !undo.deleted_topics.is_empty() {
+                rebuild(root)?;
+            }
+            clear_journal(root)
+        });
         if let Err(error) = result {
-            drop(db);
             recover(root)
                 .with_context(|| format!("could not roll back vault changes after: {error}"))?;
             return Err(error);
+        }
+        if !undo.deleted_topics.is_empty() {
+            discard_trash(root)?;
         }
         Ok(())
     }
@@ -167,6 +231,8 @@ impl Batch {
 struct Journal {
     previous: BTreeMap<PathBuf, Option<String>>,
     created_dirs: BTreeSet<PathBuf>,
+    #[serde(default)]
+    deleted_topics: BTreeSet<String>,
 }
 
 impl Journal {
@@ -174,6 +240,7 @@ impl Journal {
         let mut journal = Journal {
             previous: BTreeMap::new(),
             created_dirs: BTreeSet::new(),
+            deleted_topics: BTreeSet::new(),
         };
         for rel in paths {
             let file = storage::path(root, rel)?;
@@ -194,6 +261,10 @@ impl Journal {
     }
 
     fn validate(&self) -> Result<()> {
+        for id in &self.deleted_topics {
+            storage::check_id(id)?;
+            ensure!(id != "today", "invalid deleted topic in vault journal");
+        }
         let mut parents = BTreeSet::new();
         for file in self.previous.keys() {
             let parts: Vec<_> = file
@@ -226,13 +297,33 @@ fn clear_journal(root: &Path) -> Result<()> {
     sync_dir(&root.join(".kora"))
 }
 
+fn discard_trash(root: &Path) -> Result<()> {
+    let trash = storage::path(root, Path::new(TRASH))?;
+    if trash.try_exists()? {
+        fs::remove_dir_all(trash)?;
+        sync_dir(&root.join(".kora"))?;
+    }
+    Ok(())
+}
+
 fn recover(root: &Path) -> Result<()> {
     let path = storage::path(root, Path::new(JOURNAL))?;
     if !path.try_exists()? {
-        return Ok(());
+        // A crash can leave a committed deletion waiting for cleanup.
+        return discard_trash(root);
     }
     let undo: Journal = serde_json::from_slice(&fs::read(path)?)?;
     undo.validate()?;
+    for id in &undo.deleted_topics {
+        let backup = storage::path(root, &Path::new(TRASH).join(id))?;
+        if backup.try_exists()? {
+            let topic = storage::path(root, &Path::new("topics").join(id))?;
+            fs::rename(backup, topic)?;
+            sync_dir(&root.join("topics"))?;
+            sync_dir(&root.join(TRASH))?;
+        }
+    }
+    discard_trash(root)?;
     for (file, previous) in &undo.previous {
         let path = storage::path(root, file)?;
         if let Some(contents) = previous {

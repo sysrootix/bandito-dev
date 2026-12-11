@@ -6,11 +6,12 @@ import type {
   CloudSyncResult,
 } from "./model";
 import { DEFAULT_CLOUD_SERVER, DEFAULT_VAULT_DIR } from "../config/brand";
+import { starterTopicIds } from "./model";
 import type { SecretMeta, SyncStatus, Topic, VaultSnapshot } from "./model";
 
 const now = Date.now();
 const ago = (minutes: number) => new Date(now - minutes * 60000).toISOString();
-type Entry = [title: string, body: string, source: string, minutes: number];
+type Entry = [title: string, body: string, minutes: number];
 function topic(
   id: string,
   title: string,
@@ -32,13 +33,13 @@ function topic(
     summary,
     unread,
     private_by_default: id === "home",
-    updated_at: ago(entries[0][3]),
-    notes: entries.map(([title, body, source, minutes], index) => ({
+    updated_at: ago(entries[0][2]),
+    notes: entries.map(([title, body, minutes], index) => ({
       id: id + "-n" + index,
       topic_id: id,
       title,
       body,
-      source,
+      source: "Пример",
       created_at: ago(minutes),
       updated_at: ago(minutes),
     })),
@@ -46,125 +47,157 @@ function topic(
       id: id + "-t" + i,
       text,
       done: false,
-      source: "Вручную",
+      source: "Пример",
     })),
   };
 }
 const topics = [
   topic(
-    "studio",
-    "Дизайн-студия",
-    "Работа",
+    "today",
+    "Вся моя память",
+    "Главное",
     "layers",
     "orange",
-    "Команда собирает новый сайт студии. Для главной выбрали крупную типографику и три истории о проектах.",
+    "Мысли и быстрые заметки",
     [
       [
-        "Итоги созвона по сайту",
-        "Выбрали три кейса для главной страницы. К пятнице подготовим тексты и обложки, а в понедельник покажем первый экран команде.",
-        "Granola",
+        "С чего начать",
+        "Сохраните сюда мысль, к которой хотите вернуться.",
         24,
-      ],
-      [
-        "Черновик структуры сайта",
-        "Главная, избранные проекты, команда и контакты. На главной оставляем короткий рассказ о студии.",
-        "Apple Notes",
-        3200,
-      ],
-    ],
-    [
-      "Подготовить обложки для трёх кейсов",
-      "Собрать обратную связь по главной",
-    ],
-    2,
-  ),
-  topic(
-    "research",
-    "Исследования",
-    "Работа",
-    "scan",
-    "blue",
-    "Изучаем, как люди возвращаются к своим заметкам. На следующей неделе запланированы ещё два интервью.",
-    [
-      [
-        "Вопросы для интервью",
-        "Как вы находите давнюю заметку? Когда в последний раз пригодилась запись со встречи?",
-        "PDF",
-        1600,
-      ],
-    ],
-    ["Назначить два интервью"],
-  ),
-  topic(
-    "calls",
-    "Созвоны",
-    "Работа",
-    "🎙",
-    "teal",
-    "Итоги встреч и следующие шаги.",
-    [
-      [
-        "Встреча команды",
-        "Договорились собрать отзывы о сайте.",
-        "Granola",
-        180,
       ],
     ],
     [],
   ),
   topic(
-    "ideas",
-    "Идеи и находки",
-    "Личное",
-    "lightbulb",
-    "amber",
-    "Небольшие наблюдения и идеи, к которым хочется вернуться.",
+    "calls",
+    "Созвоны (Granola)",
+    "Главное",
+    "🎙",
+    "teal",
+    "Решения и договорённости",
     [
       [
-        "Идея для личного архива",
-        "Собирать по одному наблюдению в конце недели. Добавлять фотографию и пару строк о том, что запомнилось.",
-        "Telegram",
+        "Итоги созвона о первой версии",
+        "Договорились показать команде первую версию и собрать вопросы.",
+        180,
+      ],
+    ],
+    ["Подготовить демонстрацию"],
+  ),
+  topic(
+    "tokyo",
+    "Поездка в Токио",
+    "Мои темы",
+    "✈️",
+    "blue",
+    "Маршрут и места",
+    [
+      [
+        "Первый день в Токио",
+        "Утром прогуляться по парку Уэно, вечером встретиться у станции Сибуя.",
+        1600,
+      ],
+    ],
+    ["Сохранить маршрут на телефон"],
+  ),
+  topic(
+    "product",
+    "Мой продукт",
+    "Мои темы",
+    "🚀",
+    "amber",
+    "Идеи и обратная связь",
+    [
+      [
+        "Что спросить после демонстрации",
+        "Попросить участников найти заметку и записать, какие слова они вводят.",
         83,
       ],
     ],
     [],
-    1,
-  ),
-  topic(
-    "journeys",
-    "Путешествия",
-    "Личное",
-    "compass",
-    "teal",
-    "Планируем выходные у моря. Уже есть маршрут на два дня и список вещей в дорогу.",
-    [
-      [
-        "Маршрут на выходные",
-        "В субботу — утренняя электричка и прогулка по набережной. В воскресенье — маяк и обратная дорога.",
-        "Apple Notes",
-        190,
-      ],
-    ],
-    ["Проверить расписание электричек"],
   ),
   topic(
     "home",
     "Дом и личное",
-    "Личное",
+    "Мои темы",
     "house",
     "lilac",
-    "Домашние дела и записи для себя. Доступ к этой теме можно настроить отдельно.",
-    [
-      [
-        "Список для мастерской",
-        "Для рабочей полки нужны два кронштейна, масло для дерева и новая кисть.",
-        "Вручную",
-        3100,
-      ],
-    ],
-    ["Заказать кронштейны"],
+    "Планы для дома",
+    [["Растения на балконе", "На выходных пересадить базилик и мяту.", 3100]],
+    [],
   ),
 ];
+export function demoCreateTopic(
+  vault: VaultSnapshot,
+  title: string,
+  group: string,
+  icon: string,
+  privateByDefault: boolean,
+): Topic {
+  title = title.trim();
+  if (!title) throw new Error("Введите название темы.");
+  let slug =
+    title
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, "-")
+      .replace(/^-|-$/g, "") || "topic";
+  const { read } = new TextEncoder().encodeInto(slug, new Uint8Array(179));
+  slug = slug.slice(0, read).replace(/-$/, "");
+  if (/^(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³])$/u.test(slug))
+    slug = "topic-" + slug;
+  const occupied = new Set([
+    ...starterTopicIds,
+    ...vault.topics.map((topic) => topic.id),
+  ]);
+  let id = slug;
+  for (let i = 2; occupied.has(id); i++) id = slug + "-" + i;
+  const created: Topic = {
+    id,
+    group,
+    title,
+    icon,
+    icon_bg: "#453425",
+    private_by_default: privateByDefault,
+    updated_at: new Date().toISOString(),
+    summary: "",
+    subtitle: "",
+    unread: 0,
+    tasks: [],
+    notes: [],
+  };
+  vault.topics.push(created);
+  return created;
+}
+export function demoDeleteTopic(vault: VaultSnapshot, id: string) {
+  if (id === "today")
+    throw new Error("Основная тема нужна для быстрых записей.");
+  const index = vault.topics.findIndex((topic) => topic.id === id);
+  if (index < 0) throw new Error("Тема не найдена.");
+  vault.topics.splice(index, 1);
+  for (const connection of vault.settings.ai_connections) {
+    connection.allowed_topics = connection.allowed_topics.filter(
+      (topicId) => topicId !== id,
+    );
+  }
+}
+export function demoClearSamples(vault: VaultSnapshot) {
+  for (const topic of [...vault.topics]) {
+    const notes = topic.notes.filter((note) => note.source !== "Пример");
+    const tasks = topic.tasks.filter((task) => task.source !== "Пример");
+    if (
+      notes.length !== topic.notes.length ||
+      tasks.length !== topic.tasks.length
+    ) {
+      topic.updated_at = new Date().toISOString();
+      topic.unread = Math.min(topic.unread, notes.length);
+      topic.notes = notes;
+      topic.tasks = tasks;
+    }
+    if (topic.id === "tokyo" && !notes.length && !tasks.length)
+      demoDeleteTopic(vault, topic.id);
+  }
+  return vault;
+}
 export function makeDemo(): VaultSnapshot {
   const settings = {
     ai_connections: ["Claude", "ChatGPT", "Gemini", "Локально"].map(

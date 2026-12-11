@@ -57,62 +57,33 @@
   padding: 0;
   min-width: 0;
 }
-.account-inputs,
 .host-list {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
-.protection-page .protection-form > .muted,
 .protection-page .protection-block > .muted {
   font-size: 13px;
   margin: 10px 0 12px;
-}
-.protection-form .account-inputs {
-  margin-bottom: 10px;
 }
 .protection-actions {
   gap: 13px;
   flex-wrap: wrap;
   margin-top: 14px;
 }
-.protection-tabs {
-  display: inline-flex;
-  justify-self: start;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--canvas);
-}
-.protection-tabs button {
-  padding: 4px 12px;
-  border-radius: 7px;
-  color: var(--muted);
-  font-size: 13px;
-}
-.protection-tabs button[aria-selected="true"] {
-  background: var(--active);
-  color: var(--text);
-}
 .protection-inline {
   display: flex;
   align-items: flex-end;
   gap: 10px;
 }
-.protection-inline > label {
+.protection-inline > label,
+.protection-repo-field {
   flex: 1;
   min-width: 0;
 }
-.protection-inline select {
-  display: block;
+.protection-repo-field .select-trigger {
   width: 100%;
   margin-top: 4px;
-  padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--canvas);
-  color: var(--text);
 }
 .protection-inline > button {
   min-height: 39px;
@@ -121,7 +92,7 @@
   padding-inline: 12px;
 }
 .protection-disclosure summary {
-  cursor: pointer;
+  cursor: default;
   color: var(--muted);
   font-size: 12px;
   padding-block: 5px;
@@ -196,7 +167,6 @@
   color: #efac74;
 }
 @container (max-width: 540px) {
-  .account-inputs,
   .host-list {
     grid-template-columns: 1fr;
   }

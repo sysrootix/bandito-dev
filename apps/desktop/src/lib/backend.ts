@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
   makeDemo,
+  demoCreateTopic,
+  demoDeleteTopic,
+  demoClearSamples,
   demoSecrets,
   demoSync,
   demoDiscovery,
@@ -17,6 +20,7 @@ import type {
   CloudSessionStatus,
   CloudSyncResult,
   Note,
+  Topic,
   SearchHit,
   SecretMeta,
   SyncStatus,
@@ -96,6 +100,32 @@ export const backend = {
     call<CloudSyncResult>("cloud_sync_now", {}, () => demoCloudSync(demo!)),
   snapshot: () => call<VaultSnapshot>("get_snapshot", {}, () => demo!),
   status: () => call<SyncStatus>("get_sync_status", {}, () => demoSync),
+  createTopicCustom: (
+    title: string,
+    group: string,
+    icon: string,
+    privateByDefault: boolean,
+  ) =>
+    call<Topic>(
+      "create_topic_custom",
+      { title, group, icon, privateByDefault },
+      () => demoCreateTopic(demo!, title, group, icon, privateByDefault),
+    ),
+  deleteNote: (topicId: string, noteId: string) =>
+    call<void>("delete_note", { topicId, noteId }, () => {
+      const item = topic(topicId);
+      const index = item.notes.findIndex((note) => note.id === noteId);
+      if (index < 0) throw new Error("Заметка не найдена.");
+      item.notes.splice(index, 1);
+      item.updated_at = now();
+      item.unread = Math.min(item.unread, item.notes.length);
+    }),
+  deleteTopic: (topicId: string) =>
+    call<void>("delete_topic", { topicId }, () =>
+      demoDeleteTopic(demo!, topicId),
+    ),
+  clearSampleData: () =>
+    call<VaultSnapshot>("clear_sample_data", {}, () => demoClearSamples(demo!)),
   createNote: (topicId: string, title: string, body: string, source: string) =>
     call<Note>("create_note", { topicId, title, body, source }, () => {
       const item = topic(topicId);

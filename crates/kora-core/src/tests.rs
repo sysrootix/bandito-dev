@@ -262,3 +262,139 @@ fn import_rolls_back_files_already_written_when_later_directory_is_read_only() -
     assert_eq!(vault.search("транзакция", None)?.len(), 2);
     Ok(())
 }
+
+#[test]
+fn custom_topics_use_unique_safe_names_and_persist_options() -> Result<()> {
+    let dir = tempdir()?;
+    let vault = Vault::open(dir.path())?;
+    let make = |title| vault.create_topic_custom(title, "Команда", "🌱", true);
+    let topic = make("  ../План / 2027!  ")?;
+    assert_eq!(topic.id, "план-2027");
+    assert_eq!(topic.title, "../План / 2027!");
+    assert_eq!(topic.group, "Команда");
+    assert_eq!(topic.icon, "🌱");
+    assert!(topic.private_by_default);
+    assert_eq!(make("План-2027")?.id, "план-2027-2");
+    assert_eq!(make("...")?.id, "topic");
+    assert_eq!(make("COM1")?.id, "topic-com1");
+    assert!(make(" \t ").is_err());
+    vault.delete_topic("tokyo")?;
+    assert_eq!(make("Tokyo")?.id, "tokyo-2");
+    let reopened = Vault::open(dir.path())?;
+    assert_eq!(reopened.get_topic(&topic.id)?, Some(topic));
+    Ok(())
+}
+
+#[test]
+fn deleting_documents_updates_search_scope_and_canonical_files() -> Result<()> {
+    let dir = tempdir()?;
+    let vault = Vault::open(dir.path())?;
+    let note = vault.create_note("calls", "Разработка", "unique-query", "Ручная")?;
+    for id in ["../calls", ".git", "calls/../today", "calls\\notes"] {
+        assert!(vault.delete_note(id, &note.id).is_err());
+        assert!(vault.delete_note("calls", id).is_err());
+        assert!(vault.delete_topic(id).is_err());
+    }
+    assert!(vault.delete_topic("today").is_err());
+    assert!(vault.delete_note("home", &note.id).is_err());
+    assert_eq!(vault.search("unique-query", None)?.len(), 1);
+    vault.delete_note("calls", &note.id)?;
+    assert_eq!(vault.get_topic("calls")?.unwrap().unread, 0);
+    assert!(!dir
+        .path()
+        .join(storage::note_file("calls", &note.id)?)
+        .exists());
+    assert!(vault.search("unique-query", None)?.is_empty());
+    vault.delete_topic("calls")?;
+    assert!(!dir.path().join("topics/calls").exists());
+    for current in [&vault, &Vault::open(dir.path())?] {
+        assert!(current.get_topic("calls")?.is_none());
+        assert!(current
+            .search("созвона", Some(&["calls".into()]))?
+            .is_empty());
+        assert!(current
+            .load_settings()?
+            .ai_connections
+            .iter()
+            .all(|connection| !connection.allowed_topics.contains(&"calls".to_string())));
+        assert!(current.get_topic("today")?.is_some());
+    }
+    Ok(())
+}
+
+#[test]
+fn sample_cleanup_targets_exact_source_and_is_idempotent_after_reopen() -> Result<()> {
+    let dir = tempdir()?;
+    let vault = Vault::open(dir.path())?;
+    let note = vault.create_note("home", "Личное", "мои фиалки", "пример")?;
+    let custom = vault.create_topic_custom("Сад", "Мои темы", "🌱", true)?;
+    let sample = vault.create_note(&custom.id, "Образец", "герань", "Пример")?;
+    let task = vault.add_task("calls", "Моя задача", "Примеры")?;
+    vault.add_task("calls", "Убрать меня", "Пример")?;
+    let clean = vault.clear_sample_data()?;
+    assert_eq!(clean.topics.len(), 5);
+    for id in ["today", "calls", "product", "home", &custom.id] {
+        assert!(clean.topics.iter().any(|topic| topic.id == id));
+    }
+    assert!(clean
+        .topics
+        .iter()
+        .all(|topic| topic.notes.iter().all(|n| n.source != "Пример")));
+    assert_eq!(vault.get_topic("home")?.unwrap().notes, vec![note]);
+    assert_eq!(vault.get_topic("calls")?.unwrap().tasks, vec![task]);
+    assert!(vault.get_topic("tokyo")?.is_none());
+    assert!(!dir
+        .path()
+        .join(storage::note_file(&custom.id, &sample.id)?)
+        .exists());
+    assert!(vault.search("герань", None)?.is_empty());
+    assert_eq!(vault.search("фиалки", None)?.len(), 1);
+    assert_eq!(clean, Vault::open(dir.path())?.clear_sample_data()?);
+    Ok(())
+}
+
+#[test]
+fn sample_cleanup_keeps_demo_topic_with_user_notes_tasks_or_attachments() -> Result<()> {
+    let dir = tempdir()?;
+    let vault = Vault::open(dir.path())?;
+    let note = vault.create_note("tokyo", "Своё", "билеты", "Вручную")?;
+    let task = vault.add_task("tokyo", "Купить", "Вручную")?;
+    vault.clear_sample_data()?;
+    let tokyo = vault.get_topic("tokyo")?.unwrap();
+    assert_eq!(tokyo.notes, vec![note.clone()]);
+    assert_eq!(tokyo.tasks, vec![task.clone()]);
+    vault.delete_note("tokyo", &note.id)?;
+    vault.clear_sample_data()?;
+    assert_eq!(vault.get_topic("tokyo")?.unwrap().tasks, vec![task]);
+    let dir = tempdir()?;
+    let vault = Vault::open(dir.path())?;
+    let attachment = dir.path().join("topics/tokyo/notes/tickets.pdf");
+    fs::write(&attachment, b"my attachment")?;
+    vault.clear_sample_data()?;
+    assert!(vault.get_topic("tokyo")?.unwrap().notes.is_empty());
+    assert_eq!(fs::read(attachment)?, b"my attachment");
+    Ok(())
+}
+
+#[test]
+fn interrupted_topic_removal_recovers_notes_attachments_and_index() -> Result<()> {
+    let dir = tempdir()?;
+    let root = dir.path();
+    let vault = Vault::open(root)?;
+    let before = vault.snapshot()?;
+    let attachment = root.join("topics/tokyo/tickets.pdf");
+    fs::write(&attachment, b"tickets")?;
+    let trash = root.join(".kora/index.db-trash");
+    fs::create_dir(&trash)?;
+    fs::rename(root.join("topics/tokyo"), trash.join("tokyo"))?;
+    fs::write(
+        root.join(".kora/index.db-undo"),
+        br#"{"previous":{},"created_dirs":[],"deleted_topics":["tokyo"]}"#,
+    )?;
+    transaction::rebuild(root)?;
+    assert_eq!(vault.snapshot()?, before);
+    assert!(!vault.search("Токио", None)?.is_empty());
+    assert_eq!(fs::read(attachment)?, b"tickets");
+    assert!(!trash.exists());
+    Ok(())
+}

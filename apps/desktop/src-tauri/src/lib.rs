@@ -1,7 +1,9 @@
 mod cloud;
 mod discovery;
 
-use kora_core::model::{Note, SearchHit, SyncStatus, TaskItem, VaultSettings, VaultSnapshot};
+use kora_core::model::{
+    Note, SearchHit, SyncStatus, TaskItem, Topic, VaultSettings, VaultSnapshot,
+};
 use kora_core::Vault;
 use kora_secrets::{SecretMeta, SecretVault};
 use kora_sync::SyncEngine;
@@ -72,6 +74,52 @@ async fn create_note(
         s.vault
             .create_note(&topic_id, &title, &body, &source)
             .map_err(|_| "Не удалось сохранить заметку".into())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn create_topic_custom(
+    state: State<'_, Shared>,
+    title: String,
+    group: String,
+    icon: String,
+    private_by_default: bool,
+) -> Result<Topic> {
+    with_services(state, move |s| {
+        s.vault
+            .create_topic_custom(&title, &group, &icon, private_by_default)
+            .map_err(|_| "Не удалось создать тему".into())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn delete_note(state: State<'_, Shared>, topic_id: String, note_id: String) -> Result<()> {
+    with_services(state, move |s| {
+        s.vault
+            .delete_note(&topic_id, &note_id)
+            .map_err(|_| "Не удалось удалить заметку".into())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn delete_topic(state: State<'_, Shared>, topic_id: String) -> Result<()> {
+    with_services(state, move |s| {
+        s.vault
+            .delete_topic(&topic_id)
+            .map_err(|_| "Не удалось удалить тему".into())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn clear_sample_data(state: State<'_, Shared>) -> Result<VaultSnapshot> {
+    with_services(state, |s| {
+        s.vault
+            .clear_sample_data()
+            .map_err(|_| "Не удалось убрать примеры".into())
     })
     .await
 }
@@ -340,6 +388,10 @@ pub fn run() {
             get_snapshot,
             get_sync_status,
             create_note,
+            create_topic_custom,
+            delete_note,
+            delete_topic,
+            clear_sample_data,
             update_note,
             add_task,
             toggle_task,
