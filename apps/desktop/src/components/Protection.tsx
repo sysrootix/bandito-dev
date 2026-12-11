@@ -13,7 +13,7 @@ import {
   Server,
   ShieldCheck,
 } from "lucide-react";
-import { APP_NAME, DEFAULT_VAULT_DIR } from "../config/brand";
+import { APP_NAME } from "../config/brand";
 import { backend, isDesktop } from "../lib/backend";
 import type {
   CloudSessionStatus,
@@ -197,7 +197,31 @@ function GitBackup({
     message: "",
   });
   const github = discovery?.github;
-  const confirmed = status?.is_git_repo && status.remote_url && status.synced;
+  const confirmed = status?.github?.synced || status?.vps?.synced;
+  const [privateNotes, setPrivateNotes] = useState<{ id: string; label: string }[]>([]);
+  const [selection, setSelection] = useState<string[]>([]);
+  const [selectionLoaded, setSelectionLoaded] = useState(false);
+  async function loadSelection() {
+    try {
+      const [snapshot, ids] = await Promise.all([backend.snapshot(), backend.backupNoteSelection()]);
+      setPrivateNotes(snapshot.topics.filter(t => t.private_by_default)
+        .flatMap(t => t.notes.map(n => ({ id: t.id + "/" + n.id, label: t.title + " / " + n.title }))));
+      setSelection(ids);
+      setSelectionLoaded(true);
+    } catch (cause) { report(errorMessage(cause)); }
+  }
+  async function disconnect(target: "github" | "vps") {
+    if (lock.current) return;
+    lock.current = true;
+    setAction("disconnect");
+    try {
+      setStatus(await backend.disconnectBackup(target));
+      if (target === "github") { setGithubAddress(""); setRetryUrl(""); }
+      else setSshAddress("");
+      setFeedback({ area: target === "github" ? "github" : "ssh", message: "Копия отключена.", error: "" });
+    } catch (cause) { report(errorMessage(cause)); }
+    finally { lock.current = false; setAction(""); }
+  }
 
   useEffect(() => {
     let active = true;
@@ -211,9 +235,8 @@ function GitBackup({
       .then((result) => {
         if (!active) return;
         setStatus(result);
-        const remote = result.remote_url || "";
-        if (isGithubAddress(remote)) setGithubAddress(remote);
-        else if (isServerAddress(remote)) setSshAddress(remote);
+        setGithubAddress(result.github?.remote_url || "");
+        setSshAddress(result.vps?.remote_url || "");
       })
       .catch((cause) => {
         if (active) report(errorMessage(cause));
@@ -264,12 +287,12 @@ function GitBackup({
         }
         result = created.status;
       } else {
-        result = await backend.sync(target, source === "list");
+        result = await backend.sync(target, source === "list", area === "github" ? "github" : "vps");
       }
       setRetryUrl("");
       setStatus(result);
-      if (area === "github") setGithubAddress(result.remote_url || target);
-      else setSshAddress(result.remote_url || target);
+      if (area === "github") setGithubAddress(result.github?.remote_url || target);
+      else setSshAddress(result.vps?.remote_url || target);
       await reload().catch((cause) => report(errorMessage(cause)));
       setFeedback({
         area,
@@ -279,7 +302,7 @@ function GitBackup({
           : "Демо-копия обновлена в этом окне.",
       });
     } catch (cause) {
-      setStatus(null);
+      await backend.status().then(setStatus).catch(() => {});
       setFeedback({
         area,
         error: errorMessage(cause),
@@ -323,7 +346,15 @@ function GitBackup({
   const repos = Array.from(
     new Set([createdRepo, ...(github?.repos || [])]),
   ).filter((slug) => githubUrl(slug));
-  const savedRemote = status?.remote_url || "";
+  function targetStatus(target: "github" | "vps") {
+    const backup = status?.[target];
+    if (!backup) return null;
+    return <div className="protection-caption">
+      {isDesktop ? "Подключено" : "Демо-копия"} · <span className="selectable-text">{backup.remote_url}</span>
+      <p>{backup.synced ? "Копия актуальна" : "Ожидает синхронизации"}</p>
+      <button className="pill" disabled={!!action} onClick={() => void disconnect(target)}>Отключить</button>
+    </div>;
+  }
   return (
     <>
       <details className="backup protection-advanced">
@@ -337,6 +368,25 @@ function GitBackup({
           </span>
           <ChevronDown size={16} />
         </summary>
+        <details className="protection-disclosure" onToggle={event => {
+          if (event.currentTarget.open) void loadSelection();
+        }}>
+          <summary>Какие заметки копировать</summary>
+          <p>Общие заметки входят в обе копии. Приватные можно выбрать по одной.</p>
+          {selectionLoaded && privateNotes.length === 0 && <p>Приватных заметок пока нет.</p>}
+          {privateNotes.map(note => <label key={note.id}>
+            <input type="checkbox" disabled={!!action} checked={selection.includes(note.id)} onChange={async event => {
+              const next = event.target.checked ? [...selection, note.id] : selection.filter(id => id !== note.id);
+              setAction("selection");
+              try {
+                setSelection(await backend.backupNoteSelection(next));
+                setStatus(await backend.status());
+              }
+              catch (cause) { report(errorMessage(cause)); }
+              finally { setAction(""); }
+            }} /> {note.label}
+          </label>)}
+        </details>
         <section className="backup protection-block">
           <div className="section-line">
             <Github size={19} />
@@ -366,12 +416,7 @@ function GitBackup({
                   ? "Чтобы выбрать закрытый репозиторий из списка, войдите через GitHub CLI. Также можно вставить адрес вручную."
                   : "Вставьте адрес закрытого репозитория. Чтобы создать новый прямо здесь, подключите GitHub CLI."}
           </p>
-          {confirmed && isGithubAddress(savedRemote) && (
-            <p className="protection-caption">
-              {isDesktop ? "Подключено" : "Демо-копия"} ·{" "}
-              <span className="selectable-text">{savedRemote}</span>
-            </p>
-          )}
+          {targetStatus("github")}
           <fieldset disabled={!!action} className="fields protection-controls">
             {github?.authenticated && (
               <>
@@ -494,14 +539,7 @@ function GitBackup({
                 ? "Нашли сохранённые подключения на этом компьютере. Выберите сервер."
                 : "Сохранённых подключений пока нет. Введите адрес сервера вручную."}
           </p>
-          {confirmed &&
-            isServerAddress(savedRemote) &&
-            !isGithubAddress(savedRemote) && (
-              <p className="protection-caption">
-                {isDesktop ? "Подключено" : "Демо-копия"} ·{" "}
-                <span className="selectable-text">{savedRemote}</span>
-              </p>
-            )}
+          {targetStatus("vps")}
           <fieldset disabled={!!action} className="fields protection-controls">
             {!!discovery?.ssh_hosts.length && (
               <div className="protection-repo-field">
@@ -626,7 +664,7 @@ function GitBackup({
               <strong>На новом компьютере</strong>
               <small>
                 {confirmed && !hasCloudCopy
-                  ? `Скачайте копию из репозитория в домашнюю папку под именем ${DEFAULT_VAULT_DIR}.`
+                  ? `Скачайте репозиторий и импортируйте папки с Markdown через импорт заметок в ${APP_NAME}.`
                   : `Для восстановления из облака откройте ${APP_NAME}, войдите в тот же аккаунт и нажмите «Синхронизировать сейчас».`}
               </small>
             </li>

@@ -23,6 +23,10 @@ use std::{
 use transaction::Batch;
 use uuid::Uuid;
 
+pub fn utc_timestamp() -> String {
+    Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
 /// The renamed variable takes precedence over the legacy CLI/desktop setting.
 pub fn vault_path_from_env() -> Option<PathBuf> {
     std::env::var_os("BANDITO_VAULT")
@@ -43,6 +47,56 @@ impl VaultFileGuard {
         let root = root.canonicalize()?;
         let lock = transaction::lock(&root)?;
         Ok(Self { root, _lock: lock })
+    }
+
+    pub fn backup_snapshot(&self) -> Result<VaultSnapshot> {
+        Vault {
+            root: self.root.clone(),
+        }
+        .read_snapshot()
+    }
+
+    pub fn backup_settings(&self) -> Result<model::local::VaultSettings> {
+        let path = storage::path(&self.root, Path::new(".bandito/personal-backups.json"))?;
+        if path.try_exists()? {
+            return Ok(serde_json::from_slice(&fs::read(path)?)?);
+        }
+        // Older builds could store a single URL alongside their general settings.
+        let document: serde_json::Value = serde_json::from_slice(&fs::read(storage::path(
+            &self.root,
+            Path::new(".bandito/settings.json"),
+        )?)?)?;
+        let mut settings: model::local::VaultSettings = serde_json::from_value(document.clone())?;
+        if let Some(url) = document
+            .get("remote_url")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        {
+            let slot = if model::github_backup_url(url) {
+                &mut settings.github_backup_remote
+            } else {
+                &mut settings.vps_backup_remote
+            };
+            slot.get_or_insert_with(|| url.to_owned());
+        }
+        Ok(settings)
+    }
+
+    pub fn update_backup_settings(
+        &self,
+        update: impl FnOnce(&mut model::local::VaultSettings),
+    ) -> Result<()> {
+        use std::io::Write;
+        let mut settings = self.backup_settings()?;
+        update(&mut settings);
+        let path = storage::path(&self.root, Path::new(".bandito/personal-backups.json"))?;
+        let mut file = tempfile::Builder::new()
+            .prefix("index.db-tmp-")
+            .tempfile_in(self.root.join(".bandito"))?;
+        file.write_all(&serde_json::to_vec_pretty(&settings)?)?;
+        file.as_file().sync_all()?;
+        file.persist(path)?;
+        transaction::sync_dir(&self.root.join(".bandito"))
     }
 
     /// Publish canonical document changes from a validated remote snapshot.
@@ -143,6 +197,18 @@ impl Vault {
     pub fn snapshot(&self) -> Result<VaultSnapshot> {
         let _guard = transaction::lock(&self.root)?;
         self.read_snapshot()
+    }
+
+    pub fn desktop_snapshot(&self) -> Result<VaultSnapshot<model::local::VaultSettings>> {
+        let guard = VaultFileGuard::acquire(&self.root)?;
+        let snapshot = self.read_snapshot()?;
+        let mut settings = guard.backup_settings()?;
+        settings.preferences = Some(snapshot.settings);
+        Ok(VaultSnapshot {
+            vault_path: snapshot.vault_path,
+            topics: snapshot.topics,
+            settings,
+        })
     }
 
     /// Refresh desktop assistant preferences after opening or syncing an older vault.
@@ -734,6 +800,42 @@ mod tests;
 #[cfg(test)]
 mod privacy_tests {
     use super::*;
+
+    #[test]
+    fn legacy_backup_url_migrates_by_host_and_disconnect_survives_reopen() -> Result<()> {
+        for (url, github) in [
+            ("git@github.com:owner/notes.git", true),
+            ("https://github.com/owner/notes.git", true),
+            ("ssh://git@vault.example/notes.git", false),
+            ("https://github.com.example/notes.git", false),
+        ] {
+            let dir = tempfile::tempdir()?;
+            let vault = Vault::open(dir.path())?;
+            let path = vault.root().join(".bandito/settings.json");
+            let mut raw = serde_json::to_value(vault.load_settings()?)?;
+            raw["remote_url"] = url.into();
+            fs::write(path, serde_json::to_vec(&raw)?)?;
+            let guard = VaultFileGuard::acquire(vault.root())?;
+            let settings = guard.backup_settings()?;
+            assert_eq!(
+                settings.github_backup_remote.as_deref(),
+                github.then_some(url)
+            );
+            assert_eq!(
+                settings.vps_backup_remote.as_deref(),
+                (!github).then_some(url)
+            );
+            guard.update_backup_settings(|s| {
+                s.github_backup_remote = None;
+                s.vps_backup_remote = None;
+            })?;
+            drop(guard);
+            let reopened = Vault::open(dir.path())?;
+            let saved = VaultFileGuard::acquire(reopened.root())?.backup_settings()?;
+            assert!(saved.github_backup_remote.is_none() && saved.vps_backup_remote.is_none());
+        }
+        Ok(())
+    }
 
     #[test]
     fn refreshing_a_connected_legacy_assistant_grants_new_public_topics_and_revokes_private_ones(
