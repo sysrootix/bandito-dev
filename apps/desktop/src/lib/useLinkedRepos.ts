@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { errorMessage } from "../components/shared";
 import { backend, isDesktop } from "./backend";
+import { startGithubSyncTimer, useGithubSyncSchedule } from "./githubAutoSync";
 import type { LinkedRepo, LinkedRepoSyncResult, RepoStage } from "./model";
 
 function changed(result: LinkedRepoSyncResult, previous?: LinkedRepo) {
@@ -24,6 +25,8 @@ export function useLinkedRepos(reload: () => Promise<void>) {
   const lastFocusSync = useRef(0);
   const generation = useRef(0);
   const alive = useRef(false);
+  const schedule = useGithubSyncSchedule();
+  const intervalMs = Number(schedule.value) || 0;
 
   const refresh = useCallback(async () => {
     const request = ++generation.current;
@@ -82,10 +85,8 @@ export function useLinkedRepos(reload: () => Promise<void>) {
     let active = true;
     let stop: UnlistenFn | undefined;
     void refresh().catch(() => {});
-    const onFocus = () => {
-      if (inFlight.current || Date.now() - lastFocusSync.current < 45_000)
-        return;
-      lastFocusSync.current = Date.now();
+    const syncAllQuiet = () => {
+      if (inFlight.current || !active) return;
       void run(
         "focus",
         async () => {
@@ -105,6 +106,16 @@ export function useLinkedRepos(reload: () => Promise<void>) {
         true,
       );
     };
+    const onFocus = () => {
+      if (!intervalMs || inFlight.current || Date.now() - lastFocusSync.current < 45_000)
+        return;
+      lastFocusSync.current = Date.now();
+      syncAllQuiet();
+    };
+    const stopTimer = startGithubSyncTimer(intervalMs, () => {
+      lastFocusSync.current = Date.now();
+      syncAllQuiet();
+    });
     window.addEventListener("focus", onFocus);
     if (isDesktop) {
       void listen("linked-repo-changed", () => {
@@ -127,9 +138,10 @@ export function useLinkedRepos(reload: () => Promise<void>) {
       alive.current = false;
       ++generation.current;
       stop?.();
+      stopTimer?.();
       window.removeEventListener("focus", onFocus);
     };
-  }, [refresh, reload, run]);
+  }, [intervalMs, refresh, reload, run]);
 
   return {
     repos,
