@@ -103,18 +103,21 @@ export function requestHarvestNow() {
   window.dispatchEvent(new Event(checkNow));
 }
 
-export function pickBestHarvestAgent(
+export function rankHarvestAgents(
   mode: AgentMode,
   assistants: readonly Assistant[],
   report: Pick<UsageReport, "agents"> | null,
   now = Date.now(),
-): Agent {
-  let best: Agent = "local";
-  let highest = -Infinity;
+): UsageAgent[] {
+  let pinned: UsageAgent | null = null;
+  const ranked: { id: UsageAgent; score: number }[] = [];
   for (const id of agents) {
     if (!assistants.some((a) => a.id === id && a.connected && a.available))
       continue;
-    if (id === mode) return id;
+    if (id === mode) {
+      pinned = id;
+      continue;
+    }
     const summary = report?.agents.find((a) => a.id === id);
     const remaining = [summary?.quota, summary?.additionalQuota]
       .filter((q) => q && !(Date.parse(q.resetsAtIso ?? "") <= now))
@@ -128,12 +131,20 @@ export function pickBestHarvestAgent(
         ? 100 - summary.sharePercent
         : -1;
     if (remaining.length && score <= 0) continue;
-    if (score > highest) {
-      highest = score;
-      best = id;
-    }
+    ranked.push({ id, score });
   }
-  return best;
+  ranked.sort((a, b) => b.score - a.score);
+  const ordered = ranked.map((entry) => entry.id);
+  return pinned ? [pinned, ...ordered] : ordered;
+}
+
+export function pickBestHarvestAgent(
+  mode: AgentMode,
+  assistants: readonly Assistant[],
+  report: Pick<UsageReport, "agents"> | null,
+  now = Date.now(),
+): Agent {
+  return rankHarvestAgents(mode, assistants, report, now)[0] ?? "local";
 }
 
 export function approvedItems(result: HarvestExtractResult) {
@@ -233,23 +244,18 @@ async function harvest(
   const seen = new Set(settings.processedHashes);
   let items = candidates.filter((_, i) => !seen.has(hashes[i]));
   let agent: Agent = "local";
-  if (
-    items.length &&
-    assistants.some((a) => a.id !== "local" && a.connected && a.available)
-  ) {
+  const connectedAi = assistants.filter(
+    (a) => a.id !== "local" && a.connected && a.available,
+  );
+  if (items.length && connectedAi.length) {
     const { fetchUsageReport } = await import("./usageData");
-    const pinned = assistants.some(
-      (a) => a.id === settings.agentMode && a.connected && a.available,
-    );
-    const usage = pinned
+    const pinnedOnly =
+      connectedAi.length === 1 && connectedAi[0].id === settings.agentMode;
+    const usage = pinnedOnly
       ? null
       : await fetchUsageReport(7, null).catch(() => null);
-    const preferred = pickBestHarvestAgent(
-      settings.agentMode,
-      assistants,
-      usage,
-    );
-    if (preferred !== "local" && active()) {
+    const ranked = rankHarvestAgents(settings.agentMode, assistants, usage);
+    if (ranked.length && active()) {
       // The native extractor chooses its own CLI. Use its redacted local cards
       // as input to the existing provider-addressed command for this pass.
       const question = [
@@ -259,13 +265,17 @@ async function harvest(
         '{"index":0,"title":"до 90 символов","body":"1–3 предложения"}.',
         JSON.stringify(items.map(({ body }, index) => ({ index, body }))),
       ].join("\n");
-      const reply = await backend
-        .askAiMemory({ provider: preferred, question })
-        .catch(() => null);
-      const refined = reply?.usedAi ? refinedItems(reply.answer, items) : null;
-      if (refined !== null) {
-        items = refined;
-        agent = preferred;
+      for (const candidate of ranked) {
+        if (!active()) return;
+        const reply = await backend
+          .askAiMemory({ provider: candidate, question })
+          .catch(() => null);
+        const refined = reply?.usedAi ? refinedItems(reply.answer, items) : null;
+        if (refined !== null) {
+          items = refined;
+          agent = candidate;
+          break;
+        }
       }
     }
   }

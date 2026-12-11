@@ -4,6 +4,7 @@ import {
   approvedItems,
   harvestFilters,
   pickBestHarvestAgent,
+  rankHarvestAgents,
   readAutoHarvestSettings,
   refinedItems,
   updateAutoHarvestSettings,
@@ -250,4 +251,127 @@ test("scheduler waits for startup, shares one flight with the manual button and 
   await until(() => lib.readAutoHarvestSettings().lastStatus === "error");
   assert.equal(lib.readAutoHarvestSettings().lastError, "read failed");
   assert.equal(lib.readAutoHarvestSettings().lastRunAt, successful);
+});
+
+test("ranks connected agents by quota with pinned agent first and excludes exhausted fallbacks", () => {
+  const report = {
+    agents: [
+      { id: "codex", quota: quota(25) },
+      { id: "claude", quota: quota(80), additionalQuota: quota(45) },
+      { id: "gemini", quota: quota(70) },
+    ],
+  };
+  assert.deepEqual(rankHarvestAgents("auto", assistants, report), [
+    "gemini",
+    "claude",
+    "codex",
+  ]);
+  assert.deepEqual(rankHarvestAgents("codex", assistants, report), [
+    "codex",
+    "gemini",
+    "claude",
+  ]);
+  assert.deepEqual(
+    rankHarvestAgents("auto", assistants, {
+      agents: [
+        { id: "codex", quota: quota(0) },
+        { id: "claude", quota: quota(55) },
+        { id: "gemini", quota: quota(90) },
+      ],
+    }),
+    ["gemini", "claude"],
+  );
+});
+
+test("auto-harvest fails over from failing first agent to next connected agent and falls back to local if all fail", async (t) => {
+  const { Window } = await import("happy-dom");
+  const { createServer } = await import("vite");
+  const { fileURLToPath } = await import("node:url");
+  const { act, createElement } = await import("react");
+  const window = new Window();
+  Object.assign(globalThis, {
+    window,
+    document: window.document,
+    localStorage: window.localStorage,
+    Event: window.Event,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const server = await createServer({
+    root: fileURLToPath(new URL("../", import.meta.url)),
+    optimizeDeps: { noDiscovery: true, include: [] },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+  });
+  t.after(() => server.close());
+  t.after(() => window.happyDOM.abort());
+  const lib = await server.ssrLoadModule("/src/lib/autoHarvest.ts");
+  const { backend } = await server.ssrLoadModule("/src/lib/backend.ts");
+  const root = (await import("react-dom/client")).createRoot(
+    window.document.createElement("div"),
+  );
+  t.after(() => act(() => root.unmount()));
+
+  let counter = 0;
+  const nextBatch = () => ({
+    candidates: [
+      {
+        title: `Title ${++counter}`,
+        body: `Body ${counter}`,
+        sourceLabel: "Granola",
+        selected: true,
+        suggestedTopicId: "today",
+        suggestedTopicTitle: "Сегодня",
+      },
+    ],
+  });
+
+  const attempted = [];
+  let savedItems = [];
+  backend.extractDeviceMemories = async () => nextBatch();
+  backend.askAiMemory = async ({ provider }) => {
+    attempted.push(provider);
+    if (provider === "claude") {
+      throw new Error("429 rate limit exceeded");
+    }
+    return {
+      usedAi: true,
+      answer: '[{"index":0,"title":"Failover Decision","body":"Handled by second agent"}]',
+    };
+  };
+  backend.applyHarvestedMemories = async (items) => {
+    savedItems = items;
+    return { addedNotes: items.length };
+  };
+
+  function Harness() {
+    lib.useAutoHarvest(true, assistants, async () => {});
+    return null;
+  }
+
+  // Pinned to claude -> claude throws -> fails over to codex (next in order).
+  lib.updateAutoHarvestSettings({ agentMode: "claude" });
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  await act(() => root.render(createElement(Harness)));
+  t.mock.timers.tick(20_000);
+  const until = async (condition) => {
+    const deadline = performance.now() + 3000;
+    while (performance.now() < deadline && !condition())
+      await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(condition());
+  };
+  await until(() => lib.readAutoHarvestSettings().lastStatus === "ok");
+  assert.deepEqual(attempted, ["claude", "codex"]);
+  assert.equal(lib.readAutoHarvestSettings().lastAgentUsed, "codex");
+  assert.equal(savedItems[0].title, "Failover Decision");
+
+  // If every connected agent fails, falls back to local synthesis cleanly.
+  attempted.length = 0;
+  backend.askAiMemory = async ({ provider }) => {
+    attempted.push(provider);
+    throw new Error(`${provider} unavailable`);
+  };
+  lib.requestHarvestNow();
+  await until(() => attempted.length === 3 && lib.readAutoHarvestSettings().lastStatus === "ok");
+  assert.deepEqual(attempted, ["claude", "codex", "gemini"]);
+  assert.equal(lib.readAutoHarvestSettings().lastAgentUsed, "local");
+  assert.equal(savedItems[0].title, "Title 2");
 });

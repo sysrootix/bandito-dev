@@ -21,9 +21,9 @@ use std::{fmt::Display, path::Path, sync::Arc};
 use tokio::sync::Semaphore;
 use tower_http::{cors::CorsLayer, set_header::SetResponseHeaderLayer, trace::TraceLayer};
 
-pub const MAX_PAYLOAD_BYTES: usize = 10 * 1024 * 1024;
-// A single byte in a JSON string can occupy six bytes on the wire (Unicode escape).
-const MAX_PUSH_BODY: usize = 6 * MAX_PAYLOAD_BYTES + 4096;
+pub const MAX_PAYLOAD_BYTES: usize = 64 * 1024 * 1024;
+// A single byte in a JSON string can occupy up to six bytes on the wire (Unicode escape).
+const MAX_PUSH_BODY: usize = 6 * MAX_PAYLOAD_BYTES + 1024 * 1024;
 
 #[derive(Clone)]
 struct App {
@@ -69,7 +69,7 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
     type Rejection = ApiError;
     async fn from_request(req: Request, state: &S) -> Result<Self> {
         tokio::time::timeout(
-            std::time::Duration::from_secs(90),
+            std::time::Duration::from_secs(120),
             Json::<T>::from_request(req, state),
         )
         .await

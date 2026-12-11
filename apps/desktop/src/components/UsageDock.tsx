@@ -12,10 +12,7 @@ import {
   activeQuotaWindows,
   fetchQuotaDock,
   getQuotaCountdown,
-  hasUsageEstimate,
   listenQuotaDock,
-  usageDollars,
-  useUsagePlans,
   usageAgents,
   type AgentUsageSummary,
   type UsageAgent,
@@ -25,10 +22,11 @@ import "./usage-dock.css";
 const percent = (value: number) =>
   Math.round(value).toLocaleString("ru-RU") + " %";
 const clamp = (value: number) => Math.max(0, Math.min(100, value));
+const quotaTone = (remaining: number) =>
+  remaining > 40 ? "good" : remaining >= 15 ? "warn" : "low";
 
 function reading(
   agent: AgentUsageSummary | undefined,
-  plan: number | undefined,
   loading: boolean,
   now: number,
 ) {
@@ -37,36 +35,24 @@ function reading(
     const remaining = clamp(quota.remainingPercent);
     return {
       value: remaining,
-      tone: remaining > 40 ? "good" : remaining >= 15 ? "warn" : "low",
+      tone: quotaTone(remaining),
       label: quota.windowLabel,
       detail: `Осталось ${percent(remaining)}`,
       reset: getQuotaCountdown(quota, now),
       additional,
     };
   }
-  let detail = "Нет данных";
-  if ((!agent && loading) || agent?.pending) detail = "Загрузка статистики…";
-  else if (agent && hasUsageEstimate(agent.costUsd)) {
-    const amount = usageDollars(agent.costUsd);
-    if (plan === undefined) detail = `Эквивалент ${amount} по тарифам API`;
-    else if (plan === 0) detail = `Оценка по API · ${amount}`;
-    else {
-      const paybackPercent = (100 * agent.costUsd) / plan;
-      return {
-        value: clamp(paybackPercent),
-        tone: agent.id,
-        label: "Активность за 30 дней",
-        detail: `Эквивалент ${amount} (подписка)`,
-        reset: `${percent(paybackPercent)} от стоимости подписки`,
-      };
-    }
-  } else if (agent?.sessionCount) detail = "Пока нет оценки по API";
+  const detail =
+    (!agent && loading) || agent?.pending
+      ? "Загрузка лимитов…"
+      : "Лимиты недоступны · войдите в CLI";
   return {
     value: null,
     tone: "neutral",
-    label: "Активность за 30 дней",
+    label: "Лимиты",
     detail,
     reset: "",
+    additional: undefined,
   };
 }
 
@@ -99,8 +85,8 @@ export function useDockSnapshot() {
     }
     async function poll() {
       await refresh();
-      // Start the next poll after the backend has filled its 90-second cache.
-      if (active) timer = window.setTimeout(poll, 90_000);
+      // Start the next poll after the backend has filled its 60-second cache.
+      if (active) timer = window.setTimeout(poll, 60_000);
     }
     async function start() {
       try {
@@ -139,7 +125,6 @@ export function UsageDock({
   loading: boolean;
   connected?: UsageAgent[];
 }) {
-  const plans = useUsagePlans();
   const [hoveredAgentId, setHoveredAgentId] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now);
   const [focusedAgentId, setFocusedAgentId] = useState<string | null>(null);
@@ -156,7 +141,7 @@ export function UsageDock({
         id,
         name: agent?.name || name,
         brand: agent?.brand || brand,
-        ...reading(agent, plans[id], loading, now),
+        ...reading(agent, loading, now),
       },
     ];
   });
@@ -258,12 +243,33 @@ export function UsageDock({
                   {row.reset && (
                     <div className="usage-dock-reset">{row.reset}</div>
                   )}
-                  {row.additional && (
-                    <div className="usage-dock-reset">
-                      {row.additional.windowLabel} · осталось{" "}
-                      {percent(row.additional.remainingPercent)}
-                    </div>
-                  )}
+                  {row.additional && (() => {
+                    const extraRemaining = clamp(row.additional.remainingPercent);
+                    const extraReset = getQuotaCountdown(row.additional, now);
+                    return (
+                      <div
+                        className={`usage-dock-agent ud-${quotaTone(extraRemaining)}`}
+                        style={{ marginTop: 10 }}
+                      >
+                        <span className="usage-dock-window">
+                          {row.additional.windowLabel}
+                        </span>
+                        <div className="usage-dock-meter" aria-hidden="true">
+                          <i
+                            style={
+                              { "--fill": extraRemaining + "%" } as CSSProperties
+                            }
+                          />
+                        </div>
+                        <div className="usage-dock-detail">
+                          Осталось {percent(extraRemaining)}
+                        </div>
+                        {extraReset && (
+                          <div className="usage-dock-reset">{extraReset}</div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
                 <button
                   type="button"

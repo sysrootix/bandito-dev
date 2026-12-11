@@ -1,5 +1,7 @@
 //! Local usage accounting. Only aggregate counters and message IDs enter the app cache.
+mod claude_live;
 mod codex_live;
+mod gemini_live;
 mod index;
 mod parser;
 mod pricing;
@@ -136,7 +138,7 @@ fn percent(part: f64, total: f64) -> f64 {
 
 fn quota_windows(
     snapshot: &QuotaSnapshot,
-    agent: &str,
+    _agent: &str,
     now: i64,
 ) -> (Option<QuotaStatus>, Option<QuotaStatus>) {
     let mut windows = [&snapshot.primary, &snapshot.secondary]
@@ -145,17 +147,13 @@ fn quota_windows(
         .filter(|w| w.resets_at.is_none_or(|reset| reset > now));
     let mut first = windows.next();
     let mut second = windows.next();
-    if agent == "codex" {
-        let priority = |w: &QuotaWindow| match w.window_minutes {
-            Some(10080) => 2, // Weekly plan limit
-            Some(1440..) => 1,
-            _ => 0,
-        };
-        if second.map(priority) > first.map(priority) {
-            std::mem::swap(&mut first, &mut second);
-        }
-    } else {
-        second = None;
+    let priority = |w: &QuotaWindow| match w.window_minutes {
+        Some(10080) => 2, // Weekly plan limit
+        Some(1440..) => 1,
+        _ => 0,
+    };
+    if second.map(priority) > first.map(priority) {
+        std::mem::swap(&mut first, &mut second);
     }
     (
         first.map(|w| quota_status(w, now)),
@@ -257,26 +255,48 @@ fn summarize_agents(
     .collect()
 }
 
-fn apply_live_codex(agents: &mut Vec<AgentUsageSummary>, live: Option<&QuotaSnapshot>, now: i64) {
-    let Some((Some(quota), additional)) = live.map(|s| quota_windows(s, "codex", now)) else {
+fn apply_live_agent(
+    agents: &mut Vec<AgentUsageSummary>,
+    id: &str,
+    name: &str,
+    live: Option<&QuotaSnapshot>,
+    now: i64,
+) {
+    let Some((Some(quota), additional)) = live.map(|s| quota_windows(s, id, now)) else {
         return;
     };
-    let agent = if let Some(index) = agents.iter().position(|a| a.id == "codex") {
+    let agent = if let Some(index) = agents.iter().position(|a| a.id == id) {
         &mut agents[index]
     } else {
+        let order = |agent_id: &str| match agent_id {
+            "codex" => 0,
+            "claude" => 1,
+            "gemini" => 2,
+            _ => 3,
+        };
+        let target_order = order(id);
+        let pos = agents
+            .iter()
+            .position(|a| order(&a.id) > target_order)
+            .unwrap_or(agents.len());
         agents.insert(
-            0,
+            pos,
             AgentUsageSummary {
-                id: "codex".into(),
-                name: "Codex (ChatGPT)".into(),
-                brand: "codex".into(),
+                id: id.into(),
+                name: name.into(),
+                brand: id.into(),
                 ..Default::default()
             },
         );
-        &mut agents[0]
+        &mut agents[pos]
     };
     agent.quota = Some(quota);
     agent.additional_quota = additional;
+}
+
+#[cfg(test)]
+fn apply_live_codex(agents: &mut Vec<AgentUsageSummary>, live: Option<&QuotaSnapshot>, now: i64) {
+    apply_live_agent(agents, "codex", "Codex (ChatGPT)", live, now);
 }
 
 fn daily_label(date: &str) -> String {

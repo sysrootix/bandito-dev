@@ -1,6 +1,6 @@
 use super::{
-    apply_live_codex, codex_live::LiveQuota, parser, quota_windows, report, AgentUsageSummary,
-    Totals, UsageReport,
+    apply_live_agent, claude_live, codex_live, gemini_live, parser, quota_windows, report,
+    AgentUsageSummary, Totals, UsageReport,
 };
 use crate::gemini_logs::{self, GeminiFormat};
 use chrono::{Local, NaiveDate};
@@ -90,7 +90,9 @@ pub(crate) struct Service {
     dir: PathBuf,
     index: Mutex<Index>,
     dock: Mutex<Vec<AgentUsageSummary>>,
-    live: LiveQuota,
+    live_codex: codex_live::LiveQuota,
+    live_claude: claude_live::LiveQuota,
+    live_gemini: gemini_live::LiveQuota,
     refreshing: std::sync::atomic::AtomicBool,
 }
 
@@ -340,8 +342,48 @@ impl Service {
             dir,
             index: Mutex::default(),
             dock: Mutex::new(dock),
-            live: LiveQuota::default(),
+            live_codex: codex_live::LiveQuota::default(),
+            live_claude: claude_live::LiveQuota::default(),
+            live_gemini: gemini_live::LiveQuota::default(),
             refreshing: false.into(),
+        }
+    }
+
+    fn fetch_live_quotas(
+        &self,
+    ) -> (
+        Option<QuotaSnapshot>,
+        Option<QuotaSnapshot>,
+        Option<QuotaSnapshot>,
+    ) {
+        std::thread::scope(|s| {
+            let codex = s.spawn(|| self.live_codex.get(&self.home));
+            let claude = s.spawn(|| self.live_claude.get(&self.home));
+            let gemini = s.spawn(|| self.live_gemini.get(&self.home));
+            (
+                codex.join().ok().flatten(),
+                claude.join().ok().flatten(),
+                gemini.join().ok().flatten(),
+            )
+        })
+    }
+
+    fn apply_live_quotas(
+        agents: &mut Vec<AgentUsageSummary>,
+        filter: Option<&str>,
+        codex: Option<&QuotaSnapshot>,
+        claude: Option<&QuotaSnapshot>,
+        gemini: Option<&QuotaSnapshot>,
+        timestamp: i64,
+    ) {
+        for (id, name, live) in [
+            ("codex", "Codex (ChatGPT)", codex),
+            ("claude", "Claude", claude),
+            ("gemini", "Gemini", gemini),
+        ] {
+            if filter.is_none_or(|f| f == id) {
+                apply_live_agent(agents, id, name, live, timestamp);
+            }
         }
     }
 
@@ -375,12 +417,24 @@ impl Service {
         );
         drop(index);
         // Persist only aggregates from local logs. Live results follow the current credentials.
-        let live = self.live.get(&self.home);
+        let (codex, claude, gemini) = self.fetch_live_quotas();
         let timestamp = Local::now().timestamp();
-        apply_live_codex(&mut result.monthly_agents, live.as_ref(), timestamp);
-        if agent.is_none_or(|agent| agent == "codex") {
-            apply_live_codex(&mut result.agents, live.as_ref(), timestamp);
-        }
+        Self::apply_live_quotas(
+            &mut result.monthly_agents,
+            None,
+            codex.as_ref(),
+            claude.as_ref(),
+            gemini.as_ref(),
+            timestamp,
+        );
+        Self::apply_live_quotas(
+            &mut result.agents,
+            agent,
+            codex.as_ref(),
+            claude.as_ref(),
+            gemini.as_ref(),
+            timestamp,
+        );
         let _ = app.emit("usage-updated", &result.monthly_agents);
         Ok(result)
     }
@@ -402,8 +456,15 @@ pub(super) fn dock(app: tauri::AppHandle) -> Result<Vec<AgentUsageSummary>, Stri
     use std::sync::atomic::Ordering;
     let svc = service(&app)?;
     let mut current = svc.snapshot();
-    let live = svc.live.get(&svc.home);
-    apply_live_codex(&mut current, live.as_ref(), Local::now().timestamp());
+    let (codex, claude, gemini) = svc.fetch_live_quotas();
+    Service::apply_live_quotas(
+        &mut current,
+        None,
+        codex.as_ref(),
+        claude.as_ref(),
+        gemini.as_ref(),
+        Local::now().timestamp(),
+    );
     if !svc.refreshing.swap(true, Ordering::AcqRel) {
         tauri::async_runtime::spawn_blocking(move || {
             let requested = Instant::now();

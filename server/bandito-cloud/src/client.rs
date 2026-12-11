@@ -62,7 +62,7 @@ impl CloudClient {
             return Err(Error::InvalidEndpoint);
         }
         let http = Client::builder()
-            .timeout(Duration::from_secs(60))
+            .timeout(Duration::from_secs(120))
             .redirect(Policy::none())
             .build()?;
         Ok(Self { http, origin })
