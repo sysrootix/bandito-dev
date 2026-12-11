@@ -295,6 +295,18 @@ impl Vault {
         })
     }
 
+    pub fn delete_task(&self, topic_id: &str, task_id: &str) -> Result<()> {
+        self.edit_topic(topic_id, |topic| {
+            let index = topic
+                .tasks
+                .iter()
+                .position(|task| task.id == task_id)
+                .with_context(|| format!("unknown task: {task_id}"))?;
+            topic.tasks.remove(index);
+            Ok(())
+        })
+    }
+
     pub fn mark_topic_read(&self, topic_id: &str) -> Result<()> {
         self.edit_topic(topic_id, |topic| {
             topic.unread = 0;

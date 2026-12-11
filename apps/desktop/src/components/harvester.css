@@ -89,7 +89,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 14px;
+  padding: 10px 14px;
 }
 .harvest-source + .harvest-source {
   border-top: 1px solid var(--line);
@@ -149,44 +149,82 @@
   margin: 14px 0 6px;
 }
 .harvest-body .harvest-muted,
-.harvest-privacy p,
-.harvest-analyzing p {
+.harvest-privacy p {
   margin: 8px 0 0;
   color: var(--muted);
   font-size: 13px;
   line-height: 1.5;
 }
-.harvest-analyzing {
-  display: grid;
-  justify-items: center;
-  align-content: center;
-  min-height: min(310px, 45vh);
-  text-align: center;
+.harvest-filters {
+  margin-top: 20px;
 }
-.harvest-pulse {
-  display: grid;
-  place-items: center;
-  width: 62px;
-  height: 62px;
-  margin-bottom: 18px;
-  border-radius: 20px;
-  background: #322920;
-  color: #efb17e;
+.harvest-filters fieldset {
+  border: 0;
+  padding: 0;
+  margin: 12px 0 0;
+  min-width: 0;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .harvest-pulse {
-    animation: harvest-breathe 1.7s ease-in-out infinite alternate;
-  }
-  @keyframes harvest-breathe {
-    from {
-      opacity: 0.6;
-      transform: scale(0.96);
-    }
-    to {
-      opacity: 1;
-      transform: scale(1.04);
-    }
-  }
+.harvest-filters legend,
+.harvest-dates label {
+  margin-bottom: 5px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.harvest-pills,
+.harvest-dates {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.harvest-pills button,
+.harvest-pills .harvest-custom {
+  background: var(--canvas);
+  border: 1px solid #353539;
+  border-radius: 99px;
+  font-size: 12px;
+  padding: 4px 11px;
+  min-height: 28px;
+}
+.harvest-pills button:hover {
+  background: var(--hover);
+}
+.harvest-pills button[aria-pressed="true"],
+.harvest-custom:focus {
+  background: #35291f;
+  border-color: #8b613d;
+  color: #f3c499;
+}
+.harvest-pills .harvest-custom {
+  width: 76px;
+}
+.harvest-dates {
+  margin-top: 10px;
+  gap: 12px;
+}
+.harvest-dates label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.harvest-dates input {
+  font-size: 12px;
+  padding: 4px 8px;
+}
+.harvest-matches {
+  margin: 12px 0 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.harvest-matches strong {
+  color: var(--text);
+  font-weight: 500;
+}
+.harvest-matches button {
+  margin-left: 6px;
+  text-decoration: underline;
 }
 .harvest-summary {
   flex-wrap: wrap;
@@ -332,6 +370,16 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+@media (min-width: 600px) {
+  .harvest-filters legend {
+    float: left;
+    width: 98px;
+    margin: 5px 0 0;
+  }
+  .harvest-dates {
+    margin-left: 98px;
+  }
 }
 @media (max-width: 480px) {
   .harvest-card .harvest-card-body,

@@ -164,6 +164,39 @@ fn plugin_batch_tasks_and_read_state_are_persistent() -> Result<()> {
 }
 
 #[test]
+fn deleting_a_task_persists_only_the_requested_removal() -> Result<()> {
+    let dir = tempdir()?;
+    let vault = Vault::open(dir.path())?;
+    let note = vault.create_note("today", "Заметка", "Контрольная запись", "test")?;
+    let removed = vault.add_task("today", "Позвонить", "test")?;
+    let kept = vault.add_task("today", "Позвонить", "test")?;
+    let kept = vault.toggle_task("today", &kept.id)?;
+    let other = vault.add_task("home", "Купить чай", "test")?;
+    let metadata = dir.path().join(storage::topic_file("today")?);
+    let markdown = dir.path().join(storage::note_file("today", &note.id)?);
+    let original_metadata = fs::read_to_string(&metadata)?;
+    let original_note = fs::read(&markdown)?;
+    assert!(original_metadata.contains(&removed.id));
+    assert!(vault.delete_task("today", "missing").is_err());
+    assert!(vault.delete_task("today", &other.id).is_err());
+    assert_eq!(fs::read_to_string(&metadata)?, original_metadata);
+
+    vault.delete_task("today", &removed.id)?;
+    assert!(vault.delete_task("today", &removed.id).is_err());
+    let saved = fs::read_to_string(metadata)?;
+    assert!(!saved.contains(&removed.id));
+    assert!(saved.contains(&kept.id));
+    assert_eq!(fs::read(markdown)?, original_note);
+    assert_eq!(vault.search("Контрольная", None)?[0].note_id, note.id);
+    let snapshot = Vault::open(dir.path())?.snapshot()?;
+    let today = snapshot.topics.iter().find(|t| t.id == "today").unwrap();
+    let home = snapshot.topics.iter().find(|t| t.id == "home").unwrap();
+    assert_eq!(today.tasks, [kept]);
+    assert_eq!(home.tasks, [other]);
+    Ok(())
+}
+
+#[test]
 fn concurrent_writers_preserve_tasks_and_notes() -> Result<()> {
     let dir = tempdir()?;
     let root = dir.path();

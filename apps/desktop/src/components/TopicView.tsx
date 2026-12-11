@@ -9,7 +9,8 @@ import {
 } from "lucide-react";
 import { backend } from "../lib/backend";
 import { reservedTopicIds, type Note, type Topic } from "../lib/model";
-import { Modal, TopicIcon, when } from "./shared";
+import { IconButton, Modal, TopicIcon, when } from "./shared";
+import "./task-row.css";
 
 export type Act = (job: () => Promise<unknown>) => Promise<boolean>;
 function DeleteButton({
@@ -184,17 +185,25 @@ export function TopicView({
           </span>
         </div>
         {topic.tasks.map((t) => (
-          <button
-            key={t.id}
-            className={"task" + (t.done ? " done" : "")}
-            role="checkbox"
-            aria-checked={t.done}
-            disabled={busy}
-            onClick={() => act(() => backend.toggleTask(topic.id, t.id))}
-          >
-            <i>{t.done && <Check size={13} />}</i>
-            {t.text}
-          </button>
+          <div key={t.id} className="task-row">
+            <button
+              className={"task" + (t.done ? " done" : "")}
+              role="checkbox"
+              aria-checked={t.done}
+              disabled={busy}
+              onClick={() => act(() => backend.toggleTask(topic.id, t.id))}
+            >
+              <i>{t.done && <Check size={13} />}</i>
+              {t.text}
+            </button>
+            <IconButton
+              label="Удалить задачу"
+              disabled={busy}
+              onClick={() => void act(() => backend.deleteTask(topic.id, t.id))}
+            >
+              <Trash2 size={15} />
+            </IconButton>
+          </div>
         ))}
         {adding ? (
           <form

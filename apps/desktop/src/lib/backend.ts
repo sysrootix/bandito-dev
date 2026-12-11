@@ -1,7 +1,9 @@
+import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import {
   makeDemo,
   demoHarvestSources,
+  demoHarvestSelection,
   demoExtractMemories,
   demoApplyMemories,
   demoAsk,
@@ -31,6 +33,9 @@ import type {
   ApprovedHarvestItem,
   HarvestApplyResult,
   HarvestExtractResult,
+  HarvestCount,
+  HarvestFilters,
+  HarvestProgress,
   HarvestSourceInfo,
   CalendarEventItem,
   CalendarSource,
@@ -74,12 +79,40 @@ export const backend = {
       {},
       () => demoHarvestSources,
     ),
-  extractDeviceMemories: (sourceIds: string[], useAi: boolean) =>
-    call<HarvestExtractResult>(
-      "extract_device_memories",
-      { sourceIds, useAi },
-      () => demoExtractMemories(demo!, sourceIds),
+  countMatchingSessions: (sourceIds: string[], filters: HarvestFilters) =>
+    call<HarvestCount>(
+      "count_matching_sessions",
+      { sourceIds, ...filters },
+      () => {
+        const { selected, total } = demoHarvestSelection(sourceIds, filters);
+        return { matching: selected.length, total };
+      },
     ),
+  async extractDeviceMemories(
+    sourceIds: string[],
+    useAi: boolean,
+    filters: HarvestFilters,
+    onProgress: (progress: HarvestProgress) => void,
+  ) {
+    if (!isDesktop) return demoExtractMemories(demo!, sourceIds, filters);
+    const runId = crypto.randomUUID();
+    const unlisten = await listen<HarvestProgress>(
+      "harvest-progress",
+      ({ payload }) => {
+        if (payload.runId === runId) onProgress(payload);
+      },
+    );
+    try {
+      return await invoke<HarvestExtractResult>("extract_device_memories", {
+        sourceIds,
+        useAi,
+        ...filters,
+        runId,
+      });
+    } finally {
+      unlisten();
+    }
+  },
   applyHarvestedMemories: (items: ApprovedHarvestItem[]) =>
     call<HarvestApplyResult>("apply_harvested_memories", { items }, () =>
       demoApplyMemories(demo!, items),
@@ -241,6 +274,14 @@ export const backend = {
       if (!task) throw new Error("Задача не найдена");
       task.done = !task.done;
       return task;
+    }),
+  deleteTask: (topicId: string, taskId: string) =>
+    call<void>("delete_task", { topicId, taskId }, () => {
+      const item = topic(topicId);
+      const index = item.tasks.findIndex((task) => task.id === taskId);
+      if (index < 0) throw new Error("Задача не найдена");
+      item.tasks.splice(index, 1);
+      item.updated_at = now();
     }),
   markRead: (topicId: string) =>
     call<void>("mark_topic_read", { topicId }, () => {

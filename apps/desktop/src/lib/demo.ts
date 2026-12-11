@@ -4,6 +4,7 @@ import type {
   ApprovedHarvestItem,
   HarvestApplyResult,
   HarvestExtractResult,
+  HarvestFilters,
   HarvestSourceInfo,
   CalendarEventItem,
   CalendarSource,
@@ -726,7 +727,7 @@ export const demoHarvestSources: HarvestSourceInfo[] = [
     name: "Codex",
     sessionCount: 32,
     available: true,
-    hint: "Найдено 32 чата · возьмём 20 свежих",
+    hint: "Найдено 32 чата",
   },
   {
     id: "claude",
@@ -744,9 +745,32 @@ export const demoHarvestSources: HarvestSourceInfo[] = [
   },
 ];
 
+// The preview has one fictional session per source every two days.
+export function demoHarvestSelection(ids: string[], filters: HarvestFilters) {
+  const files = demoHarvestSources
+    .filter((source) => ids.includes(source.id))
+    .flatMap((source) =>
+      Array.from({ length: source.sessionCount }, (_, index) => {
+        const day = new Date();
+        day.setDate(day.getDate() - index * 2);
+        return { source: source.id, date: dateKey(day), index };
+      }),
+    );
+  const selected = files
+    .filter(
+      ({ date }) =>
+        (!filters.dateFrom || date >= filters.dateFrom) &&
+        (!filters.dateTo || date <= filters.dateTo),
+    )
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .slice(0, filters.maxSessions ?? files.length);
+  return { selected, total: files.length };
+}
+
 export function demoExtractMemories(
   vault: VaultSnapshot,
   ids: string[],
+  filters: HarvestFilters,
 ): HarvestExtractResult {
   const samples = [
     [
@@ -754,47 +778,50 @@ export function demoExtractMemories(
       "Сайт мастерской",
       "Для сайта мастерской готовлю каталог работ. У каждой работы будут фото, размеры и история создания.",
       "Мои проекты",
-      "Codex · 5 чатов",
+      "Codex",
     ],
     [
       "codex",
       "Как показывать макеты",
       "Мне удобнее сравнивать два варианта на одном примере. После выбора хочу увидеть работающий экран.",
       "Предпочтения",
-      "Codex · 3 чата",
+      "Codex",
     ],
     [
       "claude",
       "Мой рабочий ритм",
       "Утром выделяю час на работу над личным проектом. Обсуждения с командой планирую после обеда.",
       "О себе",
-      "Claude Code · 2 чата",
+      "Claude Code",
     ],
     [
       "claude",
       "Подготовить фотографии",
       "Для каталога нужно выбрать шесть фотографий изделий и подписать материал каждой работы.",
       "Текущие задачи",
-      "Claude Code · 4 чата",
+      "Claude Code",
     ],
     [
       "granola",
       "Согласовать дату выставки",
       "На встрече договорились уточнить свободные даты у площадки. После ответа можно готовить приглашения.",
       "Текущие задачи",
-      "Granola · 1 заметка",
+      "Granola",
     ],
     [
       "granola",
       "Формат итогов встреч",
       "В конце встречи фиксируем решение, ответственного и срок. Итоги храним одной короткой записью.",
       "Вся моя память",
-      "Granola · 2 заметки",
+      "Granola",
     ],
   ];
+  const { selected } = demoHarvestSelection(ids, filters);
   return {
     candidates: samples
-      .filter(([source]) => ids.includes(source))
+      .filter(([source], i) =>
+        selected.some((s) => s.source === source && s.index % 2 === i % 2),
+      )
       .map(([, title, body, suggestedTopicTitle, sourceLabel]) => ({
         id: "demo-" + title,
         title,
@@ -809,12 +836,7 @@ export function demoExtractMemories(
       })),
     usedAi: false,
     providerLabel: "Демо",
-    scannedSessions: demoHarvestSources
-      .filter((s) => ids.includes(s.id))
-      .reduce(
-        (count, s) => count + (s.id === "codex" ? 20 : s.sessionCount),
-        0,
-      ),
+    scannedSessions: selected.length,
     warning: "В веб-версии показан пример разбора вымышленных чатов.",
   };
 }

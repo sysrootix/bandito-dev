@@ -4,7 +4,72 @@ mod synthesis;
 use crate::{with_services, Result, Shared};
 use bandito_core::{model::VaultSnapshot, Vault};
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
+
+#[derive(Default, Serialize)]
+pub(super) struct HarvestCounts {
+    matching: usize,
+    total: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Stage {
+    Reading,
+    Redacting,
+    Synthesizing,
+    Done,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Progress<'a> {
+    run_id: Option<&'a str>,
+    stage: Stage,
+    processed: usize,
+    total: usize,
+    label: &'static str,
+}
+
+fn harvest(
+    home: &std::path::Path,
+    files: &[sources::SessionFile],
+    topics: &[(String, String)],
+    contexts: &[ProviderContext],
+    use_ai: bool,
+    run_id: Option<&str>,
+    mut emit: impl FnMut(Progress<'_>),
+) -> HarvestExtractResult {
+    let total = files.len();
+    // Keep the webview responsive during fast scans while always announcing
+    // stage boundaries and the final count, including unreadable files.
+    let stride = total.div_ceil(100).max(1);
+    let mut progress = |stage, processed| {
+        let label = match stage {
+            Stage::Reading => "Читаем переписки и встречи",
+            Stage::Redacting => "Проверяем выдержки на ключи и пароли",
+            Stage::Synthesizing => "Готовим карточки",
+            Stage::Done => "Карточки готовы",
+        };
+        if stage != Stage::Reading && stage != Stage::Redacting
+            || processed == total
+            || processed % stride == 0
+        {
+            emit(Progress {
+                run_id,
+                stage,
+                processed,
+                total,
+                label,
+            });
+        }
+    };
+    progress(Stage::Reading, 0);
+    let sessions = sources::read_sessions(home, files, |done| progress(Stage::Reading, done));
+    let result = synthesis::extract(&sessions, topics, contexts, use_ai, &mut progress);
+    progress(Stage::Done, result.scanned_sessions);
+    result
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -103,12 +168,33 @@ pub(super) async fn scan_device_memories() -> Result<Vec<HarvestSourceInfo>> {
 }
 
 #[tauri::command]
+pub(super) async fn count_matching_sessions(
+    source_ids: Vec<String>,
+    max_sessions: Option<usize>,
+    date_from: Option<String>,
+    date_to: Option<String>,
+) -> Result<HarvestCounts> {
+    let home = dirs::home_dir().ok_or("Не удалось найти домашнюю папку.")?;
+    let filter = sources::Filter::new(max_sessions, date_from.as_deref(), date_to.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || sources::counts(&home, &source_ids, &filter))
+        .await
+        .map_err(|_| "Не удалось подсчитать выбранные файлы.".into())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)] // Tauri exposes each flat argument to the webview.
 pub(super) async fn extract_device_memories(
+    app_handle: AppHandle,
     state: State<'_, Shared>,
     source_ids: Vec<String>,
     use_ai: bool,
+    max_sessions: Option<usize>,
+    date_from: Option<String>,
+    date_to: Option<String>,
+    run_id: Option<String>,
 ) -> Result<HarvestExtractResult> {
     let home = dirs::home_dir().ok_or("Не удалось найти домашнюю папку.")?;
+    let filter = sources::Filter::new(max_sessions, date_from.as_deref(), date_to.as_deref())?;
     let vault_context = with_services(state, move |s| {
         let snapshot = s
             .vault
@@ -132,9 +218,18 @@ pub(super) async fn extract_device_memories(
     let (topics, contexts) = vault_context.unwrap_or_default();
     // Release the service lock before disk scanning and CLI timeouts.
     tauri::async_runtime::spawn_blocking(move || {
-        let sessions = sources::read_sessions(&home, &source_ids);
-        let mut result =
-            synthesis::extract(&sessions, &topics, &contexts, use_ai && !vault_unavailable);
+        let files = sources::files(&home, &source_ids, &filter);
+        let mut result = harvest(
+            &home,
+            &files,
+            &topics,
+            &contexts,
+            use_ai && !vault_unavailable,
+            run_id.as_deref(),
+            |progress| {
+                let _ = app_handle.emit("harvest-progress", progress);
+            },
+        );
         if vault_unavailable {
             result.warning =
                 Some("Не удалось прочитать темы памяти. Карточки подготовлены на этом Mac.".into());
@@ -297,8 +392,8 @@ mod tests {
                 .session_count,
             1
         );
-        let sessions = sources::read_sessions(home.path(), &["claude".into()]);
-        let preview = synthesis::extract(&sessions, &[], &[], false);
+        let files = sources::files(home.path(), &["claude".into()], &sources::Filter::default());
+        let preview = harvest(home.path(), &files, &[], &[], false, None, |_| {});
         assert_eq!(preview.scanned_sessions, 1);
         assert!(!preview.used_ai);
         assert!(!serde_json::to_string(&preview)
@@ -318,6 +413,64 @@ mod tests {
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].title, "Встреча редакторов");
         assert_eq!(notes[0].body, "В пятницу обсудить план выпуска.");
+    }
+
+    #[test]
+    fn reports_actual_work_across_1400_files_even_when_one_disappears() {
+        use std::{fs, time::Instant};
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join(".claude/projects/sample");
+        fs::create_dir_all(&dir).unwrap();
+        for i in 0..1400 {
+            let json = serde_json::json!({"type":"user","cwd":"/demo/sample","message":{"content":format!("Вариант плана встречи {i}.") }});
+            fs::write(dir.join(format!("{i}.jsonl")), json.to_string()).unwrap();
+        }
+        let start = Instant::now();
+        let ids = ["claude".into()];
+        for cap in [25, 50, 100, 500, 1400] {
+            let filter = sources::Filter::new(Some(cap), None, None).unwrap();
+            let count = sources::counts(temp.path(), &ids, &filter);
+            assert_eq!((count.matching, count.total), (cap, 1400));
+        }
+        let files = sources::files(temp.path(), &ids, &sources::Filter::default());
+        assert_eq!(files.len(), 1400);
+        fs::remove_file(dir.join("639.jsonl")).unwrap();
+        let mut events = Vec::new();
+        let preview = harvest(
+            temp.path(),
+            &files,
+            &[],
+            &[],
+            false,
+            Some("test-run"),
+            |p| {
+                assert_eq!(p.total, 1400);
+                assert_eq!(p.run_id, Some("test-run"));
+                assert!(!p.label.is_empty());
+                events.push((p.stage, p.processed));
+            },
+        );
+        assert_eq!(preview.scanned_sessions, 1399);
+        assert_eq!(preview.candidates.len(), 1);
+        assert!(preview.candidates[0].source_label.contains("1399"));
+        assert_eq!(events.first(), Some(&(Stage::Reading, 0)));
+        assert!(events.contains(&(Stage::Redacting, 0)));
+        assert!(events.contains(&(Stage::Synthesizing, 1399)));
+        assert_eq!(events.last(), Some(&(Stage::Done, 1399)));
+        assert!(events.len() < 220);
+        assert!(events.iter().all(|e| e.1 <= 1399));
+        for stage in [Stage::Reading, Stage::Redacting] {
+            let counts: Vec<_> = events
+                .iter()
+                .filter(|e| e.0 == stage)
+                .map(|e| e.1)
+                .collect();
+            assert!(counts.len() > 2 && counts.windows(2).all(|w| w[0] < w[1]));
+        }
+        eprintln!(
+            "1400 synthetic files, five counts and local extraction: {:?}",
+            start.elapsed()
+        );
     }
 
     #[test]

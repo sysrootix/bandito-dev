@@ -31,6 +31,7 @@ import {
 import artwork from "../assets/auth-artwork.jpg";
 import { APP_NAME, DEFAULT_CLOUD_SERVER } from "../config/brand";
 import { backend, isDesktop } from "../lib/backend";
+import { getSoundPack, playSound, setSoundPack } from "../lib/sound";
 import type { CloudSessionStatus } from "../lib/model";
 import { errorMessage, Mark, Modal } from "./shared";
 import "./auth.css";
@@ -83,6 +84,13 @@ export function AccountDevices({
     </div>
   );
 }
+
+const soundPacks = [
+  ["soft", "Мягкий"],
+  ["mechanical", "Механика"],
+  ["glass", "Стекло"],
+  ["off", "Выкл"],
+] as const;
 
 const presets = [
   { name: "Янтарный енот", src: mascot },
@@ -248,6 +256,25 @@ export function AccountButton({
                 {message}
               </p>
             )}
+            <fieldset className="profile-sound" data-sound-preview>
+              <legend>Звук интерфейса</legend>
+              <div className="profile-sound-options">
+                {soundPacks.map(([pack, label]) => (
+                  <label key={pack}>
+                    <input
+                      name="interface-sound"
+                      type="radio"
+                      defaultChecked={getSoundPack() === pack}
+                      onClick={() => {
+                        setSoundPack(pack);
+                        playSound();
+                      }}
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
             <AccountDevices devices={session.devices} />
             <div className="profile-actions">
               <button

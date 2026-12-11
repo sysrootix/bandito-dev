@@ -177,6 +177,16 @@ async fn toggle_task(
 }
 
 #[tauri::command]
+async fn delete_task(state: State<'_, Shared>, topic_id: String, task_id: String) -> Result<()> {
+    with_services(state, move |s| {
+        s.vault
+            .delete_task(&topic_id, &task_id)
+            .map_err(|_| "Не удалось удалить задачу".into())
+    })
+    .await
+}
+
+#[tauri::command]
 async fn mark_topic_read(state: State<'_, Shared>, topic_id: String) -> Result<()> {
     with_services(state, move |s| {
         s.vault
@@ -412,10 +422,12 @@ pub fn run() {
             update_note,
             add_task,
             toggle_task,
+            delete_task,
             mark_topic_read,
             search_memory,
             ai::ask_ai_memory,
             harvest::scan_device_memories,
+            harvest::count_matching_sessions,
             harvest::extract_device_memories,
             harvest::apply_harvested_memories,
             speech::start_dictation,

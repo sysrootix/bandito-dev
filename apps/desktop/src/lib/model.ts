@@ -201,6 +201,25 @@ export interface HarvestSourceInfo {
   hint: string;
 }
 
+export interface HarvestFilters {
+  maxSessions: number | null;
+  dateFrom: string | null;
+  dateTo: string | null;
+}
+
+export interface HarvestCount {
+  matching: number;
+  total: number;
+}
+
+export interface HarvestProgress {
+  runId: string;
+  stage: "reading" | "redacting" | "synthesizing" | "done";
+  processed: number;
+  total: number;
+  label: string;
+}
+
 export interface HarvestCandidate {
   id: string;
   title: string;
