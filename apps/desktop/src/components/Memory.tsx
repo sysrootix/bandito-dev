@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { backend, isDesktop } from "../lib/backend";
 import { APP_NAME } from "../config/brand";
+import { useI18n } from "../lib/i18n";
 import {
   scopedTopicIds,
   type ChatProvider,
@@ -41,9 +42,9 @@ import "./memory-hub.css";
 
 export type MemoryTab = "overview" | "notes" | "chat";
 const tabs = [
-  { id: "overview", label: "Обзор", icon: Layers3 },
-  { id: "notes", label: "Все заметки", icon: BookOpen },
-  { id: "chat", label: "Диалог", icon: MessageCircle },
+  { id: "overview", labelKey: "memory.tabOverview", icon: Layers3 },
+  { id: "notes", labelKey: "memory.tabNotes", icon: BookOpen },
+  { id: "chat", labelKey: "memory.tabChat", icon: MessageCircle },
 ] as const;
 
 interface MemoryProps {
@@ -109,6 +110,7 @@ export function Memory({
   newRequest,
   calendarRevision,
 }: MemoryProps) {
+  const { locale, t } = useI18n();
   const entries = useMemo(
     () =>
       topics
@@ -298,10 +300,10 @@ export function Memory({
     setBusy(true);
     const generation = draftGeneration.current;
     const label = {
-      codex: "Codex ищет в памяти и думает…",
-      claude: "Claude думает…",
-      gemini: "Gemini думает…",
-      local: "Ищу в вашей памяти…",
+      codex: t("memory.thinkingCodex"),
+      claude: t("memory.thinkingClaude"),
+      gemini: t("memory.thinkingGemini"),
+      local: t("memory.thinkingLocal"),
     }[provider.id];
     const createdAt = new Date().toISOString();
     if (!saving) {
@@ -323,12 +325,11 @@ export function Memory({
           target,
           title,
           body,
-          attachment?.name || "Вручную",
+          attachment?.name || t("memory.manualSource"),
         );
-        const answer =
-          "Запись сохранена в теме «" +
-          (topics.find((t) => t.id === target)?.title || "") +
-          "».";
+        const answer = t("memory.savedToTopic", {
+          topic: topics.find((item) => item.id === target)?.title || "",
+        });
         // Saving succeeded even if refreshing the local snapshot fails.
         await reload().catch((cause) => report(errorMessage(cause)));
         exchange = {
@@ -338,7 +339,7 @@ export function Memory({
           answer,
           sources: [{ id: target, title: note.title, note: note.id }],
           author: APP_NAME,
-          step: "Добавил заметку в выбранную тему.",
+          step: t("memory.savedStep"),
         };
         if (tab === "overview") report(answer);
       } else {
@@ -356,10 +357,8 @@ export function Memory({
             sources: result.sources,
             author: result.providerLabel,
             step: result.usedAi
-              ? "Ответ подготовил " +
-                result.providerLabel +
-                " по доступным темам."
-              : "Ответ получен с помощью локального поиска.",
+              ? t("memory.answeredByAi", { provider: result.providerLabel })
+              : t("memory.answeredLocally"),
           };
         } catch (cause) {
           exchange = {
@@ -369,7 +368,7 @@ export function Memory({
             answer: errorMessage(cause),
             sources: [],
             author: APP_NAME,
-            step: "Не удалось получить ответ.",
+            step: t("memory.answerErrorStep"),
           };
         }
       }
@@ -409,7 +408,7 @@ export function Memory({
       isDesktop &&
       /permission|authoriz|denied|разрешени|доступ|запрещ/i.test(message)
     ) {
-      return `Разрешите ${APP_NAME} доступ к микрофону и распознаванию речи в «Системные настройки → Конфиденциальность и безопасность».`;
+      return t("memory.voicePermissionError", { app: APP_NAME });
     }
     return message;
   }
@@ -427,7 +426,7 @@ export function Memory({
         setDraft((old) => [old.trimEnd(), text].filter(Boolean).join(" "));
       if (result.error) report(voiceError(result.error));
       else if (!text && visible.current)
-        report("Речь не распознана. Попробуйте продиктовать ещё раз.");
+        report(t("memory.voiceNotRecognized"));
     } catch (error) {
       if (mounted.current && dictationDraft.current === draftGeneration.current)
         report(voiceError(error));
@@ -453,14 +452,14 @@ export function Memory({
         return;
       }
       if (mounted.current)
-        report(voiceError(result.message || "Не удалось включить микрофон."));
+        report(voiceError(result.message || t("memory.voiceStartError")));
     } catch (error) {
       if (mounted.current && dictationDraft.current === draftGeneration.current)
         report(voiceError(error));
     }
     if (mounted.current) changeVoice("idle");
   }
-  const needle = draft.trim().toLocaleLowerCase("ru");
+  const needle = draft.trim().toLocaleLowerCase(locale);
   const liveResults = useMemo(() => {
     if (tab !== "overview" || mode !== "ask" || dismissed || needle.length < 2)
       return [];
@@ -469,11 +468,11 @@ export function Memory({
         ({ topic, note }) =>
           visibleTopicIds.has(topic.id) &&
           [note.title, note.body, topic.title].some((text) =>
-            text.toLocaleLowerCase("ru").includes(needle),
+            text.toLocaleLowerCase(locale).includes(needle),
           ),
       )
       .slice(0, 5);
-  }, [entries, needle, tab, mode, dismissed, visibleTopicIds]);
+  }, [entries, needle, tab, mode, dismissed, visibleTopicIds, locale]);
   function write() {
     setMode("save");
     setDismissed(true);
@@ -506,7 +505,10 @@ export function Memory({
           <div className="attachment">
             <Paperclip size={13} />
             {attachment.name}
-            <IconButton label="Убрать файл" onClick={() => setAttachment(null)}>
+            <IconButton
+              label={t("memory.removeFile")}
+              onClick={() => setAttachment(null)}
+            >
               <X size={12} />
             </IconButton>
           </div>
@@ -521,23 +523,27 @@ export function Memory({
             <Mic size={14} />
             <span role="status">
               {voice === "starting"
-                ? "Включаю микрофон…"
+                ? t("memory.voiceStarting")
                 : voice === "stopping"
-                  ? "Распознаю речь…"
-                  : "Слушаю… нажмите ещё раз, чтобы остановить"}
+                  ? t("memory.voiceStopping")
+                  : t("memory.voiceListening")}
             </span>
           </button>
         )}
         <textarea
           ref={input}
           rows={2}
-          aria-label={mode === "ask" ? "Вопрос к памяти" : "Новая мысль"}
+          aria-label={
+            mode === "ask"
+              ? t("memory.composerAskAria")
+              : t("memory.composerSaveAria")
+          }
           placeholder={
             mode === "save"
-              ? "Что хотите запомнить?"
+              ? t("memory.composerPlaceholderSave")
               : tab === "overview"
-                ? "Спросите у памяти, найдите заметку или запишите мысль…"
-                : "Спросите у памяти…"
+                ? t("memory.composerPlaceholderOverview")
+                : t("memory.composerPlaceholderChat")
           }
           value={draft}
           onChange={(event) => {
@@ -557,7 +563,11 @@ export function Memory({
           }}
         />
         <div className="composer-tools">
-          <div className="mh-modes" role="group" aria-label="Действие">
+          <div
+            className="mh-modes"
+            role="group"
+            aria-label={t("memory.modeGroupAria")}
+          >
             <button
               type="button"
               aria-pressed={mode === "ask"}
@@ -568,7 +578,7 @@ export function Memory({
               }}
             >
               <MessageCircle size={13} />
-              Вопрос
+              {t("memory.modeAsk")}
             </button>
             <button
               type="button"
@@ -579,11 +589,15 @@ export function Memory({
               }}
             >
               <NotebookPen size={13} />
-              Записать мысль
+              {t("memory.modeSave")}
             </button>
           </div>
           <SelectDropdown
-            label={mode === "ask" ? "Область вопроса" : "Тема для записи"}
+            label={
+              mode === "ask"
+                ? t("memory.scopeAskLabel")
+                : t("memory.scopeSaveLabel")
+            }
             value={mode === "ask" ? askScope : target}
             className="mh-scope"
             onChange={mode === "ask" ? setScope : setTarget}
@@ -592,7 +606,7 @@ export function Memory({
                 ? [
                     {
                       value: "",
-                      label: "Вся память",
+                      label: t("memory.scopeAllMemory"),
                       icon: <Layers3 size={13} />,
                     },
                     ...allowedTopics.map((topic) => ({
@@ -608,18 +622,22 @@ export function Memory({
                   }))
             }
             disabled={mode === "save" && !topics.length}
-            placeholder="Нет тем"
+            placeholder={t("memory.noTopics")}
           />
           <span className="mh-tool-spacer" />
           <IconButton
-            label="Прикрепить текстовый файл"
+            label={t("memory.attachFile")}
             disabled={locked}
             onClick={() => file.current?.click()}
           >
             <Paperclip size={16} />
           </IconButton>
           <IconButton
-            label={voice === "listening" ? "Остановить диктовку" : "Диктовать"}
+            label={
+              voice === "listening"
+                ? t("memory.dictateStop")
+                : t("memory.dictateStart")
+            }
             active={voice === "listening"}
             disabled={locked || voice === "starting" || voice === "stopping"}
             onClick={dictate}
@@ -639,7 +657,7 @@ export function Memory({
                 !/\.(txt|md|csv)$/i.test(item.name) ||
                 item.size > 1024 * 1024
               ) {
-                report("Выберите текстовый файл до 1 МБ (.txt, .md, .csv).");
+                report(t("memory.attachInvalid"));
                 return;
               }
               const generation = draftGeneration.current;
@@ -651,15 +669,15 @@ export function Memory({
                 setMode("save");
                 input.current?.focus();
               } catch {
-                report("Не удалось прочитать файл.");
+                report(t("memory.attachReadError"));
               }
             }}
           />
           <button
             type="button"
             className="send"
-            aria-label="Отправить"
-            title="Отправить · Enter"
+            aria-label={t("common.send")}
+            title={t("common.sendShortcut")}
             disabled={
               locked ||
               voice !== "idle" ||
@@ -676,11 +694,14 @@ export function Memory({
         mode === "ask" &&
         !dismissed &&
         needle.length >= 2 && (
-          <section className="mh-live" aria-label="Живой поиск">
+          <section
+            className="mh-live"
+            aria-label={t("memory.liveSearchAria")}
+          >
             <div className="mh-panel-head">
-              <h3>Найдено в памяти</h3>
+              <h3>{t("memory.liveSearchTitle")}</h3>
               <IconButton
-                label="Закрыть результаты"
+                label={t("memory.liveSearchClose")}
                 onClick={() => setDismissed(true)}
               >
                 <X size={13} />
@@ -697,24 +718,26 @@ export function Memory({
               />
             ))}
             {!liveResults.length && (
-              <p className="mh-status">
-                Совпадений нет. Нажмите Enter, чтобы задать вопрос.
-              </p>
+              <p className="mh-status">{t("memory.liveSearchEmpty")}</p>
             )}
           </section>
         )}
       {tab === "chat" && (
         <small className="mh-composer-hint">
           <Sparkles size={11} />
-          {mode === "ask" ? provider.name : "Запись в память"}
+          {mode === "ask" ? provider.name : t("memory.composerHintSave")}
         </small>
       )}
     </div>
   );
   return (
     <div className="memory mh-hub">
-      <nav role="tablist" aria-label="Память" className="mh-tabs">
-        {tabs.map(({ id, label, icon: Icon }, index) => (
+      <nav
+        role="tablist"
+        aria-label={t("memory.tabsLabel")}
+        className="mh-tabs"
+      >
+        {tabs.map(({ id, labelKey, icon: Icon }, index) => (
           <button
             key={id}
             type="button"
@@ -729,7 +752,7 @@ export function Memory({
             }}
           >
             <Icon size={15} />
-            {label}
+            {t(labelKey)}
           </button>
         ))}
       </nav>
@@ -755,7 +778,7 @@ export function Memory({
             github={openGithub}
             githubRepo={githubRepo}
             clearSamples={async () => {
-              if (await clearSamples()) report("Примеры очищены");
+              if (await clearSamples()) report(t("memory.samplesCleared"));
             }}
             showConnections={showConnections}
             showGuide={showGuide}
