@@ -889,7 +889,7 @@ mod tests {
     }
 
     #[test]
-    fn cloud_payload_limit_is_64_mib() {
-        assert_eq!(bandito_cloud::MAX_PAYLOAD_BYTES, 64 * 1024 * 1024);
+    fn cloud_payload_limit_is_256_mib() {
+        assert_eq!(bandito_cloud::MAX_PAYLOAD_BYTES, 256 * 1024 * 1024);
     }
 }

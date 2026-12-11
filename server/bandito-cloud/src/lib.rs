@@ -21,9 +21,9 @@ use std::{fmt::Display, path::Path, sync::Arc};
 use tokio::sync::Semaphore;
 use tower_http::{cors::CorsLayer, set_header::SetResponseHeaderLayer, trace::TraceLayer};
 
-pub const MAX_PAYLOAD_BYTES: usize = 64 * 1024 * 1024;
-// A single byte in a JSON string can occupy up to six bytes on the wire (Unicode escape).
-const MAX_PUSH_BODY: usize = 6 * MAX_PAYLOAD_BYTES + 1024 * 1024;
+pub const MAX_PAYLOAD_BYTES: usize = 256 * 1024 * 1024;
+// Allow generous JSON-escape headroom for large UTF-8 snapshots.
+const MAX_PUSH_BODY: usize = 2 * MAX_PAYLOAD_BYTES + 4 * 1024 * 1024;
 
 #[derive(Clone)]
 struct App {

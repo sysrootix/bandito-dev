@@ -1,4 +1,5 @@
 import { AutoHarvestSettings } from "./AutoHarvestSettings";
+import { LanguageSelector } from "./LanguageSelector";
 import { SelectDropdown } from "./SelectDropdown";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -235,6 +236,7 @@ export function SettingsView({
           {tab === "profile" && profile}
           {tab === "appearance" && (
             <>
+              <LanguageSelector variant="card" />
               <div className="settings-card">
                 <SoundPackSelector label="Звук нажатия" />
                 <TypingSoundSettings />
