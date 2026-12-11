@@ -20,6 +20,8 @@ use tauri::{Emitter, Manager};
 // Changing parsing semantics requires a new index filename.
 const INDEX: &str = "sessions-v4.json";
 const DOCK: &str = "dock-v5.json";
+const LIVE_QUOTAS: &str = "live-quotas.json";
+const LIVE_STALE_GRACE_SECS: i64 = 24 * 3600;
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum Source {
     Codex,
@@ -85,11 +87,78 @@ struct DockSnapshot {
     agents: Vec<AgentUsageSummary>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct PersistedLiveQuotas {
+    #[serde(default)]
+    codex: Option<QuotaSnapshot>,
+    #[serde(default)]
+    claude: Option<QuotaSnapshot>,
+    #[serde(default)]
+    gemini: Option<QuotaSnapshot>,
+}
+
+fn is_fresh_live_snapshot(snapshot: &QuotaSnapshot, now: i64) -> bool {
+    [&snapshot.primary, &snapshot.secondary]
+        .into_iter()
+        .flatten()
+        .any(|w| {
+            w.resets_at
+                .is_none_or(|ts| now.saturating_sub(ts) <= LIVE_STALE_GRACE_SECS)
+        })
+}
+
+impl PersistedLiveQuotas {
+    fn load(dir: &Path, now: i64) -> Self {
+        let mut loaded = read_json::<Self>(&dir.join(LIVE_QUOTAS)).unwrap_or_default();
+        loaded.prune_stale(now);
+        loaded
+    }
+
+    fn prune_stale(&mut self, now: i64) {
+        for slot in [&mut self.codex, &mut self.claude, &mut self.gemini] {
+            if slot
+                .as_ref()
+                .is_some_and(|s| !is_fresh_live_snapshot(s, now))
+            {
+                *slot = None;
+            }
+        }
+    }
+
+    fn merge(
+        &mut self,
+        codex: Option<QuotaSnapshot>,
+        claude: Option<QuotaSnapshot>,
+        gemini: Option<QuotaSnapshot>,
+        now: i64,
+    ) -> bool {
+        let mut dirty = false;
+        for (slot, fresh) in [
+            (&mut self.codex, codex),
+            (&mut self.claude, claude),
+            (&mut self.gemini, gemini),
+        ] {
+            if let Some(snapshot) = fresh {
+                *slot = Some(snapshot);
+                dirty = true;
+            } else if slot
+                .as_ref()
+                .is_some_and(|s| !is_fresh_live_snapshot(s, now))
+            {
+                *slot = None;
+                dirty = true;
+            }
+        }
+        dirty
+    }
+}
+
 pub(crate) struct Service {
     home: PathBuf,
     dir: PathBuf,
     index: Mutex<Index>,
     dock: Mutex<Vec<AgentUsageSummary>>,
+    persisted_live: Mutex<PersistedLiveQuotas>,
     live_codex: codex_live::LiveQuota,
     live_claude: claude_live::LiveQuota,
     live_gemini: gemini_live::LiveQuota,
@@ -332,16 +401,27 @@ fn initial_dock(home: &Path) -> Vec<AgentUsageSummary> {
 
 impl Service {
     fn new(home: PathBuf, dir: PathBuf) -> Self {
-        let saved = read_json::<DockSnapshot>(&dir.join(DOCK))
-            .filter(|s| s.date == Local::now().date_naive());
-        let dock = saved
+        let now = Local::now();
+        let persisted = PersistedLiveQuotas::load(&dir, now.timestamp());
+        let saved =
+            read_json::<DockSnapshot>(&dir.join(DOCK)).filter(|s| s.date == now.date_naive());
+        let mut dock = saved
             .map(|s| s.agents)
             .unwrap_or_else(|| initial_dock(&home));
+        Self::apply_live_quotas(
+            &mut dock,
+            None,
+            persisted.codex.as_ref(),
+            persisted.claude.as_ref(),
+            persisted.gemini.as_ref(),
+            now.timestamp(),
+        );
         Self {
             home,
             dir,
             index: Mutex::default(),
             dock: Mutex::new(dock),
+            persisted_live: Mutex::new(persisted),
             live_codex: codex_live::LiveQuota::default(),
             live_claude: claude_live::LiveQuota::default(),
             live_gemini: gemini_live::LiveQuota::default(),
@@ -349,14 +429,38 @@ impl Service {
         }
     }
 
-    fn fetch_live_quotas(
+    fn cached_live_quotas(&self, now: i64) -> PersistedLiveQuotas {
+        let mut guard = self
+            .persisted_live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.prune_stale(now);
+        guard.clone()
+    }
+
+    fn record_live_quotas(
         &self,
-    ) -> (
-        Option<QuotaSnapshot>,
-        Option<QuotaSnapshot>,
-        Option<QuotaSnapshot>,
-    ) {
-        std::thread::scope(|s| {
+        codex: Option<QuotaSnapshot>,
+        claude: Option<QuotaSnapshot>,
+        gemini: Option<QuotaSnapshot>,
+        now: i64,
+    ) -> PersistedLiveQuotas {
+        let (merged, dirty) = {
+            let mut guard = self
+                .persisted_live
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let dirty = guard.merge(codex, claude, gemini, now);
+            (guard.clone(), dirty)
+        };
+        if dirty {
+            let _ = write_json(&self.dir, LIVE_QUOTAS, &merged);
+        }
+        merged
+    }
+
+    fn fetch_live_quotas(&self) -> PersistedLiveQuotas {
+        let (codex, claude, gemini) = std::thread::scope(|s| {
             let codex = s.spawn(|| self.live_codex.get(&self.home));
             let claude = s.spawn(|| self.live_claude.get(&self.home));
             let gemini = s.spawn(|| self.live_gemini.get(&self.home));
@@ -365,7 +469,8 @@ impl Service {
                 claude.join().ok().flatten(),
                 gemini.join().ok().flatten(),
             )
-        })
+        });
+        self.record_live_quotas(codex, claude, gemini, Local::now().timestamp())
     }
 
     fn apply_live_quotas(
@@ -432,27 +537,44 @@ impl Service {
             },
         );
         drop(index);
-        // Persist only aggregates from local logs. Live results follow the current credentials.
-        let (codex, claude, gemini) = self.fetch_live_quotas();
+        // Persist only aggregates from local logs. Live quotas persist separately in live-quotas.json.
+        let live = self.fetch_live_quotas();
         let timestamp = Local::now().timestamp();
         Self::apply_live_quotas(
             &mut result.monthly_agents,
             None,
-            codex.as_ref(),
-            claude.as_ref(),
-            gemini.as_ref(),
+            live.codex.as_ref(),
+            live.claude.as_ref(),
+            live.gemini.as_ref(),
             timestamp,
         );
         Self::apply_live_quotas(
             &mut result.agents,
             agent,
-            codex.as_ref(),
-            claude.as_ref(),
-            gemini.as_ref(),
+            live.codex.as_ref(),
+            live.claude.as_ref(),
+            live.gemini.as_ref(),
             timestamp,
         );
         let _ = app.emit("usage-updated", &result.monthly_agents);
         Ok(result)
+    }
+
+    fn refresh_live_only(&self, app: &tauri::AppHandle) {
+        let mut agents = self.snapshot();
+        for agent in &mut agents {
+            agent.pending = false;
+        }
+        let live = self.fetch_live_quotas();
+        Self::apply_live_quotas(
+            &mut agents,
+            None,
+            live.codex.as_ref(),
+            live.claude.as_ref(),
+            live.gemini.as_ref(),
+            Local::now().timestamp(),
+        );
+        let _ = app.emit("usage-updated", &agents);
     }
 }
 
@@ -471,17 +593,26 @@ pub(super) fn service(app: &tauri::AppHandle) -> Result<Arc<Service>, String> {
 pub(super) fn dock(app: tauri::AppHandle) -> Result<Vec<AgentUsageSummary>, String> {
     use std::sync::atomic::Ordering;
     let svc = service(&app)?;
+    let now = Local::now().timestamp();
     let mut current = svc.snapshot();
-    let (codex, claude, gemini) = svc.fetch_live_quotas();
+    let cached = svc.cached_live_quotas(now);
     Service::apply_live_quotas(
         &mut current,
         None,
-        codex.as_ref(),
-        claude.as_ref(),
-        gemini.as_ref(),
-        Local::now().timestamp(),
+        cached.codex.as_ref(),
+        cached.claude.as_ref(),
+        cached.gemini.as_ref(),
+        now,
     );
-    if !svc.refreshing.swap(true, Ordering::AcqRel) {
+    let started_refresh = !svc.refreshing.swap(true, Ordering::AcqRel);
+    if started_refresh || svc.refreshing.load(Ordering::Acquire) {
+        for agent in &mut current {
+            if agent.quota.is_none() {
+                agent.pending = true;
+            }
+        }
+    }
+    if started_refresh {
         tauri::async_runtime::spawn_blocking(move || {
             let requested = Instant::now();
             let fresh = svc.index.lock().is_ok_and(|i| {
@@ -490,6 +621,8 @@ pub(super) fn dock(app: tauri::AppHandle) -> Result<Vec<AgentUsageSummary>, Stri
             });
             if !fresh {
                 let _ = svc.refresh_inner(&app, Some(30), None, requested);
+            } else {
+                svc.refresh_live_only(&app);
             }
             svc.refreshing.store(false, Ordering::Release);
         });
@@ -562,6 +695,73 @@ mod tests {
         assert_eq!(agents[0].id, "gemini");
         assert!(agents[0].pending);
         assert!(agents[0].quota.is_none());
+    }
+
+    #[test]
+    fn persisted_live_quotas_restore_on_startup_and_survive_transient_failures() {
+        use super::parser::QuotaWindow;
+
+        let home = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let now = Local::now().timestamp();
+
+        let fresh_snap = |used: f64| QuotaSnapshot {
+            timestamp: now * 1000,
+            primary: Some(QuotaWindow {
+                used_percent: used,
+                resets_at: Some(now + 3600),
+                window_minutes: Some(10080),
+            }),
+            secondary: None,
+        };
+        let stale_snap = QuotaSnapshot {
+            timestamp: (now - 100_000) * 1000,
+            primary: Some(QuotaWindow {
+                used_percent: 50.0,
+                resets_at: Some(now - LIVE_STALE_GRACE_SECS - 60),
+                window_minutes: Some(300),
+            }),
+            secondary: None,
+        };
+
+        let svc = Service::new(home.path().into(), cache.path().into());
+        let merged = svc.record_live_quotas(
+            Some(fresh_snap(20.0)),
+            Some(fresh_snap(40.0)),
+            Some(fresh_snap(65.0)),
+            now,
+        );
+        assert!(merged.codex.is_some());
+        assert!(merged.claude.is_some());
+        assert!(merged.gemini.is_some());
+        assert!(cache.path().join(LIVE_QUOTAS).is_file());
+
+        // Transient failure (None) keeps the last known good snapshots intact.
+        let after_failure = svc.record_live_quotas(None, None, None, now + 10);
+        assert_eq!(after_failure, merged);
+
+        // Fresh restart immediately populates dock with persisted live percentages.
+        let restarted = Service::new(home.path().into(), cache.path().into());
+        let dock = restarted.snapshot();
+        assert_eq!(dock.len(), 3);
+        let gemini = dock.iter().find(|a| a.id == "gemini").unwrap();
+        assert!((gemini.quota.as_ref().unwrap().remaining_percent - 35.0).abs() < 1e-6);
+
+        // Entries whose windows all passed resets_at by >24h are ignored on load.
+        write_json(
+            cache.path(),
+            LIVE_QUOTAS,
+            &PersistedLiveQuotas {
+                codex: Some(fresh_snap(10.0)),
+                claude: Some(stale_snap),
+                gemini: None,
+            },
+        )
+        .unwrap();
+        let loaded = PersistedLiveQuotas::load(cache.path(), now);
+        assert!(loaded.codex.is_some());
+        assert!(loaded.claude.is_none());
+        assert!(loaded.gemini.is_none());
     }
 
     #[test]

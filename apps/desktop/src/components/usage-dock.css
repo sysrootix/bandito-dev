@@ -152,6 +152,25 @@
   font-variant-numeric: tabular-nums;
 }
 
+.usage-dock-loading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #17171a;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.usage-dock-loading svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
 .quota-auth-hint {
   display: grid;
   gap: 8px;
