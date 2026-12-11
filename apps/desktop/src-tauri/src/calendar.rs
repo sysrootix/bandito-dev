@@ -26,6 +26,14 @@ pub struct CalendarSource {
     pub event_count: usize,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CalendarProvider {
+    Apple,
+    Google,
+    Ical,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CalendarEventItem {
@@ -34,9 +42,18 @@ pub struct CalendarEventItem {
     pub date: String,
     pub start_time: String,
     pub end_time: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_date: Option<String>,
     pub calendar_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<CalendarProvider>,
     pub calendar_color: Option<String>,
     pub source_title: Option<String>,
+    pub conference_url: Option<String>,
     pub location: Option<String>,
     pub notes: Option<String>,
     pub all_day: bool,
@@ -282,6 +299,16 @@ impl FeedDate {
             key
         }
     }
+
+    fn instant(self, key: NaiveDateTime) -> Option<String> {
+        if self.all_day {
+            None
+        } else if self.zone.is_some() {
+            Some(Utc.from_utc_datetime(&key).to_rfc3339())
+        } else {
+            Some(Local.from_local_datetime(&key).earliest()?.to_rfc3339())
+        }
+    }
 }
 
 #[derive(Default)]
@@ -442,9 +469,18 @@ impl FeedEvent {
                 date: start_time.date().to_string(),
                 start_time: time(start_time),
                 end_time: time(end_time),
+                start_at: date.instant(key),
+                end_at: date.instant(end),
+                end_date: date.all_day.then(|| end_time.date().to_string()),
                 calendar_name: source.name.clone(),
+                provider: Some(if source.kind == "google_ics" {
+                    CalendarProvider::Google
+                } else {
+                    CalendarProvider::Ical
+                }),
                 calendar_color: None,
                 source_title: None,
+                conference_url: None,
                 location: self.location.clone(),
                 notes: self.notes.clone(),
                 all_day: date.all_day,
@@ -855,8 +891,13 @@ mod tests {
         assert!(items[0].all_day);
         assert!(items[0].start_time.is_empty());
         assert_eq!(items[0].date, "2026-12-10");
+        assert_eq!(items[0].provider, Some(CalendarProvider::Ical));
+        assert_eq!(items[0].end_date.as_deref(), Some("2026-12-12"));
+        assert!(items[0].start_at.is_none() && items[0].end_at.is_none());
         assert!(!items[1].all_day);
         assert_eq!(items[1].end_time, "00:00");
+        assert!(items[1].start_at.is_some());
+        assert_eq!(items[1].start_at, items[1].end_at);
         assert_ne!(items[0].id, items[1].id);
         assert!(Range::new("2026-12-11", "2026-12-10").is_err());
     }
@@ -942,6 +983,13 @@ mod tests {
         let items = recurring("DTSTART:19000101T230000\nDTEND:19000102T010000\nRRULE:FREQ=DAILY\nRDATE:20260302T230000,20260302T120000", "2026-03-02", "2026-03-02");
         assert_eq!(dates(&items), ["2026-03-01", "2026-03-02", "2026-03-02"]);
         assert_eq!(items[0].end_time, "01:00");
+        let at = |value: &Option<String>| {
+            chrono::DateTime::parse_from_rfc3339(value.as_deref().unwrap()).unwrap()
+        };
+        assert_eq!(
+            at(&items[0].end_at) - at(&items[0].start_at),
+            chrono::Duration::hours(2)
+        );
         assert_eq!(items[2].start_time, "12:00");
     }
 
@@ -1099,6 +1147,7 @@ mod tests {
         let result = agenda(dir.path(), Range::new("2026-12-11", "2026-12-11").unwrap()).unwrap();
         server.join().unwrap();
         assert_eq!(result.events[0].title, "Встреча");
+        assert_eq!(result.events[0].provider, Some(CalendarProvider::Google));
         assert_eq!(result.warnings.len(), 1);
         assert!(result.warnings[0].contains("Other feed"));
         assert_eq!(sources(dir.path()).unwrap()[0].event_count, 1);

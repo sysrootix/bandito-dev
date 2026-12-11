@@ -248,6 +248,25 @@
   letter-spacing: -0.065em;
   overflow-wrap: anywhere;
 }
+.usage-hero-total > strong small {
+  display: inline-block;
+  margin-left: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: normal;
+  line-height: 1.4;
+}
+.usage-payback {
+  margin: 3px 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.usage-payback > small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
 .usage-cache {
   display: inline-flex;
   align-items: center;

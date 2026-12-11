@@ -296,9 +296,16 @@ export interface CalendarEventItem {
   date: string;
   startTime: string;
   endTime: string;
+  /** Original instants of a timed occurrence, including its time zone offset. */
+  startAt?: string | null;
+  endAt?: string | null;
+  /** Exclusive civil end date for whole-day events that arrive as a single row. */
+  endDate?: string | null;
   calendarName: string;
+  provider?: "apple" | "google" | "ical" | null;
   calendarColor?: string | null;
   sourceTitle?: string | null;
+  conferenceUrl?: string | null;
   location?: string;
   notes?: string;
   allDay: boolean;

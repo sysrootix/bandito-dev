@@ -7,13 +7,11 @@ import {
   Github,
   Layers3,
   LockKeyhole,
-  LogOut,
   KeyRound,
   Plus,
   RefreshCw,
   Server,
   ShieldCheck,
-  UserRound,
 } from "lucide-react";
 import { APP_NAME, DEFAULT_VAULT_DIR } from "../config/brand";
 import { backend, isDesktop } from "../lib/backend";
@@ -24,8 +22,6 @@ import type {
   SyncStatus,
 } from "../lib/model";
 import { errorMessage, Modal, Toggle } from "./shared";
-import { AccountDevices } from "./AuthScreen";
-import { avatarSource } from "../lib/avatar";
 import { SelectDropdown } from "./SelectDropdown";
 import type { SettingsProps } from "./Connections";
 import "./protection.css";
@@ -34,66 +30,21 @@ type Report = (message: string) => void;
 
 interface AccountProps {
   session: CloudSessionStatus;
-  refreshSession: () => Promise<void>;
-  updateSession: (value: CloudSessionStatus) => void;
+  busy: boolean;
+  sync: () => Promise<void>;
 }
 
-function Account({
-  reload,
-  report,
-  session,
-  avatarUrl,
-  refreshSession,
-  updateSession,
-}: AccountProps & {
-  avatarUrl?: string | null;
-  reload: () => Promise<void>;
-  report: Report;
-}) {
-  const [action, setAction] = useState("");
+function CloudBackup({ busy, session, sync }: AccountProps) {
   const [error, setError] = useState("");
-  const lock = useRef(false);
-
-  async function run(label: string, work: () => Promise<void>) {
-    if (lock.current) return;
-    lock.current = true;
-    setAction(label);
+  async function syncNow() {
     setError("");
     try {
-      await work();
+      await sync();
     } catch (cause) {
       setError(errorMessage(cause));
-      await refreshSession();
-    } finally {
-      lock.current = false;
-      setAction("");
     }
   }
 
-  function sync() {
-    void run("sync", async () => {
-      const result = await backend.cloudSyncNow();
-      updateSession({
-        ...session,
-        sync_version: result.version,
-        updated_at: result.updated_at,
-      });
-      await reload();
-      const copy = isDesktop
-        ? "Память синхронизирована"
-        : "Демо-копия обновлена в этом окне";
-      report(`${copy}. Версия ${result.version}.`);
-    });
-  }
-
-  function logout() {
-    void run("logout", async () => {
-      updateSession(await backend.cloudLogout());
-    });
-  }
-
-  const identity = session.display_name || session.email || "Мой аккаунт";
-  const photo = avatarSource(avatarUrl);
   const hasCopy = session.sync_version > 0;
   const updatedAt = session.updated_at ? new Date(session.updated_at) : null;
   const copyDate =
@@ -105,16 +56,15 @@ function Account({
           minute: "2-digit",
         })
       : null;
-  const syncLabel =
-    action === "sync"
-      ? "Синхронизируем…"
-      : error
-        ? "Не удалось обновить аккаунт"
-        : hasCopy
-          ? isDesktop
-            ? "Копия в облаке"
-            : "Демо-копия в этом окне"
-          : "Первая копия ещё не создана";
+  const syncLabel = busy
+    ? "Синхронизируем…"
+    : error
+      ? "Не удалось обновить копию"
+      : hasCopy
+        ? isDesktop
+          ? "Копия в облаке"
+          : "Демо-копия в этом окне"
+        : "Первая копия ещё не создана";
   return (
     <section
       data-tour="cloud-sync-card"
@@ -125,27 +75,7 @@ function Account({
     >
       <div className="account-heading">
         <Cloud size={17} aria-hidden="true" />
-        <h2 id="account-heading">Аккаунт {APP_NAME}</h2>
-      </div>
-      <div className="account-person">
-        <span className="protection-avatar" aria-hidden="true">
-          {session.signed_in && photo ? (
-            <img src={photo} className="account-avatar-img" alt="" />
-          ) : session.signed_in ? (
-            Array.from(identity)[0]?.toLocaleUpperCase()
-          ) : (
-            <UserRound size={24} />
-          )}
-        </span>
-        <div className="row-copy">
-          <strong>{session.signed_in ? identity : "Гость"}</strong>
-          {session.signed_in && session.display_name && session.email && (
-            <small>{session.email}</small>
-          )}
-          {!session.signed_in && (
-            <small>Память хранится на этом устройстве</small>
-          )}
-        </div>
+        <h2 id="account-heading">{APP_NAME} Cloud</h2>
       </div>
       {session.signed_in && (
         <>
@@ -153,19 +83,13 @@ function Account({
             className="protection-sync"
             role="status"
             data-state={
-              action === "sync"
-                ? "pending"
-                : error
-                  ? "error"
-                  : hasCopy
-                    ? "saved"
-                    : "new"
+              busy ? "pending" : error ? "error" : hasCopy ? "saved" : "new"
             }
           >
             <i aria-hidden="true" />
             <span>
               {syncLabel}
-              {hasCopy && !action && !error && copyDate && (
+              {hasCopy && !busy && !error && copyDate && (
                 <time dateTime={session.updated_at ?? undefined}>
                   {" "}
                   · {copyDate}
@@ -173,19 +97,10 @@ function Account({
               )}
             </span>
           </p>
-          <AccountDevices devices={session.devices} />
           <div className="protection-actions">
-            <button className="primary" disabled={!!action} onClick={sync}>
+            <button className="primary" disabled={busy} onClick={syncNow}>
               <RefreshCw size={15} />
-              {action === "sync" ? "Синхронизация…" : "Синхронизировать сейчас"}
-            </button>
-            <button
-              className="protection-logout"
-              disabled={!!action}
-              onClick={logout}
-            >
-              <LogOut size={14} />
-              {action === "logout" ? "Выходим…" : "Выйти"}
+              {busy ? "Синхронизация…" : "Синхронизировать сейчас"}
             </button>
           </div>
         </>
@@ -738,8 +653,14 @@ export function Protection({
   reload,
   refreshDiscovery,
   account,
+  vaultPath,
+  brainReady,
+  applyBrain,
 }: SettingsProps & {
   account: AccountProps;
+  vaultPath: string;
+  brainReady: boolean;
+  applyBrain: () => Promise<boolean>;
   report: Report;
   refreshDiscovery?: () => Promise<void>;
   discovery: DiscoveryReport | null;
@@ -775,13 +696,41 @@ export function Protection({
     setError("");
   };
   return (
-    <div className="page protection-page">
-      <h1>Защита</h1>
-      <Account
-        {...account}
-        avatarUrl={settings.avatar_data_url}
+    <div className="protection-page">
+      <CloudBackup {...account} />
+      <section className="settings-card settings-local">
+        <h3>Локальная папка памяти</h3>
+        <code>{vaultPath}</code>
+        <div className="settings-option">
+          <div>
+            <strong>Структура Brain</strong>
+            <small>
+              Папки для входящих, проектов, заметок о себе и дневника.
+            </small>
+          </div>
+          {brainReady ? (
+            <span className="settings-ready">
+              <Check size={15} /> Применена
+            </span>
+          ) : (
+            <button
+              className="pill"
+              disabled={busy}
+              onClick={() => void applyBrain()}
+            >
+              Применить
+            </button>
+          )}
+        </div>
+      </section>
+      <GitBackup
+        hasCloudCopy={
+          account.session.signed_in && account.session.sync_version > 0
+        }
+        discovery={discovery}
         reload={reload}
         report={report}
+        refreshDiscovery={refreshDiscovery}
       />
       <section className="backup protection-private">
         <div className="protection-section-title">
@@ -836,15 +785,6 @@ export function Protection({
           <div className="protection-empty">Пока нет сохранённых ключей.</div>
         )}
       </section>
-      <GitBackup
-        hasCloudCopy={
-          account.session.signed_in && account.session.sync_version > 0
-        }
-        discovery={discovery}
-        reload={reload}
-        report={report}
-        refreshDiscovery={refreshDiscovery}
-      />
       {modal && (
         <Modal title="Добавить ключ" close={close}>
           <form

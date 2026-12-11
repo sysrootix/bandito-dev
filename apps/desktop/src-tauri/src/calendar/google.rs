@@ -1,4 +1,4 @@
-use super::{identifier, CalendarEventItem, Range, Result};
+use super::{identifier, CalendarEventItem, CalendarProvider, Range, Result};
 use crate::google_oauth;
 use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime, TimeZone};
 use reqwest::{blocking::Client, Url};
@@ -7,7 +7,7 @@ use std::{collections::HashSet, path::Path, time::Duration as Timeout};
 
 const BASE: &str = "https://www.googleapis.com/calendar/v3/";
 const FIELDS: &str = "nextPageToken,items(id,summary,summaryOverride,backgroundColor,selected,hidden,primary,accessRole)";
-const EVENT_FIELDS: &str = "nextPageToken,items(id,status,summary,description,location,start,end)";
+const EVENT_FIELDS: &str = "nextPageToken,items(id,status,summary,description,location,hangoutLink,conferenceData(entryPoints(entryPointType,uri)),start,end)";
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -163,34 +163,64 @@ struct EventTime {
 }
 
 impl EventTime {
-    fn local(&self) -> Option<NaiveDateTime> {
+    fn local(&self) -> Option<DateTime<Local>> {
         let time = self.date_time.as_deref()?;
         if let Ok(dt) = DateTime::parse_from_rfc3339(time) {
-            return Some(dt.with_timezone(&Local).naive_local());
+            return Some(dt.with_timezone(&Local));
         }
         let zone = self.time_zone.as_deref()?.parse::<chrono_tz::Tz>().ok()?;
         let wall = time.parse::<NaiveDateTime>().ok()?;
         Some(
             zone.from_local_datetime(&wall)
                 .earliest()?
-                .with_timezone(&Local)
-                .naive_local(),
+                .with_timezone(&Local),
         )
     }
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConferenceEntry {
+    entry_point_type: Option<String>,
+    uri: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConferenceData {
+    #[serde(default)]
+    entry_points: Vec<ConferenceEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct GoogleEvent {
     id: String,
     status: Option<String>,
     summary: Option<String>,
     description: Option<String>,
     location: Option<String>,
+    hangout_link: Option<String>,
+    conference_data: Option<ConferenceData>,
     start: Option<EventTime>,
     end: Option<EventTime>,
 }
 
 impl GoogleEvent {
+    fn conference_url(&self) -> Option<&str> {
+        let entries = self
+            .conference_data
+            .iter()
+            .flat_map(|data| &data.entry_points)
+            .filter(|entry| entry.entry_point_type.as_deref() == Some("video"))
+            .filter_map(|entry| entry.uri.as_deref());
+        self.hangout_link
+            .as_deref()
+            .into_iter()
+            .chain(entries)
+            .find(|url| super::external_url(url).is_ok())
+    }
+
     fn append(
         &self,
         calendar: &GoogleCalendar,
@@ -204,7 +234,8 @@ impl GoogleEvent {
         let (Some(start), Some(end)) = (&self.start, &self.end) else {
             return;
         };
-        let mut emit = |date: NaiveDate, times: Option<(NaiveDateTime, NaiveDateTime)>| {
+        let conference_url = self.conference_url();
+        let mut emit = |date: NaiveDate, times: Option<(DateTime<Local>, DateTime<Local>)>| {
             let date = date.to_string();
             out.push(CalendarEventItem {
                 id: identifier(&["google", &calendar.id, &self.id, &date]),
@@ -221,9 +252,14 @@ impl GoogleEvent {
                 end_time: times
                     .map(|(_, e)| e.format("%H:%M").to_string())
                     .unwrap_or_default(),
+                start_at: times.map(|(s, _)| s.to_rfc3339()),
+                end_at: times.map(|(_, e)| e.to_rfc3339()),
+                end_date: None,
                 calendar_name: calendar.name.clone(),
+                provider: Some(CalendarProvider::Google),
                 calendar_color: calendar.background_color.clone(),
                 source_title: Some(email.into()),
+                conference_url: conference_url.map(str::to_owned),
                 location: self.location.clone(),
                 notes: self.description.clone(),
                 all_day: times.is_none(),
@@ -241,8 +277,8 @@ impl GoogleEvent {
                 emit(date, None);
             }
         } else if let (Some(s), Some(e)) = (start.local(), end.local()) {
-            if range.overlaps(s, e) {
-                emit(s.date(), Some((s, e)));
+            if range.overlaps(s.naive_local(), e.naive_local()) {
+                emit(s.date_naive(), Some((s, e)));
             }
         }
     }
@@ -373,11 +409,59 @@ mod tests {
     }
 
     #[test]
+    fn video_links_survive_the_agenda_contract_without_location_or_notes() {
+        let fixtures = [
+            json!({"hangoutLink": "https://meet.google.com/demo-call"}),
+            json!({"conferenceData": {"entryPoints": [
+                {"entryPointType": "phone", "uri": "tel:+10000000"},
+                {"entryPointType": "more", "uri": "https://example.test/dial-in"},
+                {"entryPointType": "video", "uri": "https://example.test/video"}
+            ]}}),
+            json!({"hangoutLink": "https://person@example.test/", "conferenceData": {"entryPoints": [
+                {"entryPointType": "video", "uri": "javascript:bad"}
+            ]}}),
+        ];
+        let items: Vec<_> = fixtures
+            .into_iter()
+            .enumerate()
+            .map(|(index, mut fields)| {
+                fields["id"] = json!(index.to_string());
+                fields["start"] = json!({"dateTime": "2026-12-11T09:00:00Z"});
+                fields["end"] = json!({"dateTime": "2026-12-11T09:30:00Z"});
+                fields
+            })
+            .collect();
+        let (api, server) = mock_api(vec![json!({"items": items})]);
+        let calendar = serde_json::from_value(json!({"id":"team","selected":true})).unwrap();
+        let range = Range::new("2026-12-10", "2026-12-12").unwrap();
+        let events = api.events(&calendar, "team@example.test", range).unwrap();
+        let wire = serde_json::to_value(&events).unwrap();
+        assert_eq!(wire[0]["provider"], "google");
+        assert_eq!(
+            wire[0]["conferenceUrl"],
+            "https://meet.google.com/demo-call"
+        );
+        assert_eq!(wire[1]["conferenceUrl"], "https://example.test/video");
+        assert!(wire[2]["conferenceUrl"].is_null());
+        assert!(events
+            .iter()
+            .all(|item| item.location.is_none() && item.notes.is_none()));
+        let urls = server.join().unwrap();
+        let fields = urls[0]
+            .query_pairs()
+            .find(|(k, _)| k == "fields")
+            .unwrap()
+            .1;
+        assert!(fields.contains("hangoutLink"));
+        assert!(fields.contains("conferenceData(entryPoints(entryPointType,uri))"));
+    }
+
+    #[test]
     fn events_paginate_even_after_empty_page_and_expand_local_and_all_day_dates() {
         let (api, server) = mock_api(vec![
             json!({"nextPageToken":"second","items":[]}),
             json!({"items":[
-                {"id":"timed", "summary":"Созвон", "location":"Зал", "description":"План", "start":{"dateTime":"2026-12-11T09:00:00+03:00"}, "end":{"dateTime":"2026-12-11T10:00:00+03:00"}},
+                {"id":"timed", "summary":"Созвон", "location":"Зал", "description":"План", "start":{"dateTime":"2026-12-11T09:00:00+03:00"}, "end":{"dateTime":"2026-12-12T09:00:00+03:00"}},
                 {"id":"vacation", "start":{"date":"2026-12-09"}, "end":{"date":"2026-12-12"}},
                 {"id":"deleted","status":"cancelled"}
             ]}),
@@ -391,9 +475,20 @@ mod tests {
         assert_eq!(events.len(), 3);
         assert_eq!(events[0].date, target.date_naive().to_string());
         assert_eq!(events[0].start_time, target.format("%H:%M").to_string());
+        let at = |value: &Option<String>| {
+            DateTime::parse_from_rfc3339(value.as_deref().unwrap()).unwrap()
+        };
+        assert_eq!(at(&events[0].start_at), target);
+        assert_eq!(
+            at(&events[0].end_at) - at(&events[0].start_at),
+            Duration::days(1)
+        );
         assert_eq!(events[0].calendar_color.as_deref(), Some("#123456"));
         assert_eq!(events[0].notes.as_deref(), Some("План"));
         assert!(events[1].all_day && events[2].all_day);
+        assert!(events[1..].iter().all(|event| event.start_at.is_none()
+            && event.end_at.is_none()
+            && event.end_date.is_none()));
         assert_eq!(
             (&*events[1].date, &*events[2].date),
             ("2026-12-10", "2026-12-11")

@@ -6,7 +6,6 @@ import {
   Layers3,
   ListChecks,
   Mail,
-  ShieldCheck,
   Workflow,
 } from "lucide-react";
 import type { MemoryTab } from "../components/Memory";
@@ -20,10 +19,10 @@ export const sections = [
   { id: "links", title: "Связи", icon: Workflow },
   { id: "usage", title: "Использование", icon: BarChart3 },
   { id: "passwords", title: "Пароли", icon: KeyRound },
-  { id: "protection", title: "Защита", icon: ShieldCheck },
   { id: "tasks", title: "Задачи", icon: ListChecks },
 ] as const;
-export type Section = (typeof sections)[number]["id"];
+export type Section = (typeof sections)[number]["id"] | "settings";
+export type SettingsTab = "profile" | "appearance" | "storage" | "models";
 
 export interface ConversationRef {
   scope: string;
@@ -31,6 +30,7 @@ export interface ConversationRef {
 }
 
 interface Destination {
+  settingsTab?: SettingsTab;
   conversation?: ConversationRef;
   view: Section;
   topicId: string;
@@ -63,6 +63,7 @@ type Action =
 function same(a: Destination, b: Destination) {
   return (
     a.view === b.view &&
+    a.settingsTab === b.settingsTab &&
     a.topicId === b.topicId &&
     a.focusNote === b.focusNote &&
     a.memoryTab === b.memoryTab &&

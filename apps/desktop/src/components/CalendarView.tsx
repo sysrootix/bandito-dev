@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import type { KeyboardEvent } from "react";
+import type { CSSProperties, KeyboardEvent } from "react";
 import {
   ArrowUpRight,
   CalendarDays,
-  CalendarPlus,
+  CalendarRange,
   Check,
-  CheckSquare2,
+  ListChecks,
   ChevronLeft,
   ChevronRight,
   Clock3,
@@ -16,10 +16,18 @@ import {
   RefreshCw,
   SquarePen,
   Trash2,
+  Video,
   X,
 } from "lucide-react";
 import { APP_NAME } from "../config/brand";
-import { dateKey } from "../lib/calendarDate";
+import {
+  addDays,
+  addMonths,
+  calendarDays,
+  dateKey,
+  localDay,
+} from "../lib/calendarDate";
+import { daySummary, groupCalendarEvents } from "../lib/calendarAgenda";
 import { backend, isDesktop } from "../lib/backend";
 import type { CalendarEventItem, Topic } from "../lib/model";
 import { calendarError } from "./CalendarPicker";
@@ -42,27 +50,191 @@ const monthName = new Intl.DateTimeFormat("ru-RU", { month: "long" });
 const shortWeekday = new Intl.DateTimeFormat("ru-RU", { weekday: "short" });
 const scheduledTask = /^Календарь · (\d{4}-\d{2}-\d{2})$/;
 
-function localDay(key: string) {
-  const [year, month, day] = key.split("-").map(Number);
-  return new Date(year, month - 1, day, 12);
-}
-function addDays(day: Date, delta: number) {
-  return new Date(day.getFullYear(), day.getMonth(), day.getDate() + delta, 12);
-}
-function CalendarDot({ color }: { color?: string | null }) {
-  return (
-    <i
-      className="cal-dot cal-dot-event"
-      aria-hidden="true"
-      style={{ backgroundColor: color || undefined }}
-    />
-  );
-}
 function eventTime(event: CalendarEventItem) {
   if (event.allDay) return "Весь день";
   return (
     [event.startTime, event.endTime].filter(Boolean).join("–") || "Без времени"
   );
+}
+
+function eventDates(event: CalendarEventItem, format: Intl.DateTimeFormat) {
+  const first = localDay(event.date);
+  let last = first;
+  if (event.allDay && event.endDate) {
+    last = addDays(localDay(event.endDate), -1);
+  } else if (event.endAt && Number.isFinite(Date.parse(event.endAt))) {
+    last = localDay(dateKey(new Date(event.endAt)));
+  } else if (
+    !event.allDay &&
+    event.endTime &&
+    event.endTime < event.startTime
+  ) {
+    last = addDays(first, 1);
+  }
+  return last > first ? format.formatRange(first, last) : format.format(first);
+}
+
+const weekdays = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+const clock = new Intl.DateTimeFormat("ru-RU", {
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const shortDate = new Intl.DateTimeFormat("ru-RU", {
+  day: "numeric",
+  month: "long",
+});
+const palette = [
+  "#eb9e59",
+  "#83b8d4",
+  "#b498d3",
+  "#8bbba0",
+  "#de99a7",
+  "#c8ad76",
+];
+
+function colorFor(event: CalendarEventItem) {
+  if (
+    event.calendarColor &&
+    /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(event.calendarColor)
+  )
+    return event.calendarColor;
+  let hash = 0;
+  for (const char of (event.sourceTitle || "") + "/" + event.calendarName) {
+    hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  }
+  return palette[hash % palette.length];
+}
+
+function eventStyle(event: CalendarEventItem) {
+  return { "--event-color": colorFor(event) } as CSSProperties;
+}
+
+function CalendarBadge({ event }: { event: CalendarEventItem }) {
+  const source = event.sourceTitle?.trim();
+  const calendar = event.calendarName.trim();
+  const provider =
+    event.provider &&
+    { apple: "Apple", google: "Google", ical: "iCal" }[event.provider];
+  const includesProvider =
+    provider &&
+    calendar
+      .split(/[^\p{L}\p{N}]+/u)
+      .some((word) => word.toLowerCase() === provider.toLowerCase());
+  const label =
+    [!includesProvider && provider, calendar].filter(Boolean).join(" · ") ||
+    source ||
+    "Календарь";
+  return (
+    <span
+      className="cal-badge"
+      title={source && source !== label ? label + " · " + source : label}
+    >
+      <i />
+      {label}
+    </span>
+  );
+}
+
+const videoText =
+  /(?:видеозвонок|телемост|онлайн|video|zoom|meet\.google|teams\.microsoft|webex|facetime)/i;
+const videoHost =
+  /(?:^|\.)(?:meet\.google\.com|zoom\.(?:us|com)|teams\.(?:microsoft\.com|live\.com)|webex\.com|meet\.jit\.si|telemost\.yandex\.(?:ru|com)|facetime\.apple\.com)$/i;
+
+function meetingLink(event: CalendarEventItem) {
+  for (const text of [event.conferenceUrl, event.location, event.notes]) {
+    const links = text?.match(/https?:\/\/[^\s<>"']+/gi) ?? [];
+    for (const match of links) {
+      const raw = match.replace(/[),.;]+$/, "");
+      if (
+        !/^https?:\/\/[^/?#@\s\\]+(?:[/?#]|$)/i.test(raw) ||
+        /[\\\x00-\x1f]/.test(raw)
+      )
+        continue;
+      try {
+        const url = new URL(raw);
+        const known = videoHost.test(url.hostname);
+        const isLocation = text === event.location;
+        const isConference = text === event.conferenceUrl;
+        if (!known && !isLocation && !isConference) continue;
+        // The native browser opener accepts HTTPS only. Hosted meeting services support HTTPS.
+        if (url.protocol === "http:" && known) url.protocol = "https:";
+        if (url.protocol !== "https:" || url.username || url.password) continue;
+        return {
+          href: url.href,
+          video: isConference || known || videoText.test(text ?? ""),
+        };
+      } catch {
+        /* Keep looking if an invitation contains a malformed address. */
+      }
+    }
+  }
+  return null;
+}
+
+function LocationChip({ location }: { location: string }) {
+  const video = videoText.test(location);
+  const Icon = video ? Video : MapPin;
+  return (
+    <span className="cal-location" title={location}>
+      <Icon size={12} />
+      <span>
+        {video && /^https?:\/\//i.test(location) ? "Видеозвонок" : location}
+      </span>
+    </span>
+  );
+}
+
+function EventRow({
+  event,
+  active,
+  choose,
+}: {
+  event: CalendarEventItem;
+  active: boolean;
+  choose: (event: CalendarEventItem) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="cal-event"
+      style={eventStyle(event)}
+      aria-description={event.sourceTitle || undefined}
+      aria-pressed={active}
+      onClick={() => choose(event)}
+    >
+      <span className="cal-event-time">
+        <strong>
+          {event.allDay ? "Весь день" : event.startTime || "Без времени"}
+        </strong>
+        {!event.allDay && event.endTime && <small>{event.endTime}</small>}
+      </span>
+      <span className="cal-event-main">
+        <strong>{event.title}</strong>
+        <span className="cal-event-tags">
+          <CalendarBadge event={event} />
+          {event.location && <LocationChip location={event.location} />}
+          {event.conferenceUrl && !videoText.test(event.location ?? "") && (
+            <LocationChip location="Видеозвонок" />
+          )}
+        </span>
+      </span>
+      <ChevronRight className="cal-event-chevron" size={14} />
+    </button>
+  );
+}
+
+function formatDuration(minutes: number) {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (!hours) return rest + " мин";
+  return hours + " ч" + (rest ? " " + rest + " мин" : "");
+}
+
+function countdown(minutes: number) {
+  const days = Math.floor(minutes / 1440);
+  return days
+    ? days + " д " + Math.floor((minutes % 1440) / 60) + " ч"
+    : formatDuration(minutes);
 }
 
 interface CalendarProps {
@@ -85,8 +257,12 @@ export function CalendarView({
   revision,
 }: CalendarProps) {
   const [selected, setSelected] = useState(() => dateKey(new Date()));
-  const [today, setToday] = useState(() => dateKey(new Date()));
+  const [mode, setMode] = useState<"week" | "month">("week");
+  const [now, setNow] = useState(() => new Date());
+  const today = dateKey(now);
   const [eventId, setEventId] = useState("");
+  const taskInput = useRef<HTMLInputElement>(null);
+  const agendaPanel = useRef<HTMLElement>(null);
   const detailPanel = useRef<HTMLElement>(null);
   const [taskTitle, setTaskTitle] = useState("");
   const [composing, setComposing] = useState(false);
@@ -105,24 +281,34 @@ export function CalendarView({
     items: CalendarEventItem[];
     error: string;
   } | null>(null);
-  const weekStrip = useRef<HTMLDivElement>(null);
+  const dayGrid = useRef<HTMLDivElement>(null);
   const moveFocus = useRef(false);
   const day = localDay(selected);
-  const monday = addDays(day, -((day.getDay() + 6) % 7));
-  const days = Array.from({ length: 7 }, (_, index) => addDays(monday, index));
-  const startDate = dateKey(monday);
-  const endDate = dateKey(days[6]);
+  const days = calendarDays(day, mode);
+  const startDate = dateKey(days[0]);
+  const endDate = dateKey(days[days.length - 1]);
   const sourcesKey = revision + "/" + retry;
-  const agendaKey = startDate + "/" + sourcesKey;
+  const agendaKey = [startDate, endDate, sourcesKey].join("/");
   const inbox = topics.find((topic) => topic.id === "today") ?? topics[0];
   const noteTopic = topics.find((topic) => topic.id === "calls") ?? inbox;
+
+  useEffect(() => {
+    let timer: number;
+    const tick = () => {
+      const current = new Date();
+      setNow(current);
+      timer = window.setTimeout(tick, 60000 - (current.getTime() % 60000));
+    };
+    tick();
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     let active = true;
     let debounceTimer: number | undefined;
     let unlisten: (() => void) | undefined;
     const refresh = () => {
-      setToday(dateKey(new Date()));
+      setNow(new Date());
       refreshEvents.current();
     };
     const poll = window.setInterval(refresh, 20_000);
@@ -204,7 +390,7 @@ export function CalendarView({
             setResult({
               key: agendaKey,
               items: agenda.events,
-              error: agenda.warnings.join(" · "),
+              error: agenda.warnings.map(calendarError).join(" · "),
             });
         } catch (cause) {
           if (active)
@@ -233,28 +419,32 @@ export function CalendarView({
 
   useEffect(() => {
     if (moveFocus.current) {
-      weekStrip.current
+      dayGrid.current
         ?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
         ?.focus();
       moveFocus.current = false;
     }
   }, [selected]);
 
-  const events = result?.key === agendaKey ? result.items : [];
   const loaded = result?.key === agendaKey;
-  const error =
-    (loaded && result.error) ||
-    (sourceState?.key === sourcesKey && sourceState.error);
-  const dayEvents = events
-    .filter((event) => event.date === selected)
-    .sort(
-      (a, b) =>
-        Number(b.allDay) - Number(a.allDay) ||
-        (a.startTime || "").localeCompare(b.startTime || "") ||
-        a.title.localeCompare(b.title, "ru"),
-    );
-  const detail =
-    dayEvents.find((event) => event.id === eventId) ?? dayEvents[0];
+  const error = [
+    loaded && result.error,
+    sourceState?.key === sourcesKey && sourceState.error,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const byDate = useMemo(
+    () =>
+      groupCalendarEvents(
+        result?.key === agendaKey ? result.items : [],
+        startDate,
+        endDate,
+      ),
+    [result, agendaKey, startDate, endDate],
+  );
+  const dayEvents = byDate.get(selected) ?? [];
+  const detail = dayEvents.find((event) => event.id === eventId);
+  const link = detail && meetingLink(detail);
   const tasks = topics.flatMap((topic) =>
     topic.tasks.map((task) => ({
       topic,
@@ -262,16 +452,14 @@ export function CalendarView({
       scheduled: task.source.match(scheduledTask)?.[1],
     })),
   );
+  const taskCounts = new Map<string, number>();
+  for (const { scheduled } of tasks) {
+    const key = scheduled ?? today;
+    taskCounts.set(key, (taskCounts.get(key) ?? 0) + 1);
+  }
   const dayTasks = tasks.filter(
     ({ scheduled }) => (scheduled ?? today) === selected,
   );
-  const dayColors = new Map<string, Set<string>>();
-  for (const event of events) {
-    const colors = dayColors.get(event.date) ?? new Set<string>();
-    colors.add(event.calendarColor || "var(--accent)");
-    dayColors.set(event.date, colors);
-  }
-  const hasTasks = new Set(tasks.map(({ scheduled }) => scheduled ?? today));
   const showConnect =
     sourceState?.key === sourcesKey &&
     !sourceState.error &&
@@ -286,8 +474,13 @@ export function CalendarView({
   }
 
   function navigate(event: KeyboardEvent<HTMLButtonElement>, target: Date) {
-    const delta =
-      event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+    const deltas: Record<string, number> = {
+      ArrowLeft: -1,
+      ArrowRight: 1,
+      ArrowUp: -7,
+      ArrowDown: 7,
+    };
+    const delta = deltas[event.key];
     if (!delta) return;
     event.preventDefault();
     moveFocus.current = true;
@@ -312,7 +505,7 @@ export function CalendarView({
     if (!noteTopic) return;
     void save(async () => {
       const body = [
-        fullDate.format(localDay(event.date)) + " · " + eventTime(event),
+        eventDates(event, fullDate) + " · " + eventTime(event),
         event.calendarName,
         event.location,
         event.notes,
@@ -332,11 +525,381 @@ export function CalendarView({
     });
   }
 
+  function chooseEvent(event: CalendarEventItem) {
+    setComposing(false);
+    setEventId(event.id);
+    requestAnimationFrame(() => {
+      detailPanel.current?.focus({ preventScroll: true });
+      detailPanel.current?.scrollIntoView({ block: "nearest" });
+    });
+  }
+
+  function chooseDay(key: string) {
+    select(key);
+    if (mode !== "month") return;
+    requestAnimationFrame(() => {
+      const grid = dayGrid.current?.getBoundingClientRect();
+      const panel = detailPanel.current?.getBoundingClientRect();
+      if (grid && panel && panel.top >= grid.bottom) {
+        agendaPanel.current?.scrollIntoView({ block: "start" });
+      }
+    });
+  }
+
+  function composeTask() {
+    setEventId("");
+    setComposing(true);
+    requestAnimationFrame(() => {
+      taskInput.current?.focus({ preventScroll: true });
+      taskInput.current?.scrollIntoView({ block: "nearest" });
+    });
+  }
+  function cancelTask() {
+    setComposing(false);
+    setTaskTitle("");
+  }
+
+  function movePeriod(direction: number) {
+    select(
+      dateKey(
+        mode === "month"
+          ? addMonths(day, direction)
+          : addDays(day, direction * 7),
+      ),
+    );
+  }
+
+  const summary = daySummary(dayEvents, now);
+  const nowTime = clock.format(now);
+  const markerIndex =
+    selected === today &&
+    mode === "week" &&
+    loaded &&
+    !showConnect &&
+    (!error || dayEvents.length > 0)
+      ? dayEvents.filter(
+          (event) => event.allDay || (event.visibleStart ?? 0) <= now.getTime(),
+        ).length
+      : -1;
+  const timeZone = new Intl.DateTimeFormat("ru-RU", {
+    timeZoneName: "shortOffset",
+  })
+    .formatToParts(day)
+    .find((part) => part.type === "timeZoneName")?.value;
+  const dayTitle = headingDate.format(day);
+  const showTasks = dayTasks.length > 0;
+  const canAdd = Boolean(inbox) && !busy;
+  const taskComposer = composing ? (
+    <form
+      className="cal-task-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!taskTitle.trim() || !inbox) return;
+        void save(async () => {
+          await backend.addTask(
+            inbox.id,
+            taskTitle.trim(),
+            "Календарь · " + selected,
+          );
+          setTaskTitle("");
+          setComposing(false);
+          setEventId("");
+          await reload();
+        });
+      }}
+    >
+      <label>
+        Название задачи
+        <input
+          ref={taskInput}
+          value={taskTitle}
+          required
+          disabled={busy}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") cancelTask();
+          }}
+          onChange={(event) => setTaskTitle(event.target.value)}
+        />
+      </label>
+      <div className="cal-form-actions">
+        <button className="primary" disabled={busy || !taskTitle.trim()}>
+          Добавить
+        </button>
+        <button
+          className="cal-button"
+          type="button"
+          onClick={cancelTask}
+          disabled={busy}
+        >
+          Отмена
+        </button>
+      </div>
+    </form>
+  ) : (
+    <button
+      type="button"
+      className="cal-button cal-add-day"
+      disabled={!canAdd}
+      onClick={composeTask}
+    >
+      <Plus size={15} /> Добавить задачу на этот день
+    </button>
+  );
+
+  const agenda = (
+    <section
+      className="cal-agenda-section"
+      ref={agendaPanel}
+      aria-label="Расписание дня"
+    >
+      <div className="cal-section-heading">
+        <h2>{mode === "week" ? dayTitle : "Повестка дня"}</h2>
+        {timeZone && <small title="Часовой пояс расписания">{timeZone}</small>}
+      </div>
+      {!loaded && (
+        <p className="cal-placeholder" role="status">
+          Загружаем расписание…
+        </p>
+      )}
+      {loaded && (dayEvents.length > 0 || markerIndex >= 0) && (
+        <ul className="cal-agenda">
+          {Array.from({ length: dayEvents.length + 1 }, (_, index) => {
+            const event = dayEvents[index];
+            return (
+              <Fragment key={event?.id ?? "end-of-day"}>
+                {index === markerIndex && (
+                  <li className="cal-now">
+                    <span>{nowTime}</span>
+                    <i /> Сейчас
+                  </li>
+                )}
+                {event && (
+                  <li>
+                    <EventRow
+                      event={event}
+                      active={event.id === detail?.id}
+                      choose={chooseEvent}
+                    />
+                  </li>
+                )}
+              </Fragment>
+            );
+          })}
+        </ul>
+      )}
+      {loaded && !error && !dayEvents.length && (
+        <div className="cal-empty">
+          <CalendarDays size={24} strokeWidth={1.5} />
+          <div>
+            <h3>
+              {showConnect
+                ? "Календари не подключены"
+                : "На этот день событий нет"}
+            </h3>
+            {showConnect && (
+              <button type="button" className="cal-link" onClick={configure}>
+                Подключить календарь <ArrowUpRight size={13} />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+
+  const taskList = showTasks && (
+    <section className="cal-tasks-section" aria-label="Задачи на день">
+      <div className="cal-section-heading">
+        <h2>
+          <ListChecks size={16} /> Задачи на день
+        </h2>
+        <small>{dayTasks.length}</small>
+      </div>
+      <ul className="cal-task-list">
+        {dayTasks.map(({ topic, task, scheduled }) => (
+          <li key={topic.id + "/" + task.id} className="task-row">
+            <button
+              className="cal-task"
+              type="button"
+              role="checkbox"
+              aria-checked={task.done}
+              aria-label={task.text}
+              disabled={busy}
+              onClick={() =>
+                void save(async () => {
+                  await backend.toggleTask(topic.id, task.id);
+                  await reload();
+                })
+              }
+            >
+              <span className="cal-check">
+                {task.done && <Check size={12} />}
+              </span>
+              <span>
+                <strong>{task.text}</strong>
+                <small>
+                  {scheduled ? topic.title : "Без даты · " + topic.title}
+                </small>
+              </span>
+            </button>
+            <IconButton
+              label="Удалить задачу"
+              disabled={busy}
+              onClick={() =>
+                void save(async () => {
+                  await backend.deleteTask(topic.id, task.id);
+                  await reload();
+                })
+              }
+            >
+              <Trash2 size={14} />
+            </IconButton>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+
+  const dateButtons = (
+    <div
+      className={mode === "month" ? "cal-month-grid" : "cal-week-strip"}
+      ref={dayGrid}
+      role="group"
+      aria-label={mode === "week" ? "Дни недели" : "Дни месяца"}
+    >
+      {mode === "month" &&
+        weekdays.map((name) => (
+          <span key={name} className="cal-weekday">
+            {name}
+          </span>
+        ))}
+      {days.map((d) => {
+        const key = dateKey(d);
+        const entries = byDate.get(key) ?? [];
+        const colors = Array.from(new Set(entries.map(colorFor)));
+        const taskCount = taskCounts.get(key) ?? 0;
+        return (
+          <button
+            type="button"
+            key={key}
+            className="cal-day"
+            data-outside={d.getMonth() !== day.getMonth() || undefined}
+            aria-label={
+              fullDate.format(d) +
+              (loaded ? ", событий " + entries.length : "") +
+              (taskCount ? ", задач " + taskCount : "")
+            }
+            aria-pressed={key === selected}
+            aria-current={key === today ? "date" : undefined}
+            tabIndex={key === selected ? 0 : -1}
+            onKeyDown={(event) => navigate(event, d)}
+            onClick={() => chooseDay(key)}
+          >
+            {mode === "week" && (
+              <span className="cal-day-name">{shortWeekday.format(d)}</span>
+            )}
+            <strong className="cal-date-number">{d.getDate()}</strong>
+            {taskCount > 0 && (
+              <span
+                className="cal-task-indicator"
+                aria-hidden="true"
+                title={"Задач на день: " + taskCount}
+              >
+                <ListChecks size={12} strokeWidth={2.1} />
+              </span>
+            )}
+            {mode === "month" ? (
+              <span className="cal-mini-events">
+                {entries.slice(0, 3).map((item) => (
+                  <span
+                    className="cal-mini-event"
+                    key={item.id}
+                    style={eventStyle(item)}
+                    title={eventTime(item) + " · " + item.title}
+                  >
+                    <i />
+                    <span>{item.title}</span>
+                  </span>
+                ))}
+                {entries.length > 3 && <small>+{entries.length - 3} ещё</small>}
+              </span>
+            ) : (
+              <span className="cal-day-meta">
+                <span className="cal-dots">
+                  {colors.slice(0, 4).map((color) => (
+                    <i
+                      className="cal-dot"
+                      key={color}
+                      style={{ backgroundColor: color }}
+                    />
+                  ))}
+                </span>
+                {loaded && <small>{entries.length}</small>}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+
   return (
     <div className="page cal-page">
       <header className="cal-title">
-        <h1>Календарь</h1>
+        <h1>
+          {monthName.format(day)} <span>{day.getFullYear()}</span>
+        </h1>
         <div className="cal-header-actions">
+          <button type="button" className="cal-button" onClick={configure}>
+            <CalendarRange size={15} /> Календари
+          </button>
+          <button
+            type="button"
+            className="primary"
+            disabled={!canAdd}
+            onClick={composeTask}
+          >
+            <Plus size={16} /> Добавить задачу
+          </button>
+        </div>
+      </header>
+      <div className="cal-toolbar">
+        <div className="cal-mode" role="group" aria-label="Вид календаря">
+          <button
+            type="button"
+            aria-pressed={mode === "week"}
+            onClick={() => setMode("week")}
+          >
+            Неделя
+          </button>
+          <button
+            type="button"
+            aria-pressed={mode === "month"}
+            onClick={() => setMode("month")}
+          >
+            Месяц
+          </button>
+        </div>
+        <div className="cal-period">
+          <IconButton
+            label={mode === "week" ? "Предыдущая неделя" : "Предыдущий месяц"}
+            onClick={() => movePeriod(-1)}
+          >
+            <ChevronLeft size={16} />
+          </IconButton>
+          <button
+            type="button"
+            className="cal-button"
+            onClick={() => select(dateKey(new Date()))}
+          >
+            Сегодня
+          </button>
+          <IconButton
+            label={mode === "week" ? "Следующая неделя" : "Следующий месяц"}
+            onClick={() => movePeriod(1)}
+          >
+            <ChevronRight size={16} />
+          </IconButton>
           <IconButton
             label="Обновить календарь"
             disabled={refreshing}
@@ -347,280 +910,27 @@ export function CalendarView({
               className={refreshing ? "cal-refreshing" : undefined}
             />
           </IconButton>
-          <button
-            type="button"
-            className="cal-button cal-sources-button"
-            onClick={configure}
-          >
-            <CalendarPlus size={15} />
-            <span>Настроить календари</span>
-          </button>
-        </div>
-      </header>
-      <div className="cal-week-card">
-        <div className="cal-week-toolbar">
-          <h2>
-            {monthName.format(day)} <span>{day.getFullYear()}</span>
-          </h2>
-          <div className="cal-week-controls">
-            <button
-              type="button"
-              className="cal-today"
-              onClick={() => select(dateKey(new Date()))}
-            >
-              Сегодня
-            </button>
-            <IconButton
-              label="Предыдущая неделя"
-              onClick={() => select(dateKey(addDays(day, -7)))}
-            >
-              <ChevronLeft size={16} />
-            </IconButton>
-            <IconButton
-              label="Следующая неделя"
-              onClick={() => select(dateKey(addDays(day, 7)))}
-            >
-              <ChevronRight size={16} />
-            </IconButton>
-          </div>
-        </div>
-        <div
-          className="cal-week-strip"
-          ref={weekStrip}
-          role="group"
-          aria-label="Дни недели"
-        >
-          {days.map((date) => {
-            const key = dateKey(date);
-            const marks = [
-              dayColors.has(key) && "есть события",
-              hasTasks.has(key) && "есть задачи",
-            ].filter(Boolean);
-            return (
-              <button
-                key={key}
-                type="button"
-                className="cal-day"
-                aria-pressed={key === selected}
-                aria-current={key === today ? "date" : undefined}
-                aria-label={[fullDate.format(date), ...marks].join(", ")}
-                onClick={() => select(key)}
-                onKeyDown={(e) => navigate(e, date)}
-              >
-                <span>{shortWeekday.format(date)}</span>
-                <strong>{date.getDate()}</strong>
-                <span className="cal-dots" aria-hidden="true">
-                  {Array.from(dayColors.get(key) ?? [])
-                    .slice(0, 3)
-                    .map((color) => (
-                      <CalendarDot key={color} color={color} />
-                    ))}
-                  {hasTasks.has(key) && <i className="cal-dot cal-dot-task" />}
-                </span>
-              </button>
-            );
-          })}
         </div>
       </div>
-
-      <div className="cal-columns">
+      {error && (
+        <p className="cal-error" role="alert">
+          {error}{" "}
+          <button type="button" onClick={() => setRetry((n) => n + 1)}>
+            Повторить
+          </button>
+        </p>
+      )}
+      {mode === "week" && dateButtons}
+      <div className={"cal-columns cal-" + mode}>
         <div className="cal-day-content">
-          <section className="cal-day-section" aria-label="Расписание дня">
-            <div className="cal-day-heading">
-              <h2>Расписание и задачи на день</h2>
-              {selected === today && (
-                <span className="cal-today-tag">Сегодня</span>
-              )}
-            </div>
-            {error && (
-              <p className="cal-error" role="alert">
-                {error}{" "}
-                <button type="button" onClick={() => setRetry((n) => n + 1)}>
-                  Повторить
-                </button>
-              </p>
-            )}
-            {!loaded && (
-              <p className="cal-placeholder" role="status">
-                Загружаем расписание…
-              </p>
-            )}
-            {dayEvents.length > 0 && (
-              <ul className="cal-agenda">
-                {dayEvents.map((event) => (
-                  <li key={event.id}>
-                    <button
-                      type="button"
-                      className="cal-event"
-                      aria-pressed={event.id === detail?.id}
-                      onClick={() => {
-                        setEventId(event.id);
-                        detailPanel.current?.focus({ preventScroll: true });
-                        detailPanel.current?.scrollIntoView({
-                          block: "nearest",
-                        });
-                      }}
-                    >
-                      <span className="cal-event-time">{eventTime(event)}</span>
-                      <span
-                        className="cal-event-main"
-                        style={{
-                          borderLeftColor:
-                            event.calendarColor || "var(--accent)",
-                        }}
-                      >
-                        <strong>{event.title}</strong>
-                        <span className="cal-badge">
-                          <CalendarDot color={event.calendarColor} />
-                          {event.calendarName || "Календарь"}
-                        </span>
-                        {event.location && (
-                          <span className="cal-event-location">
-                            <MapPin size={12} />
-                            {event.location}
-                          </span>
-                        )}
-                      </span>
-                      <ChevronRight size={16} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {loaded && !result.error && dayEvents.length === 0 && (
-              <div className="cal-empty">
-                <span className="cal-empty-icon">
-                  <CalendarDays size={21} strokeWidth={1.5} />
-                </span>
-                <div>
-                  <h3>На этот день событий нет</h3>
-                  {showConnect && (
-                    <button
-                      type="button"
-                      className="cal-link"
-                      disabled={busy}
-                      onClick={configure}
-                    >
-                      Подключить календарь <ArrowUpRight size={13} />
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-          </section>
-
-          <section className="cal-tasks-section" aria-label="Задачи на день">
-            <div className="cal-day-heading">
-              <h2>
-                <CheckSquare2 size={17} />
-                Задачи из вашей памяти
-              </h2>
-              <span className="cal-task-count">{dayTasks.length}</span>
-            </div>
-            {dayTasks.length > 0 && (
-              <ul className="cal-task-list">
-                {dayTasks.map(({ topic, task, scheduled }) => (
-                  <li key={topic.id + "/" + task.id} className="task-row">
-                    <button
-                      className="cal-task"
-                      type="button"
-                      role="checkbox"
-                      aria-checked={task.done}
-                      aria-label={task.text}
-                      disabled={busy}
-                      onClick={() => {
-                        void save(async () => {
-                          await backend.toggleTask(topic.id, task.id);
-                          await reload();
-                        });
-                      }}
-                    >
-                      <span className="cal-check">
-                        {task.done && <Check size={13} />}
-                      </span>
-                      <span className="cal-task-name">{task.text}</span>
-                      <span className="cal-task-source">
-                        {scheduled ? "Календарь" : "Без даты"} · {topic.title}
-                      </span>
-                    </button>
-                    <IconButton
-                      label="Удалить задачу"
-                      disabled={busy}
-                      onClick={() =>
-                        void save(async () => {
-                          await backend.deleteTask(topic.id, task.id);
-                          await reload();
-                        })
-                      }
-                    >
-                      <Trash2 size={15} />
-                    </IconButton>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {!composing ? (
-              <button
-                type="button"
-                className="cal-add-task"
-                disabled={!inbox || busy}
-                onClick={() => setComposing(true)}
-              >
-                <Plus size={15} />
-                Добавить задачу
-              </button>
-            ) : (
-              <form
-                className="cal-task-form"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (!taskTitle.trim() || !inbox) return;
-                  void save(async () => {
-                    await backend.addTask(
-                      inbox.id,
-                      taskTitle.trim(),
-                      "Календарь · " + selected,
-                    );
-                    setTaskTitle("");
-                    setComposing(false);
-                    await reload();
-                  });
-                }}
-              >
-                <input
-                  autoFocus
-                  aria-label="Название задачи"
-                  placeholder="Название задачи"
-                  value={taskTitle}
-                  required
-                  disabled={busy}
-                  onChange={(e) => setTaskTitle(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") {
-                      setComposing(false);
-                      setTaskTitle("");
-                    }
-                  }}
-                />
-                <button
-                  className="primary"
-                  disabled={!taskTitle.trim() || busy}
-                >
-                  Добавить
-                </button>
-                <IconButton
-                  label="Отменить добавление"
-                  disabled={busy}
-                  onClick={() => {
-                    setComposing(false);
-                    setTaskTitle("");
-                  }}
-                >
-                  <X size={15} />
-                </IconButton>
-              </form>
-            )}
-          </section>
+          {mode === "month" ? (
+            dateButtons
+          ) : (
+            <>
+              {agenda}
+              {taskList}
+            </>
+          )}
         </div>
         <aside
           className="cal-focus"
@@ -629,25 +939,43 @@ export function CalendarView({
           aria-label={detail ? "Детали встречи" : "Выбранный день"}
         >
           {detail ? (
-            <div className="cal-detail">
+            <div className="cal-detail" style={eventStyle(detail)}>
+              <div className="cal-detail-top">
+                <CalendarBadge event={detail} />
+                <IconButton
+                  label="Вернуться к сводке дня"
+                  onClick={() => setEventId("")}
+                >
+                  <X size={15} />
+                </IconButton>
+              </div>
               <h2>{detail.title}</h2>
-              <span className="cal-badge">
-                <CalendarDot color={detail.calendarColor} />
-                {detail.calendarName || "Календарь"}
-              </span>
               <p>
-                <CalendarDays size={16} />
-                {headingDate.format(localDay(detail.date))}
+                <CalendarDays size={15} />{" "}
+                {eventDates(detail.original, headingDate)}
               </p>
               <p>
-                <Clock3 size={16} />
-                {eventTime(detail)}
+                <Clock3 size={15} /> {eventTime(detail.original)}{" "}
+                {detail.allDay ? "" : timeZone}
               </p>
-              {detail.location && (
-                <p>
-                  <MapPin size={16} />
-                  {detail.location}
-                </p>
+              {detail.location && <LocationChip location={detail.location} />}
+              {link && (
+                <button
+                  type="button"
+                  className="cal-link cal-open-meeting"
+                  title={link.href}
+                  onClick={() =>
+                    void backend
+                      .openExternalUrl(link.href)
+                      .catch(() => report("Не удалось открыть ссылку."))
+                  }
+                >
+                  {link.video ? <Video size={14} /> : <MapPin size={14} />}
+                  {link.video
+                    ? "Присоединиться к видеозвонку"
+                    : "Открыть место"}
+                  <ArrowUpRight size={13} />
+                </button>
               )}
               {detail.notes && (
                 <div className="cal-detail-notes">{detail.notes}</div>
@@ -657,61 +985,89 @@ export function CalendarView({
                   type="button"
                   className="primary"
                   disabled={!noteTopic || busy}
-                  onClick={() => createNote(detail)}
+                  onClick={() => createNote(detail.original)}
                 >
-                  <SquarePen size={15} />
-                  Создать конспект встречи
+                  <SquarePen size={15} /> Создать конспект
                 </button>
                 <button
                   type="button"
                   className="cal-button"
                   disabled={busy}
-                  onClick={() => {
-                    const prompt =
+                  onClick={() =>
+                    ask(
                       "Помоги подготовиться к встрече «" +
-                      detail.title +
-                      "» " +
-                      fullDate.format(localDay(detail.date)) +
-                      ", " +
-                      eventTime(detail) +
-                      ". Найди в моей памяти связанные заметки и открытые задачи.";
-                    ask(prompt);
-                  }}
+                        detail.title +
+                        "» " +
+                        eventDates(detail.original, fullDate) +
+                        ", " +
+                        eventTime(detail.original) +
+                        ". Найди в моей памяти связанные заметки и открытые задачи.",
+                    )
+                  }
                 >
-                  <MessageCircle size={15} />
-                  Спросить {APP_NAME} о встрече
+                  <MessageCircle size={15} /> Спросить {APP_NAME} о встрече
                 </button>
               </div>
             </div>
           ) : (
-            <div className="cal-day-focus">
-              <span className="cal-focus-weekday">
-                {new Intl.DateTimeFormat("ru-RU", { weekday: "long" }).format(
-                  day,
+            <>
+              <div className="cal-summary">
+                <div className="cal-summary-heading">
+                  <span className="cal-summary-icon">
+                    <CalendarDays size={18} strokeWidth={1.6} />
+                  </span>
+                  <div>
+                    <small>
+                      {selected === today
+                        ? "Сегодня"
+                        : shortWeekday.format(day)}
+                    </small>
+                    <h2>{shortDate.format(day)}</h2>
+                  </div>
+                </div>
+                <dl className="cal-stats">
+                  <div>
+                    <dt>Событий</dt>
+                    <dd>
+                      {loaded && (!error || dayEvents.length)
+                        ? dayEvents.length
+                        : "—"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>На встречах</dt>
+                    <dd>
+                      {loaded && (!error || dayEvents.length)
+                        ? formatDuration(summary.duration)
+                        : "—"}
+                    </dd>
+                  </div>
+                </dl>
+                {summary.next && (
+                  <div className="cal-next">
+                    <small>
+                      <Clock3 size={13} /> Через{" "}
+                      {countdown(summary.next.minutes)}
+                    </small>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (summary.next) chooseEvent(summary.next.event);
+                      }}
+                    >
+                      {summary.next.event.title} <ChevronRight size={13} />
+                    </button>
+                  </div>
                 )}
-              </span>
-              <strong className="cal-focus-date">{day.getDate()}</strong>
-              <span>
-                {new Intl.DateTimeFormat("ru-RU", {
-                  month: "long",
-                  day: "numeric",
-                })
-                  .format(day)
-                  .replace(/^\d+\s+/, "")}{" "}
-                {day.getFullYear()}
-              </span>
-              <div className="cal-focus-totals">
-                <span>
-                  Событий
-                  <strong>
-                    {loaded && !result.error ? dayEvents.length : "—"}
-                  </strong>
-                </span>
-                <span>
-                  Задач<strong>{dayTasks.length}</strong>
-                </span>
+                {taskComposer}
               </div>
-            </div>
+              {mode === "month" && (
+                <>
+                  {agenda}
+                  {taskList}
+                </>
+              )}
+            </>
           )}
         </aside>
       </div>
