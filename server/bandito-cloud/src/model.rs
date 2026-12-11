@@ -1,0 +1,80 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize)]
+pub struct Register {
+    pub email: String,
+    pub password: String,
+    pub display_name: Option<String>,
+    pub device_name: Option<String>,
+    pub platform: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Login {
+    pub email: String,
+    pub password: String,
+    pub device_name: Option<String>,
+    pub platform: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct User {
+    pub id: String,
+    pub email: String,
+    pub display_name: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Device {
+    pub device_name: String,
+    pub platform: String,
+    pub created_at: String,
+    pub last_seen_at: String,
+    pub is_current: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct SignedIn {
+    pub token: String,
+    pub user: User,
+    pub devices: Vec<Device>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Me {
+    pub user: User,
+    pub devices: Vec<Device>,
+    pub sync_version: u64,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+pub struct Snapshot {
+    pub version: u64,
+    pub updated_at: Option<String>,
+    pub updated_by_device: Option<String>,
+    pub payload_json: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Push {
+    pub base_version: u64,
+    pub device_name: String,
+    pub payload_json: String,
+    #[serde(default)]
+    pub force: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Saved {
+    pub version: u64,
+    pub updated_at: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Conflict {
+    pub error: String,
+    pub server_version: u64,
+    pub payload_json: Option<String>,
+    pub updated_at: Option<String>,
+}

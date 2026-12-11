@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Bandito собирает заметки, решения и задачи в локальной памяти на вашем Mac.">
+  <title>Bandito — память для ваших AI-инструментов</title>
+  <style>
+    :root { --bg:#141416; --surface:#1d1d20; --line:#343437; --ink:#f4f4f6; --muted:#aaaab2; --accent:#eb8728;
+      font-family:Geist,Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink) }
+    * { box-sizing:border-box }
+    body { max-width:1180px; margin:auto; padding:0 clamp(22px,5vw,72px) }
+    header,footer { display:flex; align-items:center; justify-content:space-between; padding:23px 0; border-bottom:1px solid var(--line) }
+    .brand { display:inline-flex; gap:10px; align-items:center; font-weight:700; font-size:20px; letter-spacing:-.05em }
+    .mark { display:inline-block; width:21px; height:21px; border:5px solid var(--accent); border-radius:3px 10px 10px 3px; transform:rotate(-8deg) }
+    a { color:inherit; text-underline-offset:4px }
+    a:focus-visible,summary:focus-visible { outline:2px solid var(--accent); outline-offset:5px }
+    header a { color:var(--muted); font-size:14px }
+    main { min-height:65vh; display:grid; grid-template-columns:1.2fr 1fr; gap:clamp(28px,6vw,82px); align-items:center; padding:clamp(64px,10vw,145px) 0 }
+    h1 { margin:0; font-weight:550; font-size:clamp(48px,6vw,82px); line-height:1.01; letter-spacing:-.065em }
+    h1 em { color:var(--accent); font-style:normal }
+    .pitch { max-width:40ch; margin:22px 0 30px; color:var(--muted); font-size:18px; line-height:1.5 }
+    .button { display:inline-flex; align-items:center; gap:18px; background:var(--accent); color:#21170f; padding:13px 20px; border-radius:10px; text-decoration:none; font-weight:650 }
+    .button:hover { background:#ffa552 }
+    .notebook { position:relative; isolation:isolate; margin:12px 10px; padding:26px; background:var(--surface); border:1px solid var(--line); border-radius:14px }
+    .notebook::before { content:""; position:absolute; z-index:-1; inset:-9px 10px auto; height:7px; border-radius:10px 10px 0 0; background:#373432 }
+    .notebook h2 { margin:0 0 25px; font-size:13px; color:var(--muted); font-weight:500 }
+    details { border-top:1px solid var(--line); padding:15px 0 }
+    details:last-child { padding-bottom:0 }
+    summary { cursor:pointer; font-weight:550; font-size:17px }
+    summary::marker { color:var(--accent); font-size:.8em }
+    details p { margin:12px 0 0 18px; color:var(--muted); font-size:15px; line-height:1.55 }
+    footer { border-bottom:0; border-top:1px solid var(--line); gap:20px; color:var(--muted); font-size:14px }
+    @media(max-width:740px) { main { grid-template-columns:1fr; padding:50px 0; gap:44px } .notebook { margin:0 } footer { flex-wrap:wrap } }
+  </style>
+</head>
+<body>
+  <header><span class="brand"><span class="mark" aria-hidden="true"></span>Bandito</span><a href="https://github.com/sysrootix/bandito-dev">GitHub ↗</a></header>
+  <main>
+    <section aria-labelledby="pitch">
+      <h1 id="pitch">Одна память<br>для <em>ваших AI</em></h1>
+      <p class="pitch">Храните заметки, задачи и решения на вашем Mac. Открывайте нужные темы для AI и переносите их между устройствами.</p>
+      <a class="button" href="https://github.com/sysrootix/bandito-dev/releases">Сборки для macOS <span aria-hidden="true">↓</span></a>
+    </section>
+    <section class="notebook" aria-labelledby="notebook-title">
+      <h2 id="notebook-title">Пример блокнота · Поездка</h2>
+      <details open><summary>Маршрут на выходные</summary><p>В субботу утром — поезд до моря. Последний участок пройдём пешком вдоль берега.</p></details>
+      <details><summary>Что взять с собой</summary><p>Скачанная карта, термос и непромокаемая куртка.</p></details>
+      <details><summary>Идея для следующей поездки</summary><p>Остаться на ночь и встретить рассвет у маяка.</p></details>
+    </section>
+  </main>
+  <footer><span lang="en">One local memory for your notes, tasks and AI tools.</span><span>bandito.dev</span></footer>
+</body>
+</html>
