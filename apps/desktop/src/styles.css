@@ -1521,3 +1521,46 @@ details[open] summary > svg:last-child {
     flex-wrap: wrap;
   }
 }
+
+.memory-thinking,
+.voice-listening {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.memory-thinking {
+  padding: 12px 0 3px;
+}
+.memory-thinking > span,
+.voice-listening > svg {
+  color: var(--accent);
+  animation: voice-breathe 1.6s ease-in-out infinite alternate;
+}
+.memory-thinking > span {
+  width: 7px;
+  height: 7px;
+  background: var(--accent);
+  border-radius: 50%;
+}
+.voice-listening {
+  width: 100%;
+  padding: 9px 12px;
+  margin-bottom: 6px;
+  border-radius: 9px;
+  background: #eb872817;
+  color: #edbb86;
+  text-align: left;
+}
+@keyframes voice-breathe {
+  to {
+    opacity: 0.4;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .memory-thinking > span,
+  .voice-listening > svg {
+    animation: none;
+  }
+}

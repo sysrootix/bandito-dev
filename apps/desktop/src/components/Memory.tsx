@@ -20,110 +20,22 @@ import {
   SquarePen,
   X,
 } from "lucide-react";
-import { backend } from "../lib/backend";
+import { backend, isDesktop } from "../lib/backend";
 import { APP_NAME } from "../config/brand";
-import type { AiConnection, Note, Topic } from "../lib/model";
+import type { ChatProvider, MemoryAnswer, Note, Topic } from "../lib/model";
 import { errorMessage, IconButton, Mark, TopicIcon, when } from "./shared";
 import { SelectDropdown } from "./SelectDropdown";
 import relief from "../assets/memory-relief.png";
 
-interface Source {
-  id: string;
-  title: string;
-  note?: string;
-}
 interface Exchange {
   question: string;
   answer: string;
-  sources: Source[];
+  sources: MemoryAnswer["sources"];
+  author: string;
   step: string;
 }
-interface SpeechSession {
-  lang: string;
-  start(): void;
-  abort(): void;
-  onresult: ((event: { results: { transcript: string }[][] }) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-}
-type SpeechWindow = Window & {
-  SpeechRecognition?: new () => SpeechSession;
-  webkitSpeechRecognition?: new () => SpeechSession;
-};
 const taskPrompt = "Какие задачи открыты?";
 const recentPrompt = "Что нового в записях?";
-function answerFromMemory(
-  question: string,
-  topics: Topic[],
-): Omit<Exchange, "question"> {
-  const words = question.toLocaleLowerCase("ru").match(/[\p{L}\p{N}]+/gu) || [];
-  const stems = words
-    .filter(
-      (w) =>
-        w.length > 2 &&
-        !["что", "какие", "есть", "мне", "про", "для", "моих", "меня"].includes(
-          w,
-        ),
-    )
-    .map((w) => w.slice(0, Math.max(3, w.length - 2)));
-  const mentions = topics.filter((t) =>
-    t.title
-      .toLowerCase()
-      .split(/\s+/)
-      .some((w) => w.length > 3 && stems.some((s) => w.startsWith(s))),
-  );
-  const scope = mentions.length ? mentions : topics;
-  if (words.some((w) => /^(задач|сделать|планир)/.test(w))) {
-    const items = scope.flatMap((t) =>
-      t.tasks
-        .filter((task) => !task.done)
-        .map((task) => ({ text: task.text, topic: t })),
-    );
-    const sources = [...new Set(items.map((i) => i.topic))].map((t) => ({
-      id: t.id,
-      title: t.title,
-    }));
-    return {
-      answer: items.length
-        ? items.map((i) => "• " + i.text).join("\n")
-        : "В доступных темах нет открытых задач.",
-      sources,
-      step: "Проверил незавершённые задачи в доступных темах.",
-    };
-  }
-  const recent = words.some((w) => /^(ново|последн|недавн|свеж)/.test(w));
-  const notes = scope
-    .flatMap((t) =>
-      t.notes.map((n) => {
-        const content = [t.title, n.title, n.body].join(" ").toLowerCase();
-        return {
-          topic: t,
-          note: n,
-          score: stems.filter((w) => content.includes(w)).length,
-        };
-      }),
-    )
-    .filter((item) => recent || item.score > 0)
-    .sort(
-      (a, b) =>
-        (recent ? 0 : b.score - a.score) ||
-        b.note.updated_at.localeCompare(a.note.updated_at),
-    )
-    .slice(0, 3);
-  return {
-    answer: notes.length
-      ? notes.map(({ note }) => note.title + "\n" + note.body).join("\n\n")
-      : "В доступных записях совпадений нет. Попробуйте название темы или слово из заметки.",
-    sources: notes.map(({ topic, note }) => ({
-      id: topic.id,
-      note: note.id,
-      title: note.title,
-    })),
-    step: recent
-      ? "Собрал последние записи из доступных тем по дате."
-      : "Нашёл совпадения в названиях и текстах доступных тем.",
-  };
-}
 const dateLabel = () =>
   new Intl.DateTimeFormat("ru-RU", {
     weekday: "long",
@@ -133,6 +45,9 @@ const dateLabel = () =>
 export function Memory({
   topics,
   provider,
+  active,
+  askMemory,
+  prep,
   open,
   reload,
   report,
@@ -143,7 +58,10 @@ export function Memory({
   vaultBusy,
 }: {
   topics: Topic[];
-  provider?: AiConnection;
+  provider: { id: ChatProvider; name: string; allowedTopics: string[] };
+  active: boolean;
+  askMemory: (question: string) => Promise<MemoryAnswer>;
+  prep: { question: string } | null;
   open: (id: string, note?: string) => void;
   reload: () => Promise<void>;
   report: (message: string) => void;
@@ -154,7 +72,7 @@ export function Memory({
   vaultBusy: boolean;
 }) {
   const [threads, setThreads] = useState<Record<string, Exchange[]>>({});
-  const scopeKey = JSON.stringify([provider?.id, provider?.allowed_topics]);
+  const scopeKey = JSON.stringify([provider.id, provider.allowedTopics]);
   const messages = threads[scopeKey] ?? [];
   const [draft, setDraft] = useState("");
   const [mode, setMode] = useState<"ask" | "save">("ask");
@@ -167,32 +85,64 @@ export function Memory({
     text: string;
   } | null>(null);
   const [busy, setBusy] = useState(false),
-    [listening, setListening] = useState(false);
+    [pending, setPending] = useState<{
+      scope: string;
+      question: string;
+      label: string;
+    } | null>(null);
+  const [voice, setVoice] = useState<
+    "idle" | "starting" | "listening" | "stopping"
+  >("idle");
+  const voiceState = useRef(voice);
+  const changeVoice = (next: typeof voice) => {
+    voiceState.current = next;
+    setVoice(next);
+  };
+  const visible = useRef(active);
+  const voiceGeneration = useRef(0);
+  const mounted = useRef(true);
   const end = useRef<HTMLDivElement>(null),
     input = useRef<HTMLTextAreaElement>(null),
     file = useRef<HTMLInputElement>(null);
-  const speech = useRef<SpeechSession | null>(null),
-    sending = useRef(false);
+  const sending = useRef(false);
+  const thinking = pending?.scope === scopeKey ? pending : null;
   useEffect(() => {
-    if (messages.length) end.current?.scrollIntoView({ block: "nearest" });
-  }, [messages]);
-  useEffect(
-    () => () => {
-      if (speech.current) {
-        speech.current.onend = null;
-        speech.current.onerror = null;
-        speech.current.abort();
-      }
-    },
-    [],
-  );
+    end.current?.scrollIntoView({ block: "nearest" });
+  }, [messages.length, thinking]);
+  useEffect(() => {
+    if (!prep) return;
+    setDraft(prep.question);
+    setMode("ask");
+    setAttachment(null);
+    input.current?.focus();
+  }, [prep]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    visible.current = active;
+    return () => {
+      visible.current = false;
+      ++voiceGeneration.current;
+      // Leaving Memory also turns off the microphone and retains captured text.
+      if (voiceState.current === "listening") void finishDictation();
+    };
+  }, [active]);
   const recent = topics
     .flatMap((topic) => topic.notes.map((note) => ({ topic, note })))
     .sort((a, b) => b.note.updated_at.localeCompare(a.note.updated_at))
     .slice(0, 3);
   const ask = async (query = draft) => {
     const question = query.trim();
-    if (sending.current || (!question && !attachment)) return;
+    if (
+      sending.current ||
+      voiceState.current !== "idle" ||
+      (!question && !attachment)
+    )
+      return;
     sending.current = true;
     setBusy(true);
     try {
@@ -213,73 +163,98 @@ export function Memory({
             (topics.find((t) => t.id === target)?.title || "") +
             "».",
           sources: [{ id: target, title: note.title, note: note.id }],
+          author: APP_NAME,
           step: "Добавил заметку в выбранную тему.",
         };
       } else {
-        const allowed = provider
-          ? topics.filter(
-              (t) =>
-                provider.enabled &&
-                provider.allowed_topics.includes(t.id) &&
-                (provider.id === "local" || !t.private_by_default),
-            )
-          : topics;
-        reply = answerFromMemory(question, allowed);
+        const label =
+          provider.id === "codex"
+            ? "Codex ищет в памяти и думает…"
+            : provider.id === "claude"
+              ? "Claude думает…"
+              : "Ищу в вашей памяти…";
+        setPending({ scope: scopeKey, question, label });
+        const result = await askMemory(question);
+        reply = {
+          answer: result.answer,
+          sources: result.sources,
+          author: result.providerLabel,
+          step: result.usedAi
+            ? `Ответ подготовил ${result.providerLabel} по доступным темам.`
+            : "Ответ получен с помощью локального поиска.",
+        };
       }
       const exchange = { question: question || attachment!.name, ...reply };
       setThreads((previous) => ({
         ...previous,
         [scopeKey]: [...(previous[scopeKey] ?? []), exchange],
       }));
-      setDraft("");
-      setAttachment(null);
-      setMode("ask");
+      setDraft((current) => (current === query ? "" : current));
+      setAttachment((current) => (current === attachment ? null : current));
+      if (mode === "save") setMode("ask");
     } catch (e) {
       report(errorMessage(e));
     } finally {
+      setPending(null);
       sending.current = false;
       setBusy(false);
     }
   };
-  const dictate = () => {
-    if (listening) {
-      speech.current?.abort();
-      return;
+  function voiceError(cause: unknown) {
+    const message = errorMessage(cause);
+    if (
+      isDesktop &&
+      /permission|authoriz|denied|разрешени|доступ|запрещ/i.test(message)
+    ) {
+      return `Разрешите ${APP_NAME} доступ к микрофону и распознаванию речи в «Системные настройки → Конфиденциальность и безопасность».`;
     }
-    const api = window as SpeechWindow;
-    const Speech = api.SpeechRecognition || api.webkitSpeechRecognition;
-    input.current?.focus();
-    if (!Speech) {
-      report(
-        "Используйте «Правка → Начать диктовку» на Mac или диктовку клавиатуры.",
-      );
-      return;
-    }
+    return message;
+  }
+  async function finishDictation() {
+    changeVoice("stopping");
     try {
-      const session = new Speech();
-      speech.current = session;
-      session.lang = "ru-RU";
-      session.onresult = (e) =>
-        setDraft((old) =>
-          [old, e.results[0]?.[0]?.transcript].filter(Boolean).join(" "),
-        );
-      session.onend = () => setListening(false);
-      session.onerror = () => {
-        setListening(false);
-        report("Диктовка недоступна. Проверьте разрешение микрофона.");
-      };
-      session.start();
-      setListening(true);
-    } catch {
-      setListening(false);
-      report("Не удалось включить микрофон.");
+      const result = await backend.stopDictation();
+      if (!mounted.current) return;
+      const text = result.text.trim();
+      if (text)
+        setDraft((old) => [old.trimEnd(), text].filter(Boolean).join(" "));
+      if (result.error) report(voiceError(result.error));
+      else if (!text && visible.current)
+        report("Речь не распознана. Попробуйте продиктовать ещё раз.");
+    } catch (error) {
+      if (mounted.current) report(voiceError(error));
+    } finally {
+      if (mounted.current) changeVoice("idle");
     }
-  };
+  }
+  async function dictate() {
+    if (voiceState.current === "listening") return finishDictation();
+    if (voiceState.current !== "idle" || sending.current) return;
+    const generation = voiceGeneration.current;
+    changeVoice("starting");
+    try {
+      const result = await backend.startDictation();
+      if (result.started) {
+        if (!visible.current || generation !== voiceGeneration.current) {
+          await finishDictation();
+          return;
+        }
+        changeVoice("listening");
+        input.current?.focus();
+        return;
+      }
+      if (mounted.current)
+        report(voiceError(result.message || "Не удалось включить микрофон."));
+    } catch (error) {
+      if (mounted.current) report(voiceError(error));
+    }
+    if (mounted.current) changeVoice("idle");
+  }
   return (
     <div className="memory">
       <div className="memory-scroll">
         <div className="memory-content">
-          {!messages.length ? (
+          {!messages.length && !thinking ? (
             <>
               <div className="hero">
                 <img src={relief} alt="" className="relief" />
@@ -419,6 +394,7 @@ export function Memory({
                 <h2>Разговор с памятью</h2>
                 <button
                   className="subtle"
+                  disabled={busy}
                   onClick={() =>
                     setThreads((previous) => ({ ...previous, [scopeKey]: [] }))
                   }
@@ -432,7 +408,7 @@ export function Memory({
                   <div className="question">{m.question}</div>
                   <div className="answer-name">
                     <Mark size={18} />
-                    {APP_NAME}
+                    {m.author}
                   </div>
                   <p className="selectable-text">{m.answer}</p>
                   <div className="chips">
@@ -440,7 +416,7 @@ export function Memory({
                       <button
                         className="pill"
                         key={s.id + (s.note || "")}
-                        onClick={() => open(s.id, s.note)}
+                        onClick={() => open(s.id, s.note ?? undefined)}
                       >
                         <FileText size={12} />
                         {s.title}
@@ -457,6 +433,15 @@ export function Memory({
                   </details>
                 </article>
               ))}
+              {thinking && (
+                <article className="exchange">
+                  <div className="question">{thinking.question}</div>
+                  <div className="memory-thinking" role="status">
+                    <span />
+                    {thinking.label}
+                  </div>
+                </article>
+              )}
               <div ref={end} />
             </div>
           )}
@@ -503,6 +488,23 @@ export function Memory({
               </IconButton>
             </div>
           )}
+          {voice !== "idle" && (
+            <button
+              type="button"
+              className="voice-listening"
+              disabled={voice !== "listening"}
+              onClick={() => void dictate()}
+            >
+              <Mic size={14} />
+              <span role="status">
+                {voice === "starting"
+                  ? "Включаю микрофон…"
+                  : voice === "stopping"
+                    ? "Распознаю речь…"
+                    : "Слушаю… нажмите ещё раз, чтобы остановить"}
+              </span>
+            </button>
+          )}
           <textarea
             ref={input}
             rows={2}
@@ -531,8 +533,11 @@ export function Memory({
               <Paperclip size={17} />
             </IconButton>
             <IconButton
-              label={listening ? "Остановить диктовку" : "Диктовать"}
-              active={listening}
+              label={
+                voice === "listening" ? "Остановить диктовку" : "Диктовать"
+              }
+              active={voice === "listening"}
+              disabled={busy || voice === "starting" || voice === "stopping"}
               onClick={dictate}
             >
               <Mic size={17} />
@@ -581,6 +586,7 @@ export function Memory({
               aria-label="Отправить"
               disabled={
                 busy ||
+                voice !== "idle" ||
                 (!draft.trim() && !attachment) ||
                 (mode === "save" && !target)
               }
@@ -592,7 +598,8 @@ export function Memory({
         </div>
         <div className="composer-hint">
           <span>
-            <Sparkles size={11} /> Локальный поиск по памяти
+            <Sparkles size={11} />{" "}
+            {mode === "save" ? "Запись в память" : provider.name}
           </span>
           <span>
             <CornerDownLeft size={11} /> Отправить

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Asterisk,
   BookOpen,
+  CalendarDays,
   ChevronRight,
   Command,
   Compass,
@@ -21,6 +22,8 @@ import { backend, isDesktop } from "./lib/backend";
 import { AccountButton, AuthScreen } from "./components/AuthScreen";
 import { Guide, showWelcome } from "./components/Guide";
 import type {
+  ChatProvider,
+  MemoryAnswer,
   CloudSessionStatus,
   DiscoveryReport,
   VaultSettings,
@@ -28,6 +31,8 @@ import type {
 } from "./lib/model";
 import { CreateTopic } from "./components/CreateTopic";
 import { Memory } from "./components/Memory";
+import { CalendarView } from "./components/CalendarView";
+import { CalendarPicker } from "./components/CalendarPicker";
 import { Connections } from "./components/Connections";
 import { Protection } from "./components/Protection";
 import { Search } from "./components/Search";
@@ -37,6 +42,7 @@ import { errorMessage, IconButton, Mark, TopicIcon } from "./components/shared";
 const sections = [
   { id: "memory", title: "Память", icon: Layers3 },
   { id: "topics", title: "Темы", icon: BookOpen },
+  { id: "calendar", title: "Календарь", icon: CalendarDays },
   { id: "links", title: "Связи", icon: Workflow },
   { id: "protection", title: "Защита", icon: ShieldCheck },
 ] as const;
@@ -151,6 +157,9 @@ function Workspace({
     [providerId, setProviderId] = useState("");
   const [busy, setBusy] = useState(false),
     [notice, setNotice] = useState("");
+  const [calendarPicker, setCalendarPicker] = useState(false);
+  const [calendarRevision, setCalendarRevision] = useState(0);
+  const [prep, setPrep] = useState<{ question: string } | null>(null);
   const saving = useRef(false),
     generation = useRef(0),
     toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -166,9 +175,8 @@ function Workspace({
     if (discoveryGeneration.current === generation) setDiscovery(result);
   }, []);
   useEffect(() => {
-    if (view === "links" || view === "protection")
-      void refreshDiscovery().catch((e) => report(errorMessage(e)));
-  }, [view, refreshDiscovery, report]);
+    void refreshDiscovery().catch((e) => report(errorMessage(e)));
+  }, [refreshDiscovery, report]);
   const reload = useCallback(async () => {
     const revision = ++generation.current;
     const latest = await backend.snapshot();
@@ -233,13 +241,88 @@ function Workspace({
       setDrawer(false);
     }
   };
-  const providerList =
-    snapshot?.settings.ai_connections.filter((a) =>
-      ["claude", "chatgpt", "gemini", "local"].includes(a.id),
-    ) || [];
+  const providers = (
+    [
+      ["codex", "Codex (ChatGPT)", "codex", "chatgpt"],
+      ["claude", "Claude", "claude-code", "claude"],
+      ["local", "Локальный поиск", "", "local"],
+    ] as const
+  ).map(([id, name, toolId, settingsId]) => {
+    const tool = discovery?.ai_tools.find((item) => item.id === toolId);
+    const scopes = snapshot?.settings.ai_connections.find(
+      (item) => item.id === settingsId,
+    );
+    return {
+      id,
+      name,
+      settingsId,
+      available: id === "local" || !!(tool?.installed || tool?.connected),
+      connected: !!tool?.connected || !!(tool?.installed && scopes?.enabled),
+      allowedTopics: topics
+        .filter((t) =>
+          scopes
+            ? scopes.allowed_topics.includes(t.id) &&
+              (scopes.enabled || !t.private_by_default)
+            : !t.private_by_default && (id === "local" || t.id === "today"),
+        )
+        .map((t) => t.id)
+        .sort(),
+    };
+  });
   const provider =
-    providerList.find((a) => a.enabled && a.id === providerId) ||
-    providerList.find((a) => a.enabled);
+    providers.find((p) => p.id === providerId && p.available) ??
+    providers.find((p) => p.connected) ??
+    providers[2];
+  const assistantChanged = (id: ChatProvider, connected: boolean) => {
+    if (connected) setProviderId(id);
+    else if (provider.id === id) setProviderId("");
+  };
+  async function askMemory(question: string): Promise<MemoryAnswer> {
+    // Older installations granted terminal access independently of the chat setting.
+    // Activate chat on the user's first question, retaining the existing topic grant.
+    const chat = snapshot?.settings.ai_connections.find(
+      (ai) => ai.id === provider.settingsId,
+    );
+    if (provider.id !== "local" && !chat?.enabled) {
+      const saved = await act(async () => {
+        const { settings, topics } = await backend.snapshot();
+        const entry = settings.ai_connections.find(
+          (ai) => ai.id === provider.settingsId,
+        );
+        if (entry?.enabled) return;
+        const allowed = topics
+          .filter(
+            (t) =>
+              !t.private_by_default &&
+              (entry ? entry.allowed_topics.includes(t.id) : t.id === "today"),
+          )
+          .map((t) => t.id);
+        const updated = {
+          name: provider.name,
+          icon: "",
+          color: "",
+          description: "",
+          ...entry,
+          id: provider.settingsId,
+          enabled: true,
+          allowed_topics: allowed,
+        };
+        await backend.saveSettings({
+          ...settings,
+          ai_connections: entry
+            ? settings.ai_connections.map((ai) =>
+                ai.id === entry.id ? updated : ai,
+              )
+            : [...settings.ai_connections, updated],
+        });
+      });
+      if (!saved)
+        throw new Error(
+          "Не удалось включить помощника. Проверьте его доступ в разделе «Связи».",
+        );
+    }
+    return backend.askAiMemory({ provider: provider.id, question });
+  }
   const active = sections.find((s) => s.id === view)!;
   useEffect(() => {
     document.title = active.title + " · " + APP_NAME;
@@ -374,32 +457,21 @@ function Workspace({
             <SelectDropdown
               label="Выбрать помощника"
               className="ai-select"
-              value={provider?.id || "self"}
+              value={provider.id}
               onChange={setProviderId}
-              options={[
-                ...(!providerList.some((a) => a.enabled)
-                  ? [
-                      {
-                        value: "self",
-                        label: "Локально",
-                        icon: <Cpu size={15} />,
-                      },
-                    ]
-                  : []),
-                ...providerList.map((a) => ({
-                  value: a.id,
-                  label:
-                    (a.id === "local" ? "Локально" : a.name) +
-                    (a.enabled ? "" : " · выключено"),
-                  icon:
-                    a.id === "claude" ? (
-                      <Asterisk size={16} />
-                    ) : (
-                      <Cpu size={15} />
-                    ),
-                  disabled: !a.enabled,
-                })),
-              ]}
+              options={providers.map((p) => ({
+                value: p.id,
+                label: p.name,
+                icon:
+                  p.id === "claude" ? (
+                    <Asterisk size={16} />
+                  ) : p.id === "local" ? (
+                    <Glass size={15} />
+                  ) : (
+                    <Cpu size={15} />
+                  ),
+                disabled: !p.available,
+              }))}
             />
           )}
         </header>
@@ -426,6 +498,9 @@ function Workspace({
                 clearSamples={() => act(backend.clearSampleData)}
                 vaultBusy={busy}
                 provider={provider}
+                askMemory={askMemory}
+                active={view === "memory"}
+                prep={prep}
                 open={openTopic}
                 reload={reload}
                 report={report}
@@ -442,8 +517,26 @@ function Workspace({
                 busy={busy}
               />
             )}
+            {view === "calendar" && (
+              <CalendarView
+                topics={topics}
+                reload={reload}
+                open={openTopic}
+                configure={() => setCalendarPicker(true)}
+                revision={calendarRevision}
+                report={report}
+                ask={(question) => {
+                  setPrep({ question });
+                  go("memory");
+                }}
+              />
+            )}
             {view === "links" && (
               <Connections
+                calendarRevision={calendarRevision}
+                onAssistantChange={assistantChanged}
+                configureCalendar={() => setCalendarPicker(true)}
+                openTopic={openTopic}
                 discovery={discovery}
                 refreshDiscovery={refreshDiscovery}
                 reload={reload}
@@ -473,6 +566,16 @@ function Workspace({
           </>
         )}
       </div>
+      {calendarPicker && (
+        <CalendarPicker
+          close={() => setCalendarPicker(false)}
+          onChanged={() => setCalendarRevision((value) => value + 1)}
+          openCalendar={() => {
+            setCalendarPicker(false);
+            go("calendar");
+          }}
+        />
+      )}
       {creatingTopic && (
         <CreateTopic
           act={act}

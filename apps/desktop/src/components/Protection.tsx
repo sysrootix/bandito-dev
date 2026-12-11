@@ -5,7 +5,9 @@ import {
   Cloud,
   Fingerprint,
   Github,
-  HardDrive,
+  Layers3,
+  LockKeyhole,
+  LogOut,
   KeyRound,
   Laptop,
   Plus,
@@ -13,6 +15,7 @@ import {
   Server,
   ShieldCheck,
   Smartphone,
+  UserRound,
 } from "lucide-react";
 import { APP_NAME, DEFAULT_VAULT_DIR } from "../config/brand";
 import { backend, isDesktop } from "../lib/backend";
@@ -87,62 +90,123 @@ function Account({
     });
   }
 
-  const identity = session.display_name || session.email || APP_NAME;
+  const identity = session.display_name || session.email || "Мой аккаунт";
+  const hasCopy = session.sync_version > 0;
+  const updatedAt = session.updated_at ? new Date(session.updated_at) : null;
+  const copyDate =
+    updatedAt && Number.isFinite(updatedAt.getTime())
+      ? updatedAt.toLocaleString("ru", {
+          day: "numeric",
+          month: "short",
+          hour: "2-digit",
+          minute: "2-digit",
+        })
+      : null;
+  const syncLabel =
+    action === "sync"
+      ? "Синхронизируем…"
+      : error
+        ? "Не удалось обновить аккаунт"
+        : hasCopy
+          ? isDesktop
+            ? "Копия в облаке"
+            : "Демо-копия в этом окне"
+          : "Первая копия ещё не создана";
   return (
     <section
       data-tour="cloud-sync-card"
       id="cloud-account"
       tabIndex={-1}
       className="backup account-card"
+      aria-labelledby="account-heading"
     >
       <div className="account-heading">
-        <span className="account-emblem">
-          <Cloud size={23} />
-        </span>
-        <div>
-          <h2>Аккаунт {APP_NAME}</h2>
-          <p>Mac · Windows · iPhone</p>
-        </div>
+        <Cloud size={17} aria-hidden="true" />
+        <h2 id="account-heading">Аккаунт {APP_NAME}</h2>
       </div>
       <div className="account-person">
         <span className="protection-avatar" aria-hidden="true">
-          {Array.from(identity)[0]?.toLocaleUpperCase()}
+          {session.signed_in ? (
+            Array.from(identity)[0]?.toLocaleUpperCase()
+          ) : (
+            <UserRound size={24} />
+          )}
         </span>
         <div className="row-copy">
-          <strong>{identity}</strong>
-          {session.display_name && session.email && (
+          <strong>{session.signed_in ? identity : "Гость"}</strong>
+          {session.signed_in && session.display_name && session.email && (
             <small>{session.email}</small>
+          )}
+          {!session.signed_in && (
+            <small>Память хранится на этом устройстве</small>
           )}
         </div>
       </div>
-      <ul className="protection-devices" aria-label="Устройства аккаунта">
-        {session.devices.map((device, index) => (
-          <li key={device.created_at + device.device_name + index}>
-            {/ios|iphone|android/i.test(device.platform) ? (
-              <Smartphone size={15} />
-            ) : (
-              <Laptop size={15} />
-            )}
-            <span>{device.device_name || device.platform}</span>
-            {device.is_current && <small>Это устройство</small>}
-          </li>
-        ))}
-      </ul>
-      <p className="protection-caption">
-        Версия памяти · {session.sync_version}
-        {session.updated_at &&
-          Number.isFinite(Date.parse(session.updated_at)) &&
-          ` · ${new Date(session.updated_at).toLocaleString("ru", { dateStyle: "short", timeStyle: "short" })}`}
-      </p>
-      <div className="protection-actions">
-        <button className="primary" disabled={!!action} onClick={sync}>
-          <RefreshCw size={15} />
-          {action === "sync" ? "Синхронизация…" : "Синхронизировать сейчас"}
-        </button>
-        <button className="pill" disabled={!!action} onClick={logout}>
-          {action === "logout" ? "Выходим…" : "Выйти"}
-        </button>
-      </div>
+      {session.signed_in && (
+        <>
+          <p
+            className="protection-sync"
+            role="status"
+            data-state={
+              action === "sync"
+                ? "pending"
+                : error
+                  ? "error"
+                  : hasCopy
+                    ? "saved"
+                    : "new"
+            }
+          >
+            <i aria-hidden="true" />
+            <span>
+              {syncLabel}
+              {hasCopy && !action && !error && copyDate && (
+                <time dateTime={session.updated_at ?? undefined}>
+                  {" "}
+                  · {copyDate}
+                </time>
+              )}
+            </span>
+          </p>
+          {session.devices.length > 0 && (
+            <div className="protection-device-group">
+              <h3>Устройства аккаунта</h3>
+              <ul
+                className="protection-devices"
+                aria-label="Устройства аккаунта"
+              >
+                {session.devices.map((device, index) => (
+                  <li key={device.created_at + device.device_name + index}>
+                    {/ios|iphone|android/i.test(device.platform) ? (
+                      <Smartphone size={14} />
+                    ) : (
+                      <Laptop size={14} />
+                    )}
+                    <span>
+                      {device.device_name || device.platform || "Устройство"}
+                    </span>
+                    {device.is_current && <small>текущее</small>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="protection-actions">
+            <button className="primary" disabled={!!action} onClick={sync}>
+              <RefreshCw size={15} />
+              {action === "sync" ? "Синхронизация…" : "Синхронизировать сейчас"}
+            </button>
+            <button
+              className="protection-logout"
+              disabled={!!action}
+              onClick={logout}
+            >
+              <LogOut size={14} />
+              {action === "logout" ? "Выходим…" : "Выйти"}
+            </button>
+          </div>
+        </>
+      )}
       {error && (
         <p role="alert" className="protection-error">
           {error}
@@ -191,11 +255,13 @@ function hostAddress(alias: string, path: string) {
 }
 
 function GitBackup({
+  hasCloudCopy,
   refreshDiscovery,
   discovery,
   reload,
   report,
 }: {
+  hasCloudCopy: boolean;
   refreshDiscovery?: () => Promise<void>;
   discovery: DiscoveryReport | null;
   reload: () => Promise<void>;
@@ -318,275 +384,301 @@ function GitBackup({
   const savedRemote = status?.remote_url || "";
   return (
     <>
-      <section className="backup protection-block">
-        <div className="section-line">
-          <Github size={19} />
-          <h2>
-            Личный GitHub <span>(по желанию)</span>
-          </h2>
-          {refreshDiscovery && (
-            <button
-              className="pill protection-refresh"
-              disabled={!!action}
-              onClick={refresh}
-              aria-label="Обновить список GitHub и серверов"
-            >
-              <RefreshCw size={13} />
-              <span>{action === "refresh" ? "Проверяем…" : "Обновить"}</span>
-            </button>
-          )}
-        </div>
-        <p className="muted">
-          {!github
-            ? "Ищем GitHub на компьютере…"
-            : github.authenticated
-              ? `GitHub подключён${github.username ? " · @" + github.username : ""}`
-              : github.gh_installed
-                ? "Для создания копии войдите в GitHub CLI или укажите адрес вручную."
-                : "Укажите адрес своего приватного репозитория. С GitHub CLI его можно создать здесь."}
-        </p>
-        {confirmed && isGithubAddress(savedRemote) && (
-          <p className="protection-caption">
-            {isDesktop ? "Подключено" : "Демо-копия"} ·{" "}
-            <span className="selectable-text">{savedRemote}</span>
-          </p>
-        )}
-        <fieldset disabled={!!action} className="fields protection-controls">
-          {github?.authenticated && (
-            <>
-              <form
-                className="protection-inline"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void attach("github", "", "create");
-                }}
-              >
-                <label>
-                  Новый приватный репозиторий
-                  <input
-                    required
-                    value={repoName}
-                    spellCheck={false}
-                    autoCapitalize="none"
-                    onChange={(e) => setRepoName(e.target.value)}
-                  />
-                </label>
-                <button
-                  className="pill"
-                  disabled={!repoComponent.test(repoName.trim())}
-                >
-                  Создать приватный репозиторий
-                </button>
-              </form>
-              {repos.length > 0 && (
-                <form
-                  className="protection-inline"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void attach("github", githubUrl(repo), "list");
-                  }}
-                >
-                  <div className="protection-repo-field">
-                    <label htmlFor="github-repo">Выбрать существующий</label>
-                    <SelectDropdown
-                      id="github-repo"
-                      label="Выбрать существующий"
-                      value={repo}
-                      disabled={!!action}
-                      onChange={setRepo}
-                      options={[
-                        { value: "", label: "Выберите из списка" },
-                        ...repos.map((slug) => ({
-                          value: slug,
-                          label: slug,
-                          icon: <Github size={15} />,
-                        })),
-                      ]}
-                    />
-                  </div>
-                  <button className="pill" disabled={!repos.includes(repo)}>
-                    Подключить
-                  </button>
-                </form>
-              )}
-            </>
-          )}
-          <details
-            className="protection-disclosure"
-            open={!github?.authenticated || !!githubAddress || undefined}
-          >
-            <summary>
-              Указать адрес GitHub вручную <ChevronDown size={13} />
-            </summary>
-            <form
-              className="protection-inline"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void attach("github", githubAddress);
-              }}
-            >
-              <label>
-                Адрес приватного репозитория
-                <input
-                  required
-                  spellCheck={false}
-                  autoCapitalize="none"
-                  placeholder="https://github.com/имя/память.git"
-                  value={githubAddress}
-                  onChange={(e) => setGithubAddress(e.target.value)}
-                />
-              </label>
+      <details className="backup protection-advanced">
+        <summary className="protection-summary">
+          <span className="protection-icon">
+            <Layers3 size={19} />
+          </span>
+          <span>
+            <strong>Дополнительные копии</strong>
+            <small>Для продвинутых · GitHub и свой сервер</small>
+          </span>
+          <ChevronDown size={16} />
+        </summary>
+        <section className="backup protection-block">
+          <div className="section-line">
+            <Github size={19} />
+            <h2>Личный GitHub</h2>
+            {refreshDiscovery && (
               <button
-                className="pill"
-                disabled={!isGithubAddress(githubAddress.trim())}
+                className="pill protection-refresh"
+                disabled={!!action}
+                onClick={refresh}
+                aria-label="Обновить список GitHub и серверов"
               >
-                Синхронизировать
+                <RefreshCw size={13} />
+                <span>{action === "refresh" ? "Проверяем…" : "Обновить"}</span>
               </button>
-            </form>
-          </details>
-        </fieldset>
-        {action === "github" && <p role="status">Подключаем репозиторий…</p>}
-        {notice("github")}
-      </section>
-      <section className="backup protection-block">
-        <div className="section-line">
-          <Server size={19} />
-          <h2>Свой сервер (SSH)</h2>
-        </div>
-        <p className="muted">
-          {!discovery
-            ? "Ищем сохранённые серверы…"
-            : discovery.ssh_hosts.length
-              ? "Выберите сервер и укажите путь к готовому Git-репозиторию."
-              : "Сохранённых серверов пока нет. Подключите Git-репозиторий по SSH-адресу."}
-        </p>
-        {confirmed &&
-          isServerAddress(savedRemote) &&
-          !isGithubAddress(savedRemote) && (
+            )}
+          </div>
+          <p className="protection-description">
+            Храните копию памяти в закрытом репозитории своего GitHub. Доступ к
+            ней будет у вас и у тех, кого вы пригласите.
+          </p>
+          <p className="muted">
+            {!github
+              ? "Ищем GitHub на компьютере…"
+              : github.authenticated
+                ? `GitHub подключён${github.username ? " · @" + github.username : ""}`
+                : github.gh_installed
+                  ? "Чтобы выбрать закрытый репозиторий из списка, войдите через GitHub CLI. Также можно вставить адрес вручную."
+                  : "Вставьте адрес закрытого репозитория. Чтобы создать новый прямо здесь, подключите GitHub CLI."}
+          </p>
+          {confirmed && isGithubAddress(savedRemote) && (
             <p className="protection-caption">
               {isDesktop ? "Подключено" : "Демо-копия"} ·{" "}
               <span className="selectable-text">{savedRemote}</span>
             </p>
           )}
-        <fieldset disabled={!!action} className="fields protection-controls">
-          {!!discovery?.ssh_hosts.length && (
-            <div className="host-list">
-              {discovery.ssh_hosts.map((host) => (
-                <button
-                  key={host.alias}
-                  className="host-choice"
-                  type="button"
-                  aria-pressed={alias === host.alias}
-                  onClick={() => setAlias(host.alias)}
+          <fieldset disabled={!!action} className="fields protection-controls">
+            {github?.authenticated && (
+              <>
+                <form
+                  className="protection-inline"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void attach("github", "", "create");
+                  }}
                 >
-                  <Server size={15} />
-                  <span>
-                    <strong>{host.alias}</strong>
-                    {host.hostname && (
-                      <small>
-                        {host.user ? host.user + "@" : ""}
-                        {host.hostname}
-                        {host.port ? ":" + host.port : ""}
-                      </small>
-                    )}
-                  </span>
-                  {alias === host.alias && <Check size={14} />}
-                </button>
-              ))}
-            </div>
-          )}
-          {alias && (
-            <form
-              className="protection-inline"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void attach("ssh", address);
-              }}
+                  <label>
+                    Новый приватный репозиторий
+                    <input
+                      required
+                      value={repoName}
+                      spellCheck={false}
+                      autoCapitalize="none"
+                      onChange={(e) => setRepoName(e.target.value)}
+                    />
+                  </label>
+                  <button
+                    className="pill"
+                    disabled={!repoComponent.test(repoName.trim())}
+                  >
+                    Создать приватный репозиторий
+                  </button>
+                </form>
+                {repos.length > 0 && (
+                  <form
+                    className="protection-inline"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void attach("github", githubUrl(repo), "list");
+                    }}
+                  >
+                    <div className="protection-repo-field">
+                      <label htmlFor="github-repo">Выбрать существующий</label>
+                      <SelectDropdown
+                        id="github-repo"
+                        label="Выбрать существующий"
+                        value={repo}
+                        disabled={!!action}
+                        onChange={setRepo}
+                        options={[
+                          { value: "", label: "Выберите из списка" },
+                          ...repos.map((slug) => ({
+                            value: slug,
+                            label: slug,
+                            icon: <Github size={15} />,
+                          })),
+                        ]}
+                      />
+                    </div>
+                    <button className="pill" disabled={!repos.includes(repo)}>
+                      Подключить
+                    </button>
+                  </form>
+                )}
+              </>
+            )}
+            <details
+              className="protection-disclosure"
+              open={!github?.authenticated || !!githubAddress || undefined}
             >
-              <label>
-                Путь к репозиторию на {alias}
-                <input
-                  required
-                  spellCheck={false}
-                  autoCapitalize="none"
-                  value={path}
-                  onChange={(e) => setPath(e.target.value)}
-                />
-              </label>
-              <button className="pill" disabled={!address}>
-                Подключить и синхронизировать
-              </button>
-            </form>
-          )}
-          {alias && !address && (
-            <small className="muted">
-              Укажите путь от / или ~/ либо введите полный SSH-адрес вручную.
-            </small>
-          )}
-          <details
-            className="protection-disclosure"
-            open={!discovery?.ssh_hosts.length || !!sshAddress || undefined}
-          >
-            <summary>
-              Указать адрес сервера вручную <ChevronDown size={13} />
-            </summary>
-            <form
-              className="protection-inline"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void attach("ssh", sshAddress);
-              }}
-            >
-              <label>
-                Адрес репозитория (SSH или HTTPS)
-                <input
-                  required
-                  placeholder="ssh://git@server/путь/память.git"
-                  value={sshAddress}
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  onChange={(e) => setSshAddress(e.target.value)}
-                />
-              </label>
-              <button
-                className="pill"
-                disabled={!isServerAddress(sshAddress.trim())}
+              <summary>
+                Указать адрес GitHub вручную <ChevronDown size={13} />
+              </summary>
+              <form
+                className="protection-inline"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void attach("github", githubAddress);
+                }}
               >
-                Синхронизировать
-              </button>
-            </form>
-          </details>
-        </fieldset>
-        {action === "ssh" && <p role="status">Подключаем сервер…</p>}
-        {notice("ssh")}
-      </section>
+                <label>
+                  Адрес приватного репозитория
+                  <input
+                    required
+                    spellCheck={false}
+                    autoCapitalize="none"
+                    placeholder="https://github.com/имя/память.git"
+                    value={githubAddress}
+                    onChange={(e) => setGithubAddress(e.target.value)}
+                  />
+                </label>
+                <button
+                  className="pill"
+                  disabled={!isGithubAddress(githubAddress.trim())}
+                >
+                  Синхронизировать
+                </button>
+              </form>
+            </details>
+          </fieldset>
+          {action === "github" && <p role="status">Подключаем репозиторий…</p>}
+          {notice("github")}
+        </section>
+        <section className="backup protection-block">
+          <div className="section-line">
+            <Server size={19} />
+            <h2>Свой сервер · VPS / SSH</h2>
+          </div>
+          <p className="protection-description">
+            Сохраняйте копию на своём сервере через защищённое соединение. Для
+            этого на сервере нужен готовый Git-репозиторий.
+          </p>
+          <p className="muted">
+            {!discovery
+              ? "Ищем сохранённые серверы…"
+              : discovery.ssh_hosts.length
+                ? "Нашли сохранённые подключения на этом компьютере. Выберите сервер."
+                : "Сохранённых подключений пока нет. Введите адрес сервера вручную."}
+          </p>
+          {confirmed &&
+            isServerAddress(savedRemote) &&
+            !isGithubAddress(savedRemote) && (
+              <p className="protection-caption">
+                {isDesktop ? "Подключено" : "Демо-копия"} ·{" "}
+                <span className="selectable-text">{savedRemote}</span>
+              </p>
+            )}
+          <fieldset disabled={!!action} className="fields protection-controls">
+            {!!discovery?.ssh_hosts.length && (
+              <div className="host-list">
+                {discovery.ssh_hosts.map((host) => (
+                  <button
+                    key={host.alias}
+                    className="host-choice"
+                    type="button"
+                    aria-pressed={alias === host.alias}
+                    onClick={() => setAlias(host.alias)}
+                  >
+                    <Server size={15} />
+                    <span>
+                      <strong>{host.alias}</strong>
+                      {host.hostname && (
+                        <small>
+                          {host.user ? host.user + "@" : ""}
+                          {host.hostname}
+                          {host.port ? ":" + host.port : ""}
+                        </small>
+                      )}
+                    </span>
+                    {alias === host.alias && <Check size={14} />}
+                  </button>
+                ))}
+              </div>
+            )}
+            {alias && (
+              <form
+                className="protection-inline"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void attach("ssh", address);
+                }}
+              >
+                <label>
+                  Путь к репозиторию на {alias}
+                  <input
+                    required
+                    spellCheck={false}
+                    autoCapitalize="none"
+                    value={path}
+                    onChange={(e) => setPath(e.target.value)}
+                  />
+                </label>
+                <button className="pill" disabled={!address}>
+                  Подключить и синхронизировать
+                </button>
+              </form>
+            )}
+            {alias && !address && (
+              <small className="muted">
+                Укажите путь от / или ~/ либо введите полный SSH-адрес вручную.
+              </small>
+            )}
+            <details
+              className="protection-disclosure"
+              open={!discovery?.ssh_hosts.length || !!sshAddress || undefined}
+            >
+              <summary>
+                Указать адрес сервера вручную <ChevronDown size={13} />
+              </summary>
+              <form
+                className="protection-inline"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void attach("ssh", sshAddress);
+                }}
+              >
+                <label>
+                  Адрес репозитория (SSH или HTTPS)
+                  <input
+                    required
+                    placeholder="ssh://git@server/путь/память.git"
+                    value={sshAddress}
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    onChange={(e) => setSshAddress(e.target.value)}
+                  />
+                </label>
+                <button
+                  className="pill"
+                  disabled={!isServerAddress(sshAddress.trim())}
+                >
+                  Синхронизировать
+                </button>
+              </form>
+            </details>
+          </fieldset>
+          {action === "ssh" && <p role="status">Подключаем сервер…</p>}
+          {notice("ssh")}
+        </section>
+      </details>
       <div className="backup protection-restore">
         <details className="restore">
-          <summary>
-            <ShieldCheck size={17} />
-            Проверить: если сломается MacBook?
+          <summary className="protection-summary">
+            <span className="protection-icon">
+              <ShieldCheck size={19} />
+            </span>
+            <span>
+              <strong>Проверить восстановление при потере Mac</strong>
+              <small>Как вернуть память на новом компьютере</small>
+            </span>
             <ChevronDown size={15} />
           </summary>
           <ol>
             <li>
               <strong>Проверьте копию</strong>
               <small>
-                {confirmed
-                  ? isDesktop
-                    ? "Хранилище подтвердило синхронизацию."
-                    : "В этом демо копия существует только в памяти окна."
-                  : "Сначала синхронизируйте память с приватным хранилищем."}
+                {!isDesktop
+                  ? "В деморежиме копия хранится только в этом окне."
+                  : hasCloudCopy
+                    ? "У вашего аккаунта есть облачная копия."
+                    : confirmed
+                      ? "Дополнительное хранилище подтвердило синхронизацию."
+                      : "Перед переносом нажмите «Синхронизировать сейчас», чтобы создать облачную копию."}
               </small>
             </li>
             <li>
-              <strong>На новом Mac</strong>
+              <strong>На новом компьютере</strong>
               <small>
-                Скачайте из репозитория копию папки памяти и положите её в
-                домашнюю папку под именем {DEFAULT_VAULT_DIR}.
+                {confirmed && !hasCloudCopy
+                  ? `Скачайте копию из репозитория в домашнюю папку под именем ${DEFAULT_VAULT_DIR}.`
+                  : `Для восстановления из облака откройте ${APP_NAME}, войдите в тот же аккаунт и нажмите «Синхронизировать сейчас».`}
               </small>
             </li>
             <li>
-              <strong>Откройте приложение</strong>
+              <strong>Проверьте содержимое</strong>
               <small>
                 Проверьте последнюю запись и список задач. Для зашифрованных
                 секретов понадобится отдельно сохранённый ключ.
@@ -648,27 +740,20 @@ export function Protection({
     <div className="page protection-page">
       <h1>Защита</h1>
       <Account {...account} reload={reload} report={report} />
-      <GitBackup
-        discovery={discovery}
-        reload={reload}
-        report={report}
-        refreshDiscovery={refreshDiscovery}
-      />
-      <section>
-        <div className="section-line">
-          <h2>Секреты</h2>
-          <button className="pill" onClick={() => setModal(true)}>
-            <Plus size={13} />
-            Добавить
-          </button>
+      <section className="backup protection-private">
+        <div className="protection-section-title">
+          <span className="protection-icon">
+            <LockKeyhole size={19} />
+          </span>
+          <h2>Приватность и пароли</h2>
         </div>
-        <div className="setting-row">
+        <div className="setting-row protection-biometric">
           <span className="glyph">
             <Fingerprint />
           </span>
           <div className="row-copy">
-            <strong>Подтверждать через Touch ID</strong>
-            <small>Для записи секретов на этом Mac</small>
+            <strong>Touch ID</strong>
+            <small>Подтверждать сохранение ключей отпечатком пальца</small>
           </div>
           <Toggle
             label="Touch ID"
@@ -682,6 +767,17 @@ export function Protection({
             }
           />
         </div>
+        <div className="protection-keys-heading">
+          <h3>Сохранённые ключи</h3>
+          <button className="pill" onClick={() => setModal(true)}>
+            <Plus size={14} />
+            Добавить ключ
+          </button>
+        </div>
+        <p className="protection-key-privacy">
+          {APP_NAME} хранит пароли локально в зашифрованном виде и никогда не
+          передаёт их нейросетям.
+        </p>
         {secrets.length ? (
           secrets.map((s) => (
             <div key={s.name} className="setting-row underline">
@@ -694,13 +790,20 @@ export function Protection({
             </div>
           ))
         ) : (
-          <div className="empty">
-            <HardDrive size={15} /> Сохранённых секретов пока нет
-          </div>
+          <div className="protection-empty">Пока нет сохранённых ключей.</div>
         )}
       </section>
+      <GitBackup
+        hasCloudCopy={
+          account.session.signed_in && account.session.sync_version > 0
+        }
+        discovery={discovery}
+        reload={reload}
+        report={report}
+        refreshDiscovery={refreshDiscovery}
+      />
       {modal && (
-        <Modal title="Добавить секрет" close={close}>
+        <Modal title="Добавить ключ" close={close}>
           <form
             className="fields"
             onSubmit={async (e) => {
@@ -722,6 +825,11 @@ export function Protection({
               }
             }}
           >
+            <p>
+              {isDesktop
+                ? "Ключ хранится в зашифрованном виде на этом устройстве."
+                : "В деморежиме сохраняются только название и описание. Используйте пример ключа."}
+            </p>
             <label>
               Название
               <input
@@ -731,7 +839,7 @@ export function Protection({
               />
             </label>
             <label>
-              Значение
+              Ключ или пароль
               <input
                 type="password"
                 autoComplete="new-password"
@@ -749,7 +857,7 @@ export function Protection({
               disabled={pending || !name.trim() || !value}
             >
               <Check size={15} />
-              Сохранить секрет
+              Сохранить ключ
             </button>
           </form>
         </Modal>

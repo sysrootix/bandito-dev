@@ -1,6 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
   makeDemo,
+  demoAsk,
+  demoDictation,
+  demoCalendarSources,
+  demoCalendarEvents,
+  demoConnectCalendar,
+  demoDisconnectCalendar,
+  demoImportFolder,
   demoCreateTopic,
   demoDeleteTopic,
   demoClearSamples,
@@ -15,6 +22,10 @@ import {
   demoCloudSync,
 } from "./demo";
 import type {
+  CalendarEventItem,
+  CalendarSource,
+  FolderImportResult,
+  MemoryAnswer,
   DiscoveryReport,
   GranolaImportReport,
   CloudSessionStatus,
@@ -47,6 +58,39 @@ async function call<T>(
 }
 const now = () => new Date().toISOString();
 export const backend = {
+  askAiMemory: (args: {
+    provider: string;
+    question: string;
+    topicId?: string;
+  }) => call<MemoryAnswer>("ask_ai_memory", args, () => demoAsk(demo!, args)),
+  startDictation: () => call("start_dictation", {}, demoDictation.start),
+  stopDictation: () => call("stop_dictation", {}, demoDictation.stop),
+  listCalendarSources: () =>
+    call<CalendarSource[]>(
+      "list_calendar_sources",
+      {},
+      () => demoCalendarSources,
+    ),
+  connectCalendarSource: (args: {
+    kind: CalendarSource["kind"];
+    name: string;
+    url?: string;
+  }) =>
+    call<CalendarSource[]>("connect_calendar_source", args, () =>
+      demoConnectCalendar(args),
+    ),
+  disconnectCalendarSource: (args: { id: string }) =>
+    call<CalendarSource[]>("disconnect_calendar_source", args, () =>
+      demoDisconnectCalendar(args.id),
+    ),
+  getCalendarEvents: (args: { startDate: string; endDate: string }) =>
+    call<CalendarEventItem[]>("get_calendar_events", args, () =>
+      demoCalendarEvents(args),
+    ),
+  pickFolderAndImport: (args: { targetTopicId?: string } = {}) =>
+    call<FolderImportResult>("pick_folder_and_import", args, () =>
+      demoImportFolder(topic(args.targetTopicId || "today")),
+    ),
   discover: () =>
     call<DiscoveryReport>("discover_environment", {}, () => demoDiscovery),
   connectTool: (toolId: string, allowedTopics: string[]) =>

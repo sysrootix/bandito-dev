@@ -1,329 +1,364 @@
-import { useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
-  AudioLines,
-  Blocks,
+  ArrowRight,
+  Asterisk,
+  Box,
   CalendarDays,
   Check,
-  ChevronRight,
+  ChevronDown,
   Cpu,
-  Download,
-  FileText,
   FolderOpen,
-  Link2,
-  LockKeyhole,
-  MessageCircle,
-  Notebook,
-  Podcast,
+  LoaderCircle,
+  NotebookPen,
   RefreshCw,
-  Send,
-  Sparkles,
-  Terminal,
-  Unplug,
+  SlidersHorizontal,
+  SquareTerminal,
+  Wheat,
+  type LucideIcon,
 } from "lucide-react";
 import { backend } from "../lib/backend";
-import type { DiscoveryReport, Topic, VaultSettings } from "../lib/model";
-import "./connections.css";
+import type {
+  AiConnection,
+  DiscoveryReport,
+  DiscoveredTool,
+  Topic,
+  VaultSettings,
+} from "../lib/model";
 import { errorMessage, Modal, Toggle } from "./shared";
+import "./connections.css";
+
 export type SettingsProps = {
   settings: VaultSettings;
   save: (s: VaultSettings) => Promise<boolean>;
   busy: boolean;
 };
-const providerIcons = [AudioLines, MessageCircle, Sparkles, Cpu];
-const sourceIcons = [Podcast, Send, Notebook, FileText, CalendarDays];
-type FoundTool = DiscoveryReport["ai_tools"][number];
 
-function ScopeChips({
-  name,
-  topics,
-  selected,
-  disabled,
-  change,
-}: {
+type Assistant = "codex" | "claude";
+interface Provider {
+  id: string;
+  settingsId: string;
   name: string;
-  topics: Topic[];
-  selected: string[];
-  disabled: boolean;
-  change: (ids: string[]) => void;
-}) {
+  icon: LucideIcon;
+  description: string;
+  assistant?: Assistant;
+}
+
+const providers: Provider[] = [
+  {
+    id: "codex",
+    settingsId: "chatgpt",
+    name: "Codex (ChatGPT)",
+    icon: SquareTerminal,
+    description: "Помощник OpenAI",
+    assistant: "codex",
+  },
+  {
+    id: "claude-code",
+    settingsId: "claude",
+    name: "Claude",
+    icon: Asterisk,
+    description: "Помощник Anthropic",
+    assistant: "claude",
+  },
+  {
+    id: "cursor",
+    settingsId: "code",
+    name: "Cursor",
+    icon: Box,
+    description: "Темы памяти в редакторе кода",
+  },
+  {
+    id: "ollama",
+    settingsId: "local",
+    name: "Ollama",
+    icon: Cpu,
+    description: "Локальные модели на вашем Mac",
+  },
+];
+
+const plurals = new Intl.PluralRules("ru");
+function count(n: number, one: string, few: string, many: string) {
+  const form = plurals.select(n);
+  return n + " " + (form === "one" ? one : form === "few" ? few : many);
+}
+
+function Glyph({ icon: Icon, tone }: { icon: LucideIcon; tone: string }) {
   return (
-    <div
-      className="permission-chips"
-      role="group"
-      aria-label={`Темы для ${name}`}
-    >
-      {topics.map((topic) => {
-        const allowed = selected.includes(topic.id);
-        return (
-          <button
-            key={topic.id}
-            className={allowed ? "permitted" : ""}
-            aria-pressed={allowed}
-            disabled={disabled}
-            aria-label={`${name} · ${topic.title}`}
-            onClick={() =>
-              change(
-                allowed
-                  ? selected.filter((id) => id !== topic.id)
-                  : [...selected, topic.id],
-              )
-            }
-          >
-            {allowed ? <Check size={12} /> : <LockKeyhole size={11} />}
-            {topic.title}
-          </button>
-        );
-      })}
-    </div>
+    <span className={"links-glyph links-glyph-" + tone}>
+      <Icon aria-hidden="true" size={23} strokeWidth={1.75} />
+    </span>
   );
 }
 
-type Run = (work: () => Promise<void>) => Promise<void>;
-const toolIcons = {
-  "claude-code": AudioLines,
-  codex: Terminal,
-  cursor: Sparkles,
-  ollama: Cpu,
-  granola: Podcast,
-  "apple-notes": Notebook,
-};
-
-const russianPlurals = new Intl.PluralRules("ru");
-function counted(count: number, one: string, few: string, many: string) {
-  const form = russianPlurals.select(count);
-  return `${count} ${form === "one" ? one : form === "few" ? few : many}`;
+function Status({
+  children,
+  state = "",
+}: {
+  children: ReactNode;
+  state?: string;
+}) {
+  return <span className={"links-status " + state}>{children}</span>;
 }
 
-function DiscoveredRow({
+function detection(tool?: DiscoveredTool) {
+  if (!tool) return "Нет данных";
+  if (tool.connected) return "Подключено";
+  return tool.installed ? "Найдено на Mac" : "Не найдено";
+}
+
+type Run = (id: string, work: () => Promise<void>) => Promise<void>;
+
+function ProviderCard({
+  provider,
   tool,
   topics,
+  settings,
+  save,
   disabled,
+  pending,
   run,
-  refresh,
-  reload,
+  refreshDiscovery,
   report,
-}: {
-  tool: FoundTool;
+  onAssistantChange,
+}: Pick<SettingsProps, "settings" | "save"> & {
+  provider: Provider;
+  tool?: DiscoveredTool;
   topics: Topic[];
   disabled: boolean;
+  pending: boolean;
   run: Run;
-  refresh: () => Promise<void>;
-  reload: () => Promise<void>;
+  refreshDiscovery: () => Promise<void>;
   report: (message: string) => void;
+  onAssistantChange: (provider: Assistant, connected: boolean) => void;
 }) {
-  const [selected, setSelected] = useState<string[] | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [info, setInfo] = useState(false);
+  const region = useId();
   const [draft, setDraft] = useState<string[] | null>(null);
-  const [directory, setDirectory] = useState("");
-  const [folderOpen, setFolderOpen] = useState(false);
-  const [result, setResult] = useState("");
-  const Icon = toolIcons[tool.id as keyof typeof toolIcons] ?? Blocks;
-  const client = tool.kind === "ai" && tool.can_auto_connect;
-  const granola = tool.id === "granola";
-  const name =
-    tool.id === "codex"
-      ? "Codex"
-      : tool.id === "apple-notes"
-        ? "Заметки Apple"
-        : tool.name;
-  const selection = tool.connected ? draft : selected;
-  const allowed = topics
+  const prefs = settings.ai_connections.find(
+    (ai) => ai.id === provider.settingsId,
+  );
+  const unsupported = provider.id === "ollama";
+  const eligible = topics.filter((topic) => !topic.private_by_default);
+  const saved = eligible
     .filter((topic) =>
-      selection ? selection.includes(topic.id) : !tool.connected,
+      prefs ? prefs.allowed_topics.includes(topic.id) : topic.id === "today",
     )
     .map((topic) => topic.id);
-  const scopesVisible = client && (!tool.connected || draft !== null);
+  const selected = unsupported
+    ? []
+    : draft === null
+      ? saved
+      : eligible
+          .filter((topic) => draft.includes(topic.id))
+          .map((topic) => topic.id);
+  const connected = !!tool?.connected;
+  const ready =
+    provider.assistant && (connected || (tool?.installed && prefs?.enabled));
+  const restart =
+    provider.id === "cursor"
+      ? "Перезапустите Cursor, чтобы применить изменения."
+      : "Откройте новую сессию в терминале, чтобы применить изменения.";
 
-  const configure = () =>
-    run(async () => {
-      await backend.connectTool(tool.id, allowed);
-      setSelected(allowed);
-      setDraft(null);
-      report(`Перезапустите ${name}, чтобы применить доступ к темам.`);
-      await refresh();
+  const persist = (enabled: boolean, allowed: string[]) => {
+    const next: AiConnection = {
+      id: provider.settingsId,
+      name: provider.name,
+      description: provider.description,
+      icon: "",
+      color: "",
+      ...prefs,
+      enabled,
+      allowed_topics: allowed,
+    };
+    return save({
+      ...settings,
+      ai_connections: prefs
+        ? settings.ai_connections.map((ai) => (ai.id === prefs.id ? next : ai))
+        : [...settings.ai_connections, next],
     });
-  const disconnect = () =>
-    run(async () => {
-      await backend.disconnectTool(tool.id);
-      setDraft(null);
-      report(`Подключение удалено. Перезапустите ${name}.`);
-      await refresh();
-    });
-  const importMeetings = (path?: string) =>
-    run(async () => {
-      setResult("");
+  };
+
+  const apply = (enable: boolean, allowed: string[]) =>
+    run(provider.id, async () => {
+      // Persist the matching chat scopes before editing the external client's access.
+      if (!(await persist(enable, allowed))) return;
       try {
-        const imported = await backend.importGranola(path);
-        const calls = counted(
-          imported.imported_notes,
-          "созвон",
-          "созвона",
-          "созвонов",
-        );
-        const tasks = counted(
-          imported.imported_tasks,
-          "задача",
-          "задачи",
-          "задач",
-        );
-        const counts =
-          imported.imported_notes || imported.imported_tasks
-            ? `Загружено ${calls} и ${tasks} в тему «Созвоны».`
-            : `Новых созвонов и задач нет. Проверено файлов — ${imported.scanned_files}.`;
-        setResult(counts);
-        setFolderOpen(false);
-        report(counts);
-      } finally {
-        // The importer can have saved earlier meetings before a later file fails.
-        await reload();
+        if (enable) await backend.connectTool(provider.id, allowed);
+        else await backend.disconnectTool(provider.id);
+      } catch (error) {
+        if (!(await save(settings))) {
+          throw new Error(
+            errorMessage(error) +
+              " Не удалось восстановить предыдущие настройки доступа.",
+          );
+        }
+        throw error;
+      }
+      setDraft(null);
+      setExpanded(false);
+      if (provider.assistant) onAssistantChange(provider.assistant, enable);
+      report((enable ? "Доступ настроен. " : "Помощник отключён. ") + restart);
+      await refreshDiscovery();
+    });
+
+  const editScope = () => {
+    if (connected) return apply(true, selected);
+    return run(provider.id, async () => {
+      if (await persist(prefs?.enabled ?? false, selected)) {
+        setExpanded(false);
+        setDraft(null);
       }
     });
-
-  let detail = "";
-  if (granola)
-    detail = tool.can_auto_connect
-      ? "Найдена папка с экспортом встреч"
-      : "Укажите папку с экспортом встреч";
-  else if (!client)
-    detail =
-      tool.id === "apple-notes"
-        ? "Автоматический импорт пока недоступен"
-        : "Автоматическое подключение пока недоступно";
-
+  };
+  const dirty =
+    draft !== null &&
+    (selected.length !== saved.length ||
+      selected.some((id) => !saved.includes(id)));
+  const possible = tool?.can_auto_connect || connected;
   return (
-    <article className="found-tool">
-      <div className="setting-row">
-        <span className={`glyph found-glyph glyph-${tool.id}`}>
-          <Icon />
-        </span>
-        <div className="row-copy">
-          <div className="found-name">
-            <strong>{name}</strong>
-            <span
-              className={
-                "found-badge" + (tool.connected ? " tool-connected" : "")
-              }
-            >
-              {tool.connected ? "Подключено" : "Найден на Mac"}
-            </span>
-          </div>
-          {detail && <small>{detail}</small>}
-        </div>
-        {client && (
-          <button
-            className={
-              tool.connected ? "found-action secondary-action" : "found-action"
-            }
-            disabled={disabled || (!tool.connected && !allowed.length)}
-            aria-label={`${tool.connected ? "Отключить" : "Подключить"} ${name}`}
-            onClick={tool.connected ? disconnect : configure}
-          >
-            {tool.connected ? <Unplug size={14} /> : <Link2 size={14} />}
-            {tool.connected ? "Отключить" : "Подключить"}
-          </button>
-        )}
-        {granola && (
-          <button
-            className="found-action"
-            disabled={disabled}
-            onClick={() =>
-              tool.can_auto_connect ? importMeetings() : setFolderOpen(true)
-            }
-          >
-            {tool.can_auto_connect ? (
-              <Download size={14} />
-            ) : (
-              <FolderOpen size={14} />
-            )}
-            {tool.can_auto_connect ? "Импортировать созвоны" : "Указать папку"}
-          </button>
-        )}
-      </div>
-      {client && tool.connected && draft === null && (
-        <button
-          className="tool-detail-btn"
-          disabled={disabled}
-          onClick={() => setDraft(selected ?? [])}
+    <article className="links-card links-provider">
+      <div className="links-card-head">
+        <Glyph icon={provider.icon} tone={provider.id} />
+        <Status
+          state={connected ? "connected" : tool?.installed ? "found" : ""}
         >
-          Изменить доступ к темам
-        </button>
+          {detection(tool)}
+        </Status>
+      </div>
+      <h3>{provider.name}</h3>
+      <p className="links-description">{provider.description}</p>
+      {ready && (
+        <div className="links-ready">
+          <Check size={13} /> Готов в чате
+        </div>
       )}
-      {scopesVisible && (
-        <div className="tool-scopes">
+      <div className="links-actions">
+        {possible ? (
+          <button
+            className={"links-action" + (connected ? " secondary" : "")}
+            disabled={disabled || (!connected && !selected.length)}
+            aria-label={
+              (connected ? "Отключить " : "Подключить ") + provider.name
+            }
+            onClick={() => apply(!connected, connected ? saved : selected)}
+          >
+            {pending && <LoaderCircle size={13} className="links-spin" />}
+            {connected ? "Отключить" : "Подключить"}
+          </button>
+        ) : (
+          <button
+            className="links-action secondary"
+            onClick={() => setInfo(true)}
+          >
+            О подключении
+          </button>
+        )}
+        <button
+          className="links-scope-pill"
+          aria-expanded={expanded}
+          aria-controls={region}
+          aria-label={
+            provider.name +
+            ". Доступ: " +
+            count(selected.length, "тема", "темы", "тем")
+          }
+          onClick={() => {
+            setExpanded(!expanded);
+            setDraft(null);
+          }}
+          disabled={disabled}
+        >
+          Доступ: {count(selected.length, "тема", "темы", "тем")}
+          <ChevronDown size={12} />
+        </button>
+      </div>
+      {expanded && unsupported && (
+        <div className="links-scopes" id={region}>
+          <p>У Ollama пока нет доступа к темам памяти.</p>
+        </div>
+      )}
+      {expanded && !unsupported && (
+        <div className="links-scopes" id={region}>
           <p>
-            {tool.connected
-              ? "Выбранные темы заменят текущий список доступа."
-              : "Доступ после подключения"}
+            {connected
+              ? "Темы для этого помощника"
+              : "Какие темы открыть при подключении"}
           </p>
-          <ScopeChips
-            name={name}
-            topics={topics}
-            selected={allowed}
-            disabled={disabled}
-            change={tool.connected ? setDraft : setSelected}
-          />
-          {!allowed.length && <small>Выберите хотя бы одну тему.</small>}
-          {tool.connected && (
-            <div className="tool-buttons">
-              <button
-                className="found-action"
-                disabled={disabled || !allowed.length}
-                onClick={configure}
-              >
-                Сохранить доступ
-              </button>
-              <button
-                className="subtle"
+          {eligible.map((topic) => (
+            <div className="links-scope-row" key={topic.id}>
+              <span>{topic.title}</span>
+              <Toggle
+                label={provider.name + " · " + topic.title}
                 disabled={disabled}
-                onClick={() => setDraft(null)}
-              >
-                Отмена
-              </button>
+                checked={selected.includes(topic.id)}
+                onChange={() =>
+                  setDraft(
+                    selected.includes(topic.id)
+                      ? selected.filter((id) => id !== topic.id)
+                      : [...selected, topic.id],
+                  )
+                }
+              />
             </div>
+          ))}
+          {!eligible.length && (
+            <small>Добавьте тему с доступом для нейросетей.</small>
+          )}
+          {!!eligible.length && !selected.length && (
+            <small>Для подключения нужна хотя бы одна тема.</small>
+          )}
+          {(dirty || (connected && provider.assistant && !prefs?.enabled)) && (
+            <button
+              className="links-action secondary"
+              disabled={disabled || (connected && !selected.length)}
+              onClick={editScope}
+            >
+              Сохранить доступ
+            </button>
           )}
         </div>
       )}
-      {granola && folderOpen && (
-        <form
-          className="tool-folder"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (directory.trim()) void importMeetings(directory.trim());
-          }}
-        >
-          <label>
-            Путь к папке с файлами Markdown
-            <input
-              value={directory}
-              onChange={(event) => setDirectory(event.target.value)}
-              placeholder="/Users/…/Documents/Granola"
-              autoFocus
-              required
-              disabled={disabled}
-            />
-          </label>
-          <div className="tool-buttons">
-            <button
-              className="found-action"
-              disabled={disabled || !directory.trim()}
-            >
-              Импортировать созвоны
-            </button>
-            <button
-              type="button"
-              className="subtle"
-              disabled={disabled}
-              onClick={() => setFolderOpen(false)}
-            >
-              Отмена
-            </button>
-          </div>
-        </form>
+      {connected && <p className="links-footnote">{restart}</p>}
+      {info && (
+        <Modal title={provider.name} close={() => setInfo(false)}>
+          <p>
+            {unsupported
+              ? "Автоматическое подключение Ollama к памяти пока недоступно."
+              : !tool
+                ? "Проверьте список приложений кнопкой обновления на экране связей."
+                : "Установите приложение на Mac, затем обновите список связей."}
+          </p>
+        </Modal>
       )}
-      {result && (
-        <p className="import-result" role="status">
-          <Check size={14} /> {result}
-        </p>
-      )}
+    </article>
+  );
+}
+
+function SourceCard({
+  tone,
+  icon,
+  title,
+  description,
+  status,
+  children,
+}: {
+  tone: string;
+  icon: LucideIcon;
+  title: string;
+  description: string;
+  status?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <article className="links-card links-source">
+      <div className="links-card-head">
+        <Glyph icon={icon} tone={tone} />
+        {status}
+      </div>
+      <h3>{title}</h3>
+      <p className="links-description">{description}</p>
+      <div className="links-source-body">{children}</div>
     </article>
   );
 }
@@ -337,192 +372,288 @@ export function Connections({
   refreshDiscovery,
   reload,
   report,
+  configureCalendar,
+  calendarRevision,
+  openTopic,
+  onAssistantChange,
 }: SettingsProps & {
   topics: Topic[];
   discovery: DiscoveryReport | null;
   refreshDiscovery: () => Promise<void>;
   reload: () => Promise<void>;
   report: (message: string) => void;
+  configureCalendar: () => void;
+  calendarRevision: number;
+  openTopic: (id: string) => void;
+  onAssistantChange: (provider: Assistant, connected: boolean) => void;
 }) {
-  const [plugin, setPlugin] = useState("");
   const locked = useRef(false);
-  const [working, setWorking] = useState(false);
-  const [checking, setChecking] = useState(false);
-  const disabled = busy || working;
-  const run: Run = async (work) => {
+  const [pending, setPending] = useState("");
+  const [granolaResult, setGranolaResult] = useState("");
+  const [granolaError, setGranolaError] = useState("");
+  const [customPath, setCustomPath] = useState<string | null>(null);
+  const [notesGuide, setNotesGuide] = useState(false);
+  const [calendars, setCalendars] = useState<number | null>(null);
+  const granola = discovery?.apps.find((app) => app.id === "granola");
+  const notes = discovery?.apps.find((app) => app.id === "apple-notes");
+  const disabled = busy || !!pending;
+  useEffect(() => {
+    let active = true;
+    backend
+      .listCalendarSources()
+      .then((sources) => {
+        if (active)
+          setCalendars(sources.filter((source) => source.enabled).length);
+      })
+      .catch(() => {
+        if (active) setCalendars(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [calendarRevision]);
+
+  const run: Run = async (id, work) => {
     if (busy || locked.current) return;
     locked.current = true;
-    setWorking(true);
+    setPending(id);
     try {
       await work();
     } catch (error) {
       report(errorMessage(error));
     } finally {
+      setPending("");
       locked.current = false;
-      setWorking(false);
     }
   };
-  const installed = [
-    ...(discovery?.ai_tools ?? []),
-    ...(discovery?.apps ?? []),
-  ].filter((tool) => tool.installed);
-  const publicTopics = topics.filter((topic) => !topic.private_by_default);
-  const chatProviders = settings.ai_connections.filter((ai) =>
-    ["claude", "chatgpt", "gemini", "local"].includes(ai.id),
-  );
-  const changeAi = (
-    id: string,
-    patch: Partial<VaultSettings["ai_connections"][number]>,
-  ) =>
-    save({
-      ...settings,
-      ai_connections: settings.ai_connections.map((ai) => {
-        if (ai.id !== id) return ai;
-        const next = { ...ai, ...patch };
-        const visible = ai.id === "local" ? topics : publicTopics;
-        return {
-          ...next,
-          allowed_topics: visible
-            .filter((topic) => next.allowed_topics.includes(topic.id))
-            .map((topic) => topic.id),
-        };
-      }),
+  const importMeetings = (path?: string) =>
+    run("granola", async () => {
+      setGranolaError("");
+      setGranolaResult("");
+      try {
+        const imported = await backend.importGranola(path);
+        const meetings = count(
+          imported.imported_notes,
+          "встреча",
+          "встречи",
+          "встреч",
+        );
+        const loaded =
+          plurals.select(imported.imported_notes) === "one"
+            ? "Загружена"
+            : "Загружено";
+        setGranolaResult(
+          imported.imported_notes || imported.imported_tasks
+            ? `${loaded} ${meetings}. Добавлено задач: ${imported.imported_tasks}.`
+            : `Новых созвонов и задач нет. Проверено файлов: ${imported.scanned_files}.`,
+        );
+        setCustomPath(null);
+      } catch (error) {
+        setGranolaError(errorMessage(error));
+        setCustomPath(path ?? "");
+      } finally {
+        await reload();
+      }
     });
+  const importFolder = () =>
+    run("folder", async () => {
+      try {
+        const result = await backend.pickFolderAndImport({});
+        report(
+          result.cancelled
+            ? "Выбор папки отменён."
+            : (plurals.select(result.importedNotes) === "one"
+                ? "Импортирована "
+                : "Импортировано ") +
+                count(result.importedNotes, "заметка", "заметки", "заметок") +
+                ".",
+        );
+      } finally {
+        await reload();
+      }
+    });
+
   return (
-    <div className="page">
-      <h1>Связи</h1>
-      <section data-tour="discovered-tools" aria-labelledby="found-on-mac">
-        <div className="section-line discovery-heading">
-          <h2 id="found-on-mac">Найдено на этом Mac</h2>
+    <div className="page links-page">
+      <header className="links-header">
+        <h1>Связи</h1>
+        <p>Выберите, кому доступны ваши темы и откуда пополнять память.</p>
+      </header>
+      <section data-tour="discovered-tools" aria-labelledby="links-providers">
+        <div className="links-heading">
+          <h2 id="links-providers">Ваши нейросети</h2>
           <button
-            className="subtle"
+            className="links-refresh"
             disabled={disabled}
-            onClick={() =>
-              run(async () => {
-                setChecking(true);
-                try {
-                  await refreshDiscovery();
-                } finally {
-                  setChecking(false);
-                }
-              })
-            }
+            aria-label="Обновить список приложений"
+            title="Обновить список приложений"
+            onClick={() => run("discovery", refreshDiscovery)}
           >
-            <RefreshCw size={14} />
-            {checking ? "Проверяем…" : "Проверить снова"}
+            <RefreshCw
+              size={14}
+              className={pending === "discovery" ? "links-spin" : ""}
+            />
           </button>
         </div>
-        <div className="found-tools" aria-busy={working}>
-          {installed.map((tool) => (
-            <DiscoveredRow
-              key={tool.id}
-              tool={tool}
-              topics={publicTopics}
-              disabled={disabled}
-              run={run}
-              refresh={refreshDiscovery}
-              reload={reload}
+        <div className="links-grid">
+          {providers.map((provider) => (
+            <ProviderCard
+              key={provider.id}
+              provider={provider}
+              tool={discovery?.ai_tools.find((tool) => tool.id === provider.id)}
+              topics={topics}
+              settings={settings}
+              save={save}
               report={report}
+              run={run}
+              disabled={disabled}
+              pending={pending === provider.id}
+              refreshDiscovery={refreshDiscovery}
+              onAssistantChange={onAssistantChange}
             />
           ))}
-          {!installed.length && (
-            <p className="discovery-empty">
-              {discovery
-                ? "Поддерживаемых приложений пока не найдено."
-                : "Список приложений пока недоступен."}
-            </p>
-          )}
         </div>
       </section>
-      <section>
-        <h2>Какие нейросети знают вашу память</h2>
-        <p className="muted">
-          Выберите темы для каждого помощника в чате памяти.
-        </p>
-        {chatProviders.map((ai, index) => {
-          const Icon = providerIcons[index % providerIcons.length];
-          return (
-            <article className="connection" key={ai.id}>
-              <div className="setting-row">
-                <span className="glyph">
-                  <Icon />
-                </span>
-                <div className="row-copy">
-                  <strong>{ai.name}</strong>
-                  <small>{ai.description}</small>
-                </div>
-                <Toggle
-                  label={ai.name}
-                  checked={ai.enabled}
-                  disabled={disabled}
-                  onChange={() => changeAi(ai.id, { enabled: !ai.enabled })}
-                />
-              </div>
-              <ScopeChips
-                name={ai.name}
-                topics={ai.id === "local" ? topics : publicTopics}
-                selected={ai.allowed_topics}
-                disabled={disabled}
-                change={(ids) => changeAi(ai.id, { allowed_topics: ids })}
-              />
-            </article>
-          );
-        })}
-        {!chatProviders.length && (
-          <p className="empty">Подключения ещё не настроены.</p>
-        )}
-      </section>
-      <section>
-        <h2>Источники памяти</h2>
-        {settings.app_sources.map((source, i) => {
-          const Icon = sourceIcons[i % sourceIcons.length];
-          return (
-            <div key={source.id} className="setting-row underline">
-              <span className="glyph">
-                <Icon />
-              </span>
-              <div className="row-copy">
-                <strong>{source.name}</strong>
-                <small>{source.description}</small>
-              </div>
-              <Toggle
-                label={source.name}
-                checked={source.enabled}
-                disabled={disabled}
-                onChange={() =>
-                  save({
-                    ...settings,
-                    app_sources: settings.app_sources.map((s) =>
-                      s.id === source.id ? { ...s, enabled: !s.enabled } : s,
-                    ),
-                  })
-                }
-              />
-            </div>
-          );
-        })}
-        {!settings.app_sources.length && (
-          <p className="empty">Источники ещё не настроены.</p>
-        )}
-      </section>
-      <section>
-        <h2>Плагины сообщества</h2>
-        <div className="plugin-strip">
-          {["Папка с файлами", "Встречи Granola"].map((name, i) => (
-            <button key={name} onClick={() => setPlugin(name)}>
-              {i ? <Blocks size={19} /> : <FolderOpen size={19} />} {name}
-              <ChevronRight size={15} />
+      <section aria-labelledby="links-sources">
+        <div className="links-heading">
+          <h2 id="links-sources">Источники и приложения</h2>
+        </div>
+        <div className="links-grid">
+          <SourceCard
+            tone="granola"
+            icon={Wheat}
+            title="Granola"
+            description="Решения и задачи со встреч в теме «Созвоны»."
+            status={
+              <Status state={granola?.installed ? "found" : ""}>
+                {detection(granola)}
+              </Status>
+            }
+          >
+            <button
+              className="links-action"
+              disabled={disabled}
+              onClick={() => importMeetings()}
+            >
+              {pending === "granola" && (
+                <LoaderCircle size={14} className="links-spin" />
+              )}
+              {pending === "granola" ? "Импортируем…" : "Загрузить созвоны"}
             </button>
-          ))}
+            <div className="links-feedback" role="status">
+              {granolaError || granolaResult}
+              {granolaResult &&
+                topics.some((topic) => topic.id === "calls") && (
+                  <button
+                    className="links-inline"
+                    onClick={() => openTopic("calls")}
+                  >
+                    Открыть «Созвоны» <ArrowRight size={13} />
+                  </button>
+                )}
+            </div>
+            {customPath !== null && (
+              <form
+                className="links-folder-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (customPath.trim()) void importMeetings(customPath.trim());
+                }}
+              >
+                <label>
+                  Папка с экспортом Markdown
+                  <input
+                    value={customPath}
+                    onChange={(event) => setCustomPath(event.target.value)}
+                    placeholder="~/Documents/Granola"
+                  />
+                </label>
+                <button
+                  className="links-action secondary"
+                  disabled={disabled || !customPath.trim()}
+                >
+                  Импортировать из папки
+                </button>
+              </form>
+            )}
+          </SourceCard>
+          <SourceCard
+            tone="calendar"
+            icon={CalendarDays}
+            title="Календарь"
+            description="Расписание встреч из ваших календарей."
+            status={
+              calendars !== null &&
+              calendars > 0 && (
+                <Status state="connected">
+                  {count(calendars, "календарь", "календаря", "календарей")}
+                </Status>
+              )
+            }
+          >
+            <button
+              className="links-action"
+              onClick={configureCalendar}
+              disabled={disabled}
+            >
+              <SlidersHorizontal size={14} />
+              {calendars === 0 ? "Подключить календарь" : "Настроить календари"}
+            </button>
+          </SourceCard>
+          <SourceCard
+            tone="folder"
+            icon={FolderOpen}
+            title="Папка с файлами"
+            description="Добавляйте текстовые файлы и Markdown как заметки."
+          >
+            <button
+              className="links-action secondary"
+              disabled={disabled}
+              onClick={importFolder}
+            >
+              {pending === "folder" ? "Открываем папку…" : "Выбрать папку"}
+            </button>
+          </SourceCard>
+          <SourceCard
+            tone="notes"
+            icon={NotebookPen}
+            title="Заметки Apple"
+            description="Импорт заметок из папки с экспортом."
+            status={
+              <Status state={notes?.installed ? "found" : ""}>
+                {detection(notes)}
+              </Status>
+            }
+          >
+            <button
+              className="links-action secondary"
+              onClick={() => setNotesGuide(true)}
+            >
+              Как импортировать
+            </button>
+          </SourceCard>
         </div>
       </section>
-      {plugin && (
-        <Modal title={plugin} close={() => setPlugin("")}>
+      {notesGuide && (
+        <Modal
+          title="Импорт из «Заметок Apple»"
+          close={() => setNotesGuide(false)}
+        >
           <p>
-            {plugin === "Встречи Granola"
-              ? "Импортирует заметки со встреч из экспорта Granola. Заметки и задачи появятся в теме «Созвоны»."
-              : "Импортирует текстовые файлы и Markdown из локальной папки. Каждый файл становится отдельной заметкой в теме."}
+            Сохраните нужные заметки в одну папку в формате Markdown (.md) или
+            обычного текста (.txt). Каждый файл станет отдельной заметкой в
+            памяти.
           </p>
+          <button
+            className="links-action"
+            disabled={disabled}
+            onClick={() => {
+              setNotesGuide(false);
+              void importFolder();
+            }}
+          >
+            Выбрать папку
+          </button>
         </Modal>
       )}
     </div>
