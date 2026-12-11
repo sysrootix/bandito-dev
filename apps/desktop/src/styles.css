@@ -1564,3 +1564,12 @@ details[open] summary > svg:last-child {
     animation: none;
   }
 }
+
+/* Keep the guide and both usage rings reachable at the minimum window height. */
+@media (max-height: 760px) {
+  .rail-links { padding-block: 10px; gap: 3px; }
+  .rail-link { min-height: 44px; }
+  .rail-end { padding-bottom: 8px; }
+}
+.rail-link span { max-width: 100%; }
+.rail-link[aria-label="Использование"] span { font-size: 8px; }
