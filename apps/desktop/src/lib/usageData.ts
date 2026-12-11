@@ -104,7 +104,9 @@ export const USAGE_PLAN_OPTIONS: Record<
 > = {
   codex: [
     { label: "ChatGPT Plus", price: 20 },
+    { label: "ChatGPT Pro Lite", price: 100 },
     { label: "ChatGPT Pro", price: 200 },
+    { label: "ChatGPT Pro 500", price: 500 },
     { label: "API", price: 0 },
   ],
   claude: [

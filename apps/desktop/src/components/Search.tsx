@@ -17,6 +17,7 @@ export function Search({
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
+  const [limit, setLimit] = useState(30);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   useEffect(() => {
@@ -40,7 +41,7 @@ export function Search({
   const filtered = topics.filter((t) =>
     t.title.toLowerCase().includes(query.trim().toLowerCase()),
   );
-  const displayedHits = query.trim()
+  const allHits = query.trim()
     ? hits
     : topics.flatMap((t) =>
         t.notes.map((n) => ({
@@ -48,9 +49,11 @@ export function Search({
           topic_title: t.title,
           note_id: n.id,
           title: n.title,
-          snippet: plainSnippet(n.body, 110),
+          snippet: n.body,
         })),
       );
+  const displayedHits = allHits.slice(0, limit);
+  const remainingHits = allHits.length - displayedHits.length;
   const pick = (id: string, note?: string) => {
     close();
     open(id, note);
@@ -71,6 +74,7 @@ export function Search({
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
+            setLimit(30);
             setPending(!!e.target.value.trim());
             setHits([]);
             setError("");
@@ -107,6 +111,16 @@ export function Search({
             <ArrowUpRight size={15} />
           </button>
         ))}
+        {remainingHits > 0 && (
+          <button
+            type="button"
+            className="subtle"
+            style={{ width: "100%", justifyContent: "center", marginTop: 8 }}
+            onClick={() => setLimit((n) => n + 30)}
+          >
+            Показать ещё ({remainingHits})
+          </button>
+        )}
         {error && <p role="alert">{error}</p>}
         {!error && !filtered.length && !displayedHits.length && (
           <p className="muted">{pending ? "Ищем…" : "Совпадений пока нет"}</p>
