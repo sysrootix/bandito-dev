@@ -1,0 +1,650 @@
+use super::{cloud, with_services, Result, Shared};
+use chrono::{Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use kora_core::VaultFileGuard;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    fs,
+    io::{ErrorKind, Read},
+    path::Path,
+    time::Duration,
+};
+use tauri::State;
+
+const CONFIG_ERROR: &str = "Не удалось прочитать или сохранить настройки календарей.";
+const MAX_FEED: u64 = 16 * 1024 * 1024;
+
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarSource {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub enabled: bool,
+    pub url: Option<String>,
+    pub event_count: usize,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarEventItem {
+    pub id: String,
+    pub title: String,
+    pub date: String,
+    pub start_time: String,
+    pub end_time: String,
+    pub calendar_name: String,
+    pub location: Option<String>,
+    pub notes: Option<String>,
+    pub all_day: bool,
+}
+
+fn sources(root: &Path) -> Result<Vec<CalendarSource>> {
+    let path =
+        cloud::storage::safe_path(root, Path::new(cloud::CALENDARS)).map_err(|_| CONFIG_ERROR)?;
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| CONFIG_ERROR.into()),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        Err(_) => Err(CONFIG_ERROR.into()),
+    }
+}
+
+fn update_sources(
+    root: &Path,
+    edit: impl FnOnce(&mut Vec<CalendarSource>),
+) -> Result<Vec<CalendarSource>> {
+    let _guard = VaultFileGuard::acquire(root).map_err(|_| CONFIG_ERROR)?;
+    let mut values = sources(root)?;
+    let old = values.clone();
+    edit(&mut values);
+    if values != old {
+        cloud::prepare_ignore(root)?;
+        let bytes = serde_json::to_vec_pretty(&values).map_err(|_| CONFIG_ERROR)?;
+        cloud::storage::replace(root, Path::new(cloud::CALENDARS), &bytes)
+            .map_err(|_| CONFIG_ERROR)?;
+    }
+    Ok(values)
+}
+
+async fn on_vault<T: Send + 'static>(
+    state: State<'_, Shared>,
+    work: impl FnOnce(&Path) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let root = with_services(state, |s| Ok(s.vault.root().to_owned())).await?;
+    tauri::async_runtime::spawn_blocking(move || work(&root))
+        .await
+        .map_err(|_| "Не удалось завершить работу с календарём.".to_owned())?
+}
+
+#[tauri::command]
+pub(super) async fn list_calendar_sources(state: State<'_, Shared>) -> Result<Vec<CalendarSource>> {
+    on_vault(state, sources).await
+}
+
+fn identifier(parts: &[&str]) -> String {
+    let mut hash = Sha256::new();
+    for part in parts {
+        hash.update((part.len() as u64).to_be_bytes());
+        hash.update(part.as_bytes());
+    }
+    format!("{:x}", hash.finalize())
+}
+
+fn feed_url(value: &str) -> Result<reqwest::Url> {
+    let bad = "Введите ссылку на календарь в формате HTTP или HTTPS.";
+    let mut url = reqwest::Url::parse(value.trim()).map_err(|_| bad)?;
+    if url.scheme() == "webcal" {
+        // URL cannot change between special and non-special schemes via set_scheme.
+        url = reqwest::Url::parse(&format!("https:{}", &url.as_str()[7..])).map_err(|_| bad)?;
+    }
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err(bad.into());
+    }
+    Ok(url)
+}
+
+fn connect(
+    root: &Path,
+    kind: String,
+    name: String,
+    url: Option<String>,
+) -> Result<Vec<CalendarSource>> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Введите название календаря.".into());
+    }
+    let url = match kind.as_str() {
+        "apple" => None,
+        "google_ics" | "custom_ics" => Some(feed_url(url.as_deref().unwrap_or(""))?.to_string()),
+        _ => return Err("Неизвестный источник календаря.".into()),
+    };
+    let id = identifier(&[&kind, url.as_deref().unwrap_or("")]);
+    update_sources(root, |items| {
+        if let Some(item) = items.iter_mut().find(|item| item.id == id) {
+            item.name = name.to_owned();
+            item.enabled = true;
+        } else {
+            items.push(CalendarSource {
+                id,
+                kind,
+                name: name.to_owned(),
+                enabled: true,
+                url,
+                event_count: 0,
+            });
+        }
+    })
+}
+
+#[tauri::command]
+pub(super) async fn connect_calendar_source(
+    state: State<'_, Shared>,
+    kind: String,
+    name: String,
+    url: Option<String>,
+) -> Result<Vec<CalendarSource>> {
+    on_vault(state, move |root| connect(root, kind, name, url)).await
+}
+
+#[tauri::command]
+pub(super) async fn disconnect_calendar_source(
+    state: State<'_, Shared>,
+    id: String,
+) -> Result<Vec<CalendarSource>> {
+    on_vault(state, move |root| {
+        update_sources(root, |items| items.retain(|item| item.id != id))
+    })
+    .await
+}
+
+#[derive(Clone, Copy)]
+struct Range {
+    from: NaiveDate,
+    until: NaiveDate,
+}
+
+impl Range {
+    fn new(start: &str, end: &str) -> Result<Self> {
+        let parse = |s| {
+            NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                .map_err(|_| "Укажите дату в формате ГГГГ-ММ-ДД.")
+        };
+        let from = parse(start)?;
+        let until = parse(end)?
+            .succ_opt()
+            .ok_or("Некорректная дата окончания.")?;
+        if until <= from {
+            return Err("Дата окончания раньше даты начала.".into());
+        }
+        Ok(Self { from, until })
+    }
+    fn overlaps(self, start: NaiveDateTime, end: NaiveDateTime) -> bool {
+        let midnight = self.from.and_time(chrono::NaiveTime::MIN);
+        start.date() < self.until && (end > midnight || (end == start && end == midnight))
+    }
+}
+
+#[derive(Default)]
+struct FeedEvent {
+    uid: String,
+    title: String,
+    location: Option<String>,
+    notes: Option<String>,
+    start: Option<(NaiveDateTime, bool)>,
+    end: Option<NaiveDateTime>,
+    cancelled: bool,
+}
+
+fn ical_date(value: &str, tzid: Option<&str>) -> Option<(NaiveDateTime, bool)> {
+    if value.len() == 8 {
+        return Some((
+            NaiveDate::parse_from_str(value, "%Y%m%d")
+                .ok()?
+                .and_time(chrono::NaiveTime::MIN),
+            true,
+        ));
+    }
+    let (raw, utc) = value
+        .strip_suffix('Z')
+        .map_or((value, false), |v| (v, true));
+    let dt = NaiveDateTime::parse_from_str(raw, "%Y%m%dT%H%M%S")
+        .or_else(|_| NaiveDateTime::parse_from_str(raw, "%Y%m%dT%H%M"))
+        .ok()?;
+    let local = if utc {
+        Utc.from_utc_datetime(&dt)
+            .with_timezone(&Local)
+            .naive_local()
+    } else if let Some(tzid) = tzid {
+        tzid.trim_matches('"')
+            .parse::<chrono_tz::Tz>()
+            .ok()?
+            .from_local_datetime(&dt)
+            .earliest()?
+            .with_timezone(&Local)
+            .naive_local()
+    } else {
+        dt
+    };
+    Some((local, false))
+}
+
+fn unescape(value: &str) -> String {
+    let mut chars = value.chars();
+    let mut text = String::new();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n' | 'N') => text.push('\n'),
+                Some(c @ ('\\' | ',' | ';')) => text.push(c),
+                Some(other) => {
+                    text.push('\\');
+                    text.push(other);
+                }
+                None => text.push('\\'),
+            }
+        } else {
+            text.push(c);
+        }
+    }
+    text
+}
+
+impl FeedEvent {
+    fn property(&mut self, line: &str) {
+        // A quoted parameter (e.g. ALTREP="cid:...") may contain a colon.
+        let mut quoted = false;
+        let Some(sep) = line.char_indices().find_map(|(i, ch)| {
+            if ch == '"' {
+                quoted = !quoted;
+            }
+            (ch == ':' && !quoted).then_some(i)
+        }) else {
+            return;
+        };
+        let mut header = line[..sep].split(';');
+        let key = header.next().unwrap_or_default();
+        let value = &line[sep + 1..];
+        let tzid = header
+            .filter_map(|p| p.split_once('='))
+            .find(|(k, _)| k.eq_ignore_ascii_case("TZID"))
+            .map(|(_, v)| v);
+        match key.to_ascii_uppercase().as_str() {
+            "UID" => self.uid = value.into(),
+            "SUMMARY" => self.title = unescape(value),
+            "LOCATION" if !value.is_empty() => self.location = Some(unescape(value)),
+            "DESCRIPTION" if !value.is_empty() => self.notes = Some(unescape(value)),
+            "DTSTART" => self.start = ical_date(value, tzid),
+            "DTEND" => self.end = ical_date(value, tzid).map(|(dt, _)| dt),
+            "STATUS" => self.cancelled = value.eq_ignore_ascii_case("CANCELLED"),
+            _ => {}
+        }
+    }
+    fn item(self, source: &CalendarSource, range: Range) -> Option<CalendarEventItem> {
+        let (start, all_day) = self.start?;
+        let end = match self.end {
+            Some(end) => end,
+            None if all_day => start.date().succ_opt()?.and_time(chrono::NaiveTime::MIN),
+            None => start,
+        };
+        if self.cancelled || end < start || !range.overlaps(start, end) {
+            return None;
+        }
+        let uid = if self.uid.is_empty() {
+            &self.title
+        } else {
+            &self.uid
+        };
+        let id = identifier(&[&source.id, uid, &start.to_string()]);
+        let time = |dt: NaiveDateTime| {
+            if all_day {
+                String::new()
+            } else {
+                dt.format("%H:%M").to_string()
+            }
+        };
+        Some(CalendarEventItem {
+            id,
+            title: if self.title.is_empty() {
+                "Без названия".into()
+            } else {
+                self.title
+            },
+            date: start.date().to_string(),
+            start_time: time(start),
+            end_time: time(end),
+            calendar_name: source.name.clone(),
+            location: self.location,
+            notes: self.notes,
+            all_day,
+        })
+    }
+}
+
+fn parse_feed(
+    bytes: &[u8],
+    source: &CalendarSource,
+    range: Range,
+) -> Result<Vec<CalendarEventItem>> {
+    // RFC 5545 unfolding comes before UTF-8 decoding: some servers split a codepoint.
+    let mut unfolded = Vec::with_capacity(bytes.len());
+    for line in bytes.split(|&b| b == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if let Some((b' ' | b'\t', rest)) = line.split_first() {
+            unfolded.extend_from_slice(rest);
+        } else {
+            unfolded.push(b'\n');
+            unfolded.extend_from_slice(line);
+        }
+    }
+    let text = std::str::from_utf8(&unfolded).map_err(|_| "Файл календаря должен быть в UTF-8.")?;
+    let mut stack: Vec<&str> = Vec::new();
+    let mut current = None;
+    let mut items = Vec::new();
+    let mut valid_calendar = false;
+    let invalid = "По этой ссылке не удалось прочитать календарь ICS.";
+    for line in text
+        .lines()
+        .map(|l| l.trim_start_matches('\u{feff}'))
+        .filter(|l| !l.is_empty())
+    {
+        let component = |s: &str| {
+            line.get(..s.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(s))
+        };
+        if component("BEGIN:") {
+            let name = &line[6..];
+            if name.eq_ignore_ascii_case("VEVENT")
+                && stack
+                    .last()
+                    .is_some_and(|v| v.eq_ignore_ascii_case("VCALENDAR"))
+            {
+                current = Some(FeedEvent::default());
+            }
+            stack.push(name);
+        } else if component("END:") {
+            let name = &line[4..];
+            if !stack.pop().is_some_and(|v| v.eq_ignore_ascii_case(name)) {
+                return Err(invalid.into());
+            }
+            if name.eq_ignore_ascii_case("VEVENT") {
+                if let Some(item) = current.take().and_then(|event| event.item(source, range)) {
+                    items.push(item);
+                }
+            } else if name.eq_ignore_ascii_case("VCALENDAR") && stack.is_empty() {
+                valid_calendar = true;
+            }
+        } else if stack
+            .last()
+            .is_some_and(|v| v.eq_ignore_ascii_case("VEVENT"))
+        {
+            if let Some(event) = current.as_mut() {
+                event.property(line);
+            }
+        }
+    }
+    if !valid_calendar || !stack.is_empty() {
+        return Err(invalid.into());
+    }
+    Ok(items)
+}
+
+fn feed_events(source: &CalendarSource, range: Range) -> Result<Vec<CalendarEventItem>> {
+    let error = "Не удалось загрузить календарь. Проверьте ссылку и подключение.";
+    let url = feed_url(source.url.as_deref().unwrap_or(""))?;
+    let response = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|_| error)?
+        .get(url)
+        .send()
+        .and_then(|r| r.error_for_status())
+        .map_err(|_| error)?;
+    let mut bytes = Vec::new();
+    response
+        .take(MAX_FEED + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| error)?;
+    if bytes.len() as u64 > MAX_FEED {
+        return Err("Файл календаря больше 16 МБ.".into());
+    }
+    parse_feed(&bytes, source, range)
+}
+
+#[cfg(target_os = "macos")]
+fn apple_events(range: Range) -> Result<Vec<CalendarEventItem>> {
+    use std::{
+        io::{Seek, SeekFrom},
+        process::{Command, Stdio},
+    };
+    use wait_timeout::ChildExt;
+    let error = "Не удалось прочитать события Apple Calendar.";
+    let mut out = tempfile::tempfile().map_err(|_| error)?;
+    let mut err = tempfile::tempfile().map_err(|_| error)?;
+    let mut child = Command::new("/usr/bin/osascript")
+        .args(["-l", "JavaScript", "-e", include_str!("calendar.jxa.js")])
+        .args([range.from.to_string(), range.until.to_string()])
+        .stdin(Stdio::null())
+        .stdout(out.try_clone().map_err(|_| error)?)
+        .stderr(err.try_clone().map_err(|_| error)?)
+        .spawn()
+        .map_err(|_| error)?;
+    match child.wait_timeout(Duration::from_secs(8)) {
+        Ok(Some(status)) if status.success() => {
+            out.seek(SeekFrom::Start(0)).map_err(|_| error)?;
+            serde_json::from_reader(out).map_err(|_| error.into())
+        }
+        Ok(Some(_)) => {
+            let mut message = String::new();
+            err.seek(SeekFrom::Start(0))
+                .and_then(|_| err.read_to_string(&mut message))
+                .map_err(|_| error)?;
+            if message.contains("-1743")
+                || message.contains("-1744")
+                || message.to_lowercase().contains("not authorized")
+            {
+                return Err("Разрешите Bandito доступ к приложению «Календарь» в Системных настройках → Конфиденциальность и безопасность → Автоматизация.".into());
+            }
+            Err(error.into())
+        }
+        result => {
+            let _ = child.kill();
+            let _ = child.wait();
+            if result.is_err() {
+                return Err(error.into());
+            }
+            Err("Apple Calendar не ответил за 8 секунд. Проверьте запрос разрешения на управление календарём и попробуйте снова.".into())
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn apple_events(_: Range) -> Result<Vec<CalendarEventItem>> {
+    Err("Apple Calendar доступен только в macOS.".into())
+}
+
+fn events(root: &Path, range: Range) -> Result<Vec<CalendarEventItem>> {
+    let mut result = Vec::new();
+    let mut counts = HashMap::new();
+    for source in sources(root)?.into_iter().filter(|s| s.enabled) {
+        let items = match source.kind.as_str() {
+            "apple" => apple_events(range),
+            "google_ics" | "custom_ics" => feed_events(&source, range),
+            _ => Err("Неизвестный источник календаря.".into()),
+        }
+        .map_err(|e| format!("{} — {}", source.name, e))?;
+        counts.insert(source.id, items.len());
+        result.extend(items);
+    }
+    if !counts.is_empty() {
+        update_sources(root, |items| {
+            for item in items {
+                if let Some(count) = counts.get(&item.id) {
+                    item.event_count = *count;
+                }
+            }
+        })?;
+    }
+    result.sort_by(|a, b| {
+        (&a.date, &a.start_time, &a.title, &a.id).cmp(&(&b.date, &b.start_time, &b.title, &b.id))
+    });
+    Ok(result)
+}
+
+#[tauri::command]
+pub(super) async fn get_calendar_events(
+    state: State<'_, Shared>,
+    start_date: String,
+    end_date: String,
+) -> Result<Vec<CalendarEventItem>> {
+    let range = Range::new(&start_date, &end_date)?;
+    on_vault(state, move |root| events(root, range)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{io::Write, net::TcpListener, thread};
+
+    fn source() -> CalendarSource {
+        CalendarSource {
+            id: "fixture".into(),
+            kind: "custom_ics".into(),
+            name: "Работа".into(),
+            enabled: true,
+            url: None,
+            event_count: 0,
+        }
+    }
+
+    #[test]
+    fn all_day_timed_overlap_and_exclusive_end() {
+        let ics = b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART;VALUE=DATE:20261210\r\nDTEND;VALUE=DATE:20261212\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:b\r\nDTSTART:20261210T210000\r\nDTEND:20261211T000000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:c\r\nDTSTART:20261211T000000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:d\r\nDTSTART:20261212T000000\r\nEND:VEVENT\r\nEND:VCALENDAR";
+        let range = Range::new("2026-12-11", "2026-12-11").unwrap();
+        let items = parse_feed(ics, &source(), range).unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items[0].all_day);
+        assert!(items[0].start_time.is_empty());
+        assert_eq!(items[0].date, "2026-12-10");
+        assert!(!items[1].all_day);
+        assert_eq!(items[1].end_time, "00:00");
+        assert_ne!(items[0].id, items[1].id);
+        assert!(Range::new("2026-12-11", "2026-12-10").is_err());
+    }
+
+    #[test]
+    fn unfolds_utf8_decodes_text_and_ignores_nested_alarms() {
+        let mut ics = b"BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261211T120000\nDTEND:20261211T123000\nSUMMARY:".to_vec();
+        let utf = "Созвон".as_bytes();
+        ics.extend_from_slice(&utf[..1]);
+        ics.extend_from_slice(b"\r\n ");
+        ics.extend_from_slice(&utf[1..]);
+        ics.extend_from_slice("\nDESCRIPTION;ALTREP=\"cid:notes\":Раз\\nДва\nLOCATION:Зал\\, 2\nBEGIN:VALARM\nDESCRIPTION:Другой текст\nEND:VALARM\nEND:VEVENT\nEND:VCALENDAR".as_bytes());
+        let item = parse_feed(
+            &ics,
+            &source(),
+            Range::new("2026-12-11", "2026-12-11").unwrap(),
+        )
+        .unwrap()
+        .pop()
+        .unwrap();
+        assert_eq!(item.title, "Созвон");
+        assert_eq!(item.notes.as_deref(), Some("Раз\nДва"));
+        assert_eq!(item.location.as_deref(), Some("Зал, 2"));
+        assert_eq!(item.start_time, "12:00");
+        assert_eq!(item.end_time, "12:30");
+        assert_eq!(item.calendar_name, "Работа");
+        let wire = serde_json::to_value(item).unwrap();
+        assert_eq!(wire["allDay"], false);
+        assert_eq!(wire["startTime"], "12:00");
+    }
+
+    #[test]
+    fn utc_and_iana_zones_are_converted_to_local_time() {
+        let utc = Utc
+            .with_ymd_and_hms(2026, 12, 11, 5, 45, 0)
+            .unwrap()
+            .with_timezone(&Local)
+            .naive_local();
+        assert_eq!(ical_date("20261211T054500Z", None), Some((utc, false)));
+        assert_eq!(
+            ical_date("20261210T214500", Some("America/Los_Angeles")),
+            Some((utc, false))
+        );
+    }
+
+    #[test]
+    fn concurrent_connections_and_retry_preserve_other_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        thread::scope(|scope| {
+            for n in 0..5 {
+                let root = dir.path();
+                scope.spawn(move || {
+                    connect(
+                        root,
+                        "custom_ics".into(),
+                        format!("Календарь {n}"),
+                        Some(format!("https://example.test/{n}")),
+                    )
+                    .unwrap();
+                });
+            }
+        });
+        let values = connect(
+            dir.path(),
+            "custom_ics".into(),
+            "Обновлённый".into(),
+            Some("https://example.test/2".into()),
+        )
+        .unwrap();
+        assert_eq!(values.len(), 5);
+        let json: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.path().join(cloud::CALENDARS)).unwrap()).unwrap();
+        assert_eq!(json[0]["eventCount"], 0);
+        let id = values
+            .iter()
+            .find(|s| s.name == "Обновлённый")
+            .unwrap()
+            .id
+            .clone();
+        update_sources(dir.path(), |items| items.retain(|s| s.id != id)).unwrap();
+        assert_eq!(sources(dir.path()).unwrap().len(), 4);
+        assert!(connect(
+            dir.path(),
+            "custom_ics".into(),
+            "Файл".into(),
+            Some("file:///tmp/feed".into())
+        )
+        .is_err());
+        assert_eq!(
+            feed_url("webcal://example.test/feed").unwrap().as_str(),
+            "https://example.test/feed"
+        );
+    }
+
+    #[test]
+    fn http_source_count_and_events_survive_new_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/test.ics", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 4096];
+            let count = stream.read(&mut request).unwrap();
+            assert!(request[..count].starts_with(b"GET /test.ics "));
+            let body = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20261211\r\nSUMMARY:Встреча\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+        });
+        connect(dir.path(), "google_ics".into(), "Google".into(), Some(url)).unwrap();
+        let items = events(dir.path(), Range::new("2026-12-11", "2026-12-11").unwrap()).unwrap();
+        server.join().unwrap();
+        assert_eq!(items[0].title, "Встреча");
+        assert_eq!(sources(dir.path()).unwrap()[0].event_count, 1);
+    }
+}

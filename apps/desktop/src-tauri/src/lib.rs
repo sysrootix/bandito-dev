@@ -1,5 +1,9 @@
+mod ai;
+mod calendar;
 mod cloud;
 mod discovery;
+mod folder;
+mod speech;
 
 use kora_core::model::{
     Note, SearchHit, SyncStatus, TaskItem, Topic, VaultSettings, VaultSnapshot,
@@ -315,7 +319,7 @@ fn sync_vault(s: &Services, remote_url: Option<&str>) -> Result<SyncStatus> {
             .init_repo()
             .map_err(|_| "Не удалось подготовить папку")?;
     }
-    cloud::verify_session_ignored(s.vault.root())?;
+    cloud::verify_local_files_ignored(s.vault.root())?;
     if let Some(url) = address {
         s.sync
             .set_remote(url)
@@ -397,6 +401,14 @@ pub fn run() {
             toggle_task,
             mark_topic_read,
             search_memory,
+            ai::ask_ai_memory,
+            speech::start_dictation,
+            speech::stop_dictation,
+            calendar::list_calendar_sources,
+            calendar::connect_calendar_source,
+            calendar::disconnect_calendar_source,
+            calendar::get_calendar_events,
+            folder::pick_folder_and_import,
             save_settings,
             sync_now,
             discovery::discover_environment,
@@ -412,8 +424,13 @@ pub fn run() {
             list_secrets,
             set_secret
         ])
-        .run(tauri::generate_context!())
-        .expect("Не удалось запустить приложение");
+        .build(tauri::generate_context!())
+        .expect("Не удалось запустить приложение")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                speech::shutdown_dictation();
+            }
+        });
 }
 
 #[cfg(test)]

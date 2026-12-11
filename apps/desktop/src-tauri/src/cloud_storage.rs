@@ -14,7 +14,7 @@ use std::{
 const SETTINGS: &str = ".kora/settings.json";
 type Documents = BTreeMap<PathBuf, String>;
 
-pub(super) fn safe_path(root: &Path, relative: &Path) -> Result<PathBuf> {
+pub(crate) fn safe_path(root: &Path, relative: &Path) -> Result<PathBuf> {
     let mut path = root.to_owned();
     for component in relative.components() {
         let Component::Normal(name) = component else {
@@ -38,7 +38,7 @@ pub(super) fn sync_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn replace(root: &Path, relative: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn replace(root: &Path, relative: &Path, bytes: &[u8]) -> Result<()> {
     let dest = safe_path(root, relative)?;
     let state = safe_path(root, Path::new(".kora"))?;
     // tempfile creates with 0600 on Unix, including before the rename.

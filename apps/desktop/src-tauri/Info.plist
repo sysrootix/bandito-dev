@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>NSMicrophoneUsageDescription</key><string>Продиктуйте вопрос или заметку.</string>
-<key>NSSpeechRecognitionUsageDescription</key><string>Преобразование диктовки в текст заметки.</string>
+<key>NSMicrophoneUsageDescription</key><string>Bandito использует микрофон для голосовой диктовки заметок и вопросов.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Bandito распознаёт вашу речь, чтобы превращать её в заметки.</string>
+<key>NSAppleEventsUsageDescription</key><string>Bandito показывает события из выбранного календаря.</string>
 </dict></plist>

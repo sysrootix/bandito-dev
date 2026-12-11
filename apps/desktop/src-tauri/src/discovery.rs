@@ -10,7 +10,7 @@ use std::{
 use tauri::State;
 use wait_timeout::ChildExt;
 
-fn executable(name: &str) -> Option<PathBuf> {
+pub(super) fn executable(name: &str) -> Option<PathBuf> {
     which::which(name).ok().or_else(|| {
         let home = dirs::home_dir()?;
         [
