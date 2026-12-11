@@ -1,0 +1,264 @@
+use super::*;
+use crate::model::PluginImportItem;
+use tempfile::tempdir;
+
+#[test]
+fn onboarding_roundtrips_and_rebuilds_a_damaged_index() -> Result<()> {
+    let dir = tempdir()?;
+    let vault = Vault::open(dir.path())?;
+    let mut snapshot = vault.snapshot()?;
+    let ids: Vec<_> = snapshot.topics.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, storage::STARTER_IDS);
+    assert!(snapshot.topics.last().unwrap().private_by_default);
+    for ai in &snapshot.settings.ai_connections {
+        assert_eq!(
+            ai.allowed_topics.iter().any(|id| id == "home"),
+            ai.name == "Локально на Mac"
+        );
+    }
+    assert_eq!(snapshot.settings.ai_connections.len(), 5);
+    assert_eq!(snapshot.settings.app_sources.len(), 5);
+    assert_eq!(snapshot.settings.devices.len(), 4);
+    assert!(!vault.search("Токио", None)?.is_empty());
+    snapshot.settings.touch_id_secrets = false;
+    vault.save_settings(&snapshot.settings)?;
+    fs::write(dir.path().join(".kora/index.db"), b"damaged cache")?;
+    let reopened = Vault::open(dir.path())?;
+    assert_eq!(snapshot, reopened.snapshot()?);
+    assert!(!reopened.search("Токио", None)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn human_readable_files_and_exact_note_updates() -> Result<()> {
+    let dir = tempdir()?;
+    let vault = Vault::open(dir.path())?;
+    let title = "Заголовок: \"идея\"\nи продолжение";
+    let body = "\nГипотеза\r\n---\nбез перевода строки";
+    let note = vault.create_note("product", title, body, "источник")?;
+    let file = dir.path().join(storage::note_file("product", &note.id)?);
+    let md = fs::read_to_string(&file)?;
+    let header: serde_yaml::Value = serde_yaml::from_str(
+        md.strip_prefix("---\n")
+            .unwrap()
+            .split_once("---\n")
+            .unwrap()
+            .0,
+    )?;
+    assert_eq!(header.as_mapping().unwrap().len(), 5);
+    assert_eq!(header["title"], title);
+    assert!(md.ends_with(body));
+    let meta: serde_yaml::Value = serde_yaml::from_str(&fs::read_to_string(
+        dir.path().join("topics/product/topic.yaml"),
+    )?)?;
+    assert!(meta.get("notes").is_none());
+    assert_eq!(vault.search("гипотез", None)?[0].note_id, note.id);
+    let edited = vault.update_note("product", &note.id, "Проверенный вывод")?;
+    assert_eq!(edited.created_at, note.created_at);
+    assert_eq!(edited.source, note.source);
+    assert!(vault.search("гипотез", None)?.is_empty());
+    assert_eq!(vault.search("вывод", None)?.len(), 1);
+    // A Markdown editor using CRLF can change both header and body.
+    let external = fs::read_to_string(&file)?
+        .replace("Проверенный вывод", "Ручная правка")
+        .replace('\n', "\r\n");
+    fs::write(file, external)?;
+    let reopened = Vault::open(dir.path())?;
+    assert!(reopened.search("вывод", None)?.is_empty());
+    assert_eq!(reopened.search("ручная", None)?[0].note_id, note.id);
+    Ok(())
+}
+
+#[test]
+fn cyrillic_prefix_substring_and_punctuation_respect_topic_scope() -> Result<()> {
+    let dir = tempdir()?;
+    let vault = Vault::open(dir.path())?;
+    for topic in ["today", "home"] {
+        vault.create_note(
+            topic,
+            "Письмо",
+            "Перепланировка   квартиры\nв этом месяце",
+            "ручная запись",
+        )?;
+    }
+    for q in ["ПЕРЕПЛАН* квар", "ПЛАНИРОВ", "(квартиры) !?"] {
+        assert_eq!(vault.search(q, None)?.len(), 2, "{q}");
+        let allowed = vault.search(q, Some(&["today".into()]))?;
+        assert_eq!(allowed.len(), 1, "{q}");
+        assert_eq!(allowed[0].topic_id, "today");
+        assert!(!allowed[0].snippet.contains('\n'));
+        assert!(vault.search(q, Some(&[]))?.is_empty());
+        assert!(vault.search(q, Some(&["product".into()]))?.is_empty());
+    }
+    for q in ["", "%", "_", "\"() -- !?"] {
+        assert!(vault.search(q, None)?.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn plugin_batch_tasks_and_read_state_are_persistent() -> Result<()> {
+    let dir = tempdir()?;
+    let vault = Vault::open(dir.path())?;
+    let before = vault.get_topic("calls")?.unwrap();
+    let item = |topic: &str, title: &str| PluginImportItem {
+        topic_id: topic.into(),
+        title: title.into(),
+        body: "Сентябрьский обзор".into(),
+        source_label: "Granola".into(),
+        tasks: vec!["Позвонить".into()],
+    };
+    let mut output = PluginOutput {
+        plugin_id: "granola".into(),
+        items: vec![
+            item("calls", "Первая встреча"),
+            item("missing", "Вторая встреча"),
+        ],
+    };
+    assert!(vault.import_plugin_output(&output).is_err());
+    assert_eq!(before, vault.get_topic("calls")?.unwrap());
+    assert!(vault.search("сентябрь", None)?.is_empty());
+    output.items[1].topic_id = "calls".into();
+    assert_eq!(vault.import_plugin_output(&output)?, 2);
+    assert_eq!(vault.search("сентябрь", None)?.len(), 2);
+    let after = vault.get_topic("calls")?.unwrap();
+    assert_eq!(after.tasks.len(), before.tasks.len() + 2);
+    assert_eq!(after.unread, before.unread + 2);
+    let task = vault.add_task("calls", "Проверить итоги", "Вручную")?;
+    assert!(vault.toggle_task("calls", &task.id)?.done);
+    vault.mark_topic_read("calls")?;
+    let reopened = Vault::open(dir.path())?;
+    let topic = reopened.get_topic("calls")?.unwrap();
+    assert_eq!(topic.unread, 0);
+    assert!(topic.tasks.iter().any(|t| t.id == task.id && t.done));
+    assert!(!reopened.toggle_task("calls", &task.id)?.done);
+    Ok(())
+}
+
+#[test]
+fn concurrent_writers_preserve_tasks_and_notes() -> Result<()> {
+    let dir = tempdir()?;
+    let root = dir.path();
+    let vault = Vault::open(root)?;
+    let before = vault.get_topic("today")?.unwrap();
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..4)
+            .map(|i| {
+                scope.spawn(move || -> Result<()> {
+                    let vault = Vault::open(root)?;
+                    vault.add_task("today", &format!("task {i}"), "test")?;
+                    vault.create_note("today", "Parallel", "Конкурентная запись", "test")?;
+                    Ok(())
+                })
+            })
+            .collect();
+        for worker in workers {
+            worker.join().unwrap()?;
+        }
+        anyhow::Ok(())
+    })?;
+    let after = vault.get_topic("today")?.unwrap();
+    assert_eq!(after.tasks.len(), before.tasks.len() + 4);
+    assert_eq!(after.notes.len(), before.notes.len() + 4);
+    assert_eq!(after.unread, before.unread + 4);
+    assert_eq!(vault.search("конкурентная", None)?.len(), 4);
+    Ok(())
+}
+
+#[test]
+fn interrupted_batch_is_rolled_back_before_search_and_read() -> Result<()> {
+    let dir = tempdir()?;
+    let vault = Vault::open(dir.path())?;
+    let note = vault.create_note("today", "Черновик", "первоначальный", "test")?;
+    let file = storage::note_file("today", &note.id)?;
+    let old = fs::read_to_string(dir.path().join(&file))?;
+    vault.update_note("today", &note.id, "незаконченный")?;
+    // Simulate process death after both stores changed, before journal removal.
+    let journal = serde_json::json!({"previous":{file.to_str().unwrap():old},"created_dirs":[]});
+    fs::write(
+        dir.path().join(".kora/index.db-undo"),
+        serde_json::to_vec(&journal)?,
+    )?;
+    assert!(vault.search("незаконченный", None)?.is_empty());
+    assert_eq!(vault.search("первоначальный", None)?[0].note_id, note.id);
+    assert!(vault.get_topic("today")?.unwrap().notes.contains(&note));
+    assert!(!dir.path().join(".kora/index.db-undo").exists());
+    Ok(())
+}
+
+#[test]
+fn existing_empty_topics_stays_empty_and_ids_are_confined() -> Result<()> {
+    let dir = tempdir()?;
+    fs::create_dir(dir.path().join("topics"))?;
+    let vault = Vault::open(dir.path())?;
+    assert!(vault.list_topics()?.is_empty());
+    assert!(vault
+        .create_note("../outside", "Title", "body", "test")
+        .is_err());
+    assert!(vault.get_topic(".git").is_err());
+    Ok(())
+}
+
+#[test]
+fn custom_topic_rejects_duplicate_and_failed_index_write_leaves_no_note() -> Result<()> {
+    let dir = tempdir()?;
+    let vault = Vault::open(dir.path())?;
+    let topic = vault.create_topic("garden", "Мои темы", "Сад")?;
+    assert!(vault
+        .create_topic("garden", "Мои темы", "Другой сад")
+        .is_err());
+    let before = vault.get_topic("garden")?;
+    assert_eq!(before, Some(topic));
+    let db = transaction::connection(dir.path())?;
+    db.execute_batch("DROP TABLE notes_fts")?;
+    assert!(vault
+        .create_note("garden", "Цветы", "Фиалки", "test")
+        .is_err());
+    assert_eq!(vault.get_topic("garden")?, before);
+    drop(db);
+    let reopened = Vault::open(dir.path())?;
+    let note = reopened.create_note("garden", "Цветы", "Фиалки", "test")?;
+    assert_eq!(reopened.search("фиал", None)?[0].note_id, note.id);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn import_rolls_back_files_already_written_when_later_directory_is_read_only() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempdir()?;
+    let vault = Vault::open(dir.path())?;
+    let before = vault.snapshot()?;
+    // Files are replaced in path order: calls/ is written before product/.
+    let blocked = dir.path().join("topics/product/notes");
+    let original = fs::metadata(&blocked)?.permissions();
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o555))?;
+    if fs::File::create(blocked.join("permission-probe")).is_ok() {
+        // Running as root bypasses the filesystem failure used by this test.
+        fs::set_permissions(blocked, original)?;
+        return Ok(());
+    }
+    let output = PluginOutput {
+        plugin_id: "fixture".into(),
+        items: ["calls", "product"]
+            .into_iter()
+            .map(|id| PluginImportItem {
+                topic_id: id.into(),
+                title: "Проверка сбоя".into(),
+                body: "Транзакция".into(),
+                source_label: "test".into(),
+                tasks: vec!["Проверить".into()],
+            })
+            .collect(),
+    };
+    let result = vault.import_plugin_output(&output);
+    fs::set_permissions(blocked, original)?;
+    assert!(result.is_err());
+    assert!(!dir.path().join(".kora/index.db-undo").exists());
+    assert_eq!(vault.snapshot()?, before);
+    assert!(vault.search("транзакция", None)?.is_empty());
+    assert_eq!(vault.import_plugin_output(&output)?, 2);
+    assert_eq!(vault.search("транзакция", None)?.len(), 2);
+    Ok(())
+}

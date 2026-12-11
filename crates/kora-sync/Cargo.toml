@@ -9,6 +9,4 @@ anyhow.workspace = true
 kora-core = { path = "../kora-core" }
 serde.workspace = true
 thiserror.workspace = true
-
-[dev-dependencies]
 tempfile.workspace = true

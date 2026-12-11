@@ -32,6 +32,7 @@ pub struct Topic {
     pub summary: String,
     pub private_by_default: bool,
     pub tasks: Vec<TaskItem>,
+    #[serde(default)]
     pub notes: Vec<Note>,
 }
 
