@@ -48,10 +48,13 @@
 .ud-low {
   --ud-color: #ef4444;
 }
-.ud-terra {
+.ud-gemini {
+  --ud-color: var(--gemini-usage);
+}
+.ud-claude {
   --ud-color: #d97757;
 }
-.ud-spend {
+.ud-codex {
   --ud-color: #aaaab5;
 }
 .ud-neutral {

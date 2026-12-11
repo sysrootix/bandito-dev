@@ -126,6 +126,15 @@ impl DiscoveryEnv {
         which::which_in(name, Some(paths), &self.home_dir).ok()
     }
 
+    /// Find the Gemini CLI itself. Antigravity is also evidence for discovery,
+    /// but its executable does not implement the Gemini chat command.
+    pub fn gemini_executable(&self) -> Option<PathBuf> {
+        // Finder can put an older system-wide npm install first on PATH.
+        self.home_path(".npm-global/bin/gemini")
+            .and_then(|path| which::which(path).ok())
+            .or_else(|| self.executable("gemini"))
+    }
+
     fn home_path(&self, relative: &str) -> Option<PathBuf> {
         (!self.home_dir.as_os_str().is_empty()).then(|| self.home_dir.join(relative))
     }
@@ -150,6 +159,13 @@ impl DiscoveryEnv {
                     .or_else(|| self.home_item(".claude", true)),
             ),
             (Client::Codex, self.executable("codex")),
+            (
+                Client::Gemini,
+                self.gemini_executable()
+                    .or_else(|| self.executable("agy"))
+                    .or_else(|| which::which(self.home_path(".local/bin/agy")?).ok())
+                    .or_else(|| self.home_item(".gemini/antigravity-cli", true)),
+            ),
             (
                 Client::Cursor,
                 self.app("/Applications/Cursor.app")

@@ -79,6 +79,9 @@
 .links-card[data-brand="claude-code"] {
   --brand: #d97757;
 }
+.links-card[data-brand="gemini"] {
+  --brand: #4285f4;
+}
 .links-card[data-brand="cursor"] {
   --brand: #e5e7eb;
 }

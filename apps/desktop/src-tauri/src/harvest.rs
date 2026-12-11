@@ -123,12 +123,17 @@ pub(super) struct HarvestApplyResult {
 
 struct ProviderContext {
     binary: &'static str,
+    label: &'static str,
     topics: Vec<(String, String)>,
     existing_titles: Vec<String>,
 }
 
 fn provider_contexts(snapshot: &VaultSnapshot) -> Vec<ProviderContext> {
-    let mut providers = [("codex", "chatgpt"), ("claude", "claude")];
+    let mut providers = [
+        ("codex", "chatgpt", "Codex (ChatGPT)"),
+        ("claude", "claude", "Claude Code"),
+        ("gemini", "gemini", "Gemini"),
+    ];
     let connection = |id: &str, alias: &str| {
         snapshot
             .settings
@@ -136,16 +141,17 @@ fn provider_contexts(snapshot: &VaultSnapshot) -> Vec<ProviderContext> {
             .iter()
             .find(|c| c.enabled && (c.id == id || c.id == alias))
     };
-    providers.sort_by_key(|(id, alias)| connection(id, alias).is_none());
+    providers.sort_by_key(|(id, alias, _)| connection(id, alias).is_none());
     providers
         .into_iter()
-        .map(|(binary, alias)| {
+        .map(|(binary, alias, label)| {
             let current = connection(binary, alias);
             let allowed = snapshot.topics.iter().filter(|t| {
                 !t.private_by_default && current.is_some_and(|c| c.allowed_topics.contains(&t.id))
             });
             ProviderContext {
                 binary,
+                label,
                 topics: allowed
                     .clone()
                     .map(|t| (t.id.clone(), t.title.clone()))
@@ -416,6 +422,80 @@ mod tests {
     }
 
     #[test]
+    fn gemini_import_filters_each_user_turn_and_scrubs_both_formats() {
+        use serde_json::json;
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let transcript = home.join(".gemini/antigravity-cli/brain/one/.system_generated/logs");
+        let chats = home.join(".gemini/tmp/sample/chats");
+        std::fs::create_dir_all(&transcript).unwrap();
+        std::fs::create_dir_all(&chats).unwrap();
+        let date = "2026-01-02T12:00:00Z";
+        let outside = "2026-01-05T12:00:00Z";
+        let events = [
+            json!({"type":"USER_INPUT","created_at":date,"content":"Подготовить макет token=FAKE_TEST_TOKEN"}),
+            json!({"type":"USER_INPUT","created_at":outside,"content":"Пропустить старый запрос"}),
+            json!({"type":"PLANNER_RESPONSE","created_at":date,"content":"Пропустить ответ помощника"}),
+        ];
+        std::fs::write(
+            transcript.join("transcript.jsonl"),
+            events
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+        .unwrap();
+        let messages = [
+            json!({"type":"user","content":[{"text":"Согласовать обложку"},{"text":"до пятницы api_key=FAKE_TEST_KEY"},{"inlineData":{"data":"Пропустить вложение"}}]}),
+            json!({"type":"user","timestamp":outside,"content":"Пропустить старое решение"}),
+            json!({"type":"gemini","timestamp":date,"content":"Пропустить ответ Gemini"}),
+            json!({"type":"tool","timestamp":date,"content":"Пропустить вывод команды"}),
+        ];
+        std::fs::write(
+            chats.join("chat.json"),
+            json!({"sessionId":"two","messages":messages,"startTime":date}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(chats.join("unmatched.json"), json!({"sessionId":"three","messages":[{"type":"user","timestamp":outside,"content":"Пропустить весь разговор"}]}).to_string()).unwrap();
+
+        let ids = ["gemini".into()];
+        let found = sources::inventory(home)
+            .into_iter()
+            .find(|s| s.id == "gemini")
+            .unwrap();
+        assert_eq!(
+            (found.name.as_str(), found.session_count, found.available),
+            ("Gemini", 3, true)
+        );
+        let day = chrono::DateTime::parse_from_rfc3339(date)
+            .unwrap()
+            .with_timezone(&chrono::Local)
+            .date_naive()
+            .to_string();
+        let filter = sources::Filter::new(None, Some(&day), Some(&day)).unwrap();
+        let counts = sources::counts(home, &ids, &filter);
+        assert_eq!((counts.total, counts.matching), (3, 2));
+        let files = sources::files(home, &ids, &filter);
+        let mut progress = Vec::new();
+        let preview = harvest(home, &files, &[], &[], false, None, |p| {
+            progress.push((p.stage, p.processed, p.total))
+        });
+        assert_eq!(preview.scanned_sessions, 2);
+        for stage in [Stage::Reading, Stage::Redacting, Stage::Done] {
+            assert!(progress.contains(&(stage, 2, 2)));
+        }
+        assert_eq!(preview.candidates.len(), 1);
+        let card = &preview.candidates[0];
+        assert_eq!(card.source_label, "Gemini · 2 чата");
+        assert!(card.body.contains("Подготовить макет [скрыто]"));
+        assert!(card
+            .body
+            .contains("Согласовать обложку до пятницы [скрыто]"));
+        assert!(!card.body.contains("Пропустить") && !card.body.contains("FAKE_TEST"));
+    }
+
+    #[test]
     fn reports_actual_work_across_1400_files_even_when_one_disappears() {
         use std::{fs, time::Instant};
         let temp = tempfile::tempdir().unwrap();
@@ -501,19 +581,20 @@ mod tests {
             .create_note("today", "Общая запись", "Текст", "Тест")
             .unwrap();
         let mut snapshot = vault.snapshot().unwrap();
-        let claude = snapshot
-            .settings
-            .ai_connections
-            .iter_mut()
-            .find(|c| c.id == "claude")
-            .unwrap();
-        claude.enabled = true;
-        claude.allowed_topics = vec!["today".into(), "home".into()];
-        let contexts = provider_contexts(&snapshot);
-        assert_eq!(contexts[0].binary, "claude");
-        assert_eq!(contexts[0].existing_titles, ["Общая запись"]);
-        assert_eq!(contexts[0].topics.len(), 1);
-        assert!(contexts[1].topics.is_empty());
-        assert!(contexts[1].existing_titles.is_empty());
+        for id in ["claude", "gemini"] {
+            for connection in &mut snapshot.settings.ai_connections {
+                connection.enabled = connection.id == id;
+                if connection.enabled {
+                    connection.allowed_topics = vec!["today".into(), "home".into()];
+                }
+            }
+            let contexts = provider_contexts(&snapshot);
+            assert_eq!(contexts[0].binary, id);
+            assert_eq!(contexts[0].existing_titles, ["Общая запись"]);
+            assert_eq!(contexts[0].topics.len(), 1);
+            for other in &contexts[1..] {
+                assert!(other.topics.is_empty() && other.existing_titles.is_empty());
+            }
+        }
     }
 }

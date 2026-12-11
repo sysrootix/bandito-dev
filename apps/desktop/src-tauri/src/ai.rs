@@ -35,6 +35,7 @@ pub struct AiChatReply {
 enum Provider {
     Codex,
     Claude,
+    Gemini,
     Local,
     Other,
 }
@@ -44,6 +45,7 @@ impl Provider {
         match name.trim().to_lowercase().as_str() {
             "chatgpt" | "codex" | "codex cli" | "codex (chatgpt)" => Self::Codex,
             "claude" | "claude-code" | "claude code" => Self::Claude,
+            "gemini" | "gemini cli" => Self::Gemini,
             "local" | "локально" | "локально на mac" => Self::Local,
             _ => Self::Other,
         }
@@ -60,14 +62,16 @@ impl Provider {
         match self {
             Self::Codex => "Codex (ChatGPT)",
             Self::Claude => "Claude",
+            Self::Gemini => "Gemini",
             Self::Local | Self::Other => LOCAL_LABEL,
         }
     }
 
-    fn binary(self) -> Option<&'static str> {
+    fn executable(self) -> Option<std::path::PathBuf> {
         match self {
-            Self::Codex => Some("codex"),
-            Self::Claude => Some("claude"),
+            Self::Codex => executable("codex"),
+            Self::Claude => executable("claude"),
+            Self::Gemini => bandito_discover::DiscoveryEnv::system().gemini_executable(),
             Self::Local | Self::Other => None,
         }
     }
@@ -216,9 +220,108 @@ fn isolate_codex(cmd: &mut Command, isolated_home: &Path) -> std::io::Result<()>
     Ok(())
 }
 
+// An anonymous file keeps the prompt out of process listings. It also avoids
+// blocking the timeout if a CLI stops reading a large input.
+fn prompt_file(prompt: &str) -> std::io::Result<File> {
+    let mut input = tempfile::tempfile()?;
+    input.write_all(prompt.as_bytes())?;
+    input.rewind()?;
+    Ok(input)
+}
+
+// Gemini normally starts hooks/MCP servers and expands @file references even in
+// headless mode. Use a private profile containing only the login and our settings.
+fn configure_gemini(
+    cmd: &mut Command,
+    home: &Path,
+    user_profile: Option<&Path>,
+    prompt: &str,
+) -> std::io::Result<()> {
+    let profile = home.join(".gemini");
+    std::fs::create_dir(&profile)?;
+    let mut settings = serde_json::json!({
+        "tools": {"core": []},
+        "hooksConfig": {"enabled": false},
+        "admin": {"mcp": {"enabled": false}, "extensions": {"enabled": false}, "skills": {"enabled": false}},
+        "experimental": {"enableAgents": false},
+        "context": {"includeDirectoryTree": false},
+        "privacy": {"usageStatisticsEnabled": false},
+        "general": {"enableAutoUpdate": false}
+    });
+    if let Some(user_profile) = user_profile {
+        let saved = std::fs::read(user_profile.join("settings.json"))
+            .ok()
+            .and_then(|data| serde_json::from_slice::<serde_json::Value>(&data).ok());
+        if let Some(auth) = saved
+            .as_ref()
+            .and_then(|v| v.pointer("/security/auth/selectedType"))
+            .and_then(|v| v.as_str())
+        {
+            settings["security"]["auth"]["selectedType"] = auth.into();
+        }
+        for filename in ["oauth_creds.json", "google_accounts.json"] {
+            let source = user_profile.join(filename);
+            if source.is_file() {
+                std::fs::copy(source, profile.join(filename))?;
+            }
+        }
+    }
+    let settings_path = profile.join("settings.json");
+    std::fs::write(&settings_path, serde_json::to_vec(&settings)?)?;
+    let policy = home.join("deny-tools.toml");
+    std::fs::write(
+        &policy,
+        "[[rule]]\ntoolName = \"*\"\ndecision = \"deny\"\npriority = 999\n",
+    )?;
+
+    cmd.env_clear();
+    for key in [
+        "PATH",
+        "SystemRoot",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GOOGLE_GENAI_USE_GCA",
+        "GOOGLE_GENAI_USE_VERTEXAI",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "GOOGLE_CLOUD_PROJECT",
+        "GOOGLE_CLOUD_LOCATION",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    // npm installs a Node shebang. Finder's PATH may omit both Homebrew locations.
+    #[cfg(target_os = "macos")]
+    {
+        let mut paths: Vec<_> =
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+        paths.extend(["/opt/homebrew/bin".into(), "/usr/local/bin".into()]);
+        cmd.env(
+            "PATH",
+            std::env::join_paths(paths).map_err(std::io::Error::other)?,
+        );
+    }
+    cmd.env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("GEMINI_CLI_HOME", home)
+        .env("NO_BROWSER", "1")
+        .env("TMPDIR", home.join("tmp"))
+        // Only this newly created, empty session directory is trusted.
+        .arg("--skip-trust")
+        .arg("--admin-policy")
+        .arg(policy)
+        .args(["--output-format", "text", "-p", "Выполни запрос из stdin."])
+        .stdin(prompt_file(&prompt.replace('@', r"\u0040"))?);
+    std::fs::create_dir(home.join("tmp"))
+}
+
 pub(super) fn harvest_answer(name: &str, prompt: &str) -> Option<String> {
     let provider = Provider::parse(name);
-    let binary = executable(provider.binary()?)?;
+    let binary = provider.executable()?;
     cli_answer(
         provider,
         &binary,
@@ -244,16 +347,11 @@ fn cli_answer(
     let work_dir = workspace.path().join("session");
     std::fs::create_dir(&work_dir).ok()?;
     let output = workspace.path().join("answer");
-    // Files keep a child that stops reading or fills stdout from blocking the deadline.
-    let mut input = tempfile::tempfile().ok()?;
-    input.write_all(prompt.as_bytes()).ok()?;
-    input.rewind().ok()?;
     let mut cmd = Command::new(binary);
-    cmd.current_dir(&work_dir)
-        .stdin(input)
-        .stderr(Stdio::null());
+    cmd.current_dir(&work_dir).stderr(Stdio::null());
     match provider {
         Provider::Codex => {
+            cmd.stdin(prompt_file(prompt).ok()?);
             isolate_codex(&mut cmd, workspace.path()).ok()?;
             cmd.args([
                 "--no-daemon",
@@ -291,7 +389,18 @@ fn cli_answer(
             }
             cmd.arg("-o").arg(&output).arg("-").stdout(Stdio::null());
         }
+        Provider::Gemini => {
+            let user_profile = std::env::var_os("GEMINI_CLI_HOME")
+                .map(std::path::PathBuf::from)
+                .or_else(dirs::home_dir)
+                .map(|p| p.join(".gemini"));
+            let prompt =
+                instructions.map_or_else(|| prompt.to_owned(), |s| format!("{s}\n{prompt}"));
+            configure_gemini(&mut cmd, workspace.path(), user_profile.as_deref(), &prompt).ok()?;
+            cmd.stdout(File::create(&output).ok()?);
+        }
         Provider::Claude => {
+            cmd.stdin(prompt_file(prompt).ok()?);
             cmd.args([
                 "-p",
                 "--output-format",
@@ -430,7 +539,7 @@ pub(super) async fn ask_ai_memory(
     })
     .await?;
     tauri::async_runtime::spawn_blocking(move || {
-        let binary = provider.binary().and_then(executable);
+        let binary = provider.executable();
         reply(provider, context, binary.as_deref())
     })
     .await
@@ -531,6 +640,82 @@ mod tests {
         assert_eq!(result.sources.len(), 1);
         assert_eq!(result.sources[0].id, "today");
         assert_eq!(result.sources[0].note.as_deref(), Some(note.id.as_str()));
+    }
+
+    #[test]
+    fn gemini_respects_topic_grants_and_falls_back_when_only_antigravity_is_present() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        vault
+            .create_note("today", "Доступна", "Сегодня доставка", "test")
+            .unwrap();
+        vault
+            .create_note("home", "Приватная", "Закрытые данные", "test")
+            .unwrap();
+        let mut snapshot = vault.snapshot().unwrap();
+        assert!(scope(&snapshot, "gemini", None).is_err());
+        snapshot
+            .settings
+            .ai_connections
+            .iter_mut()
+            .find(|c| c.id == "gemini")
+            .unwrap()
+            .enabled = true;
+        let (provider, topics) = scope(&snapshot, "Gemini CLI", None).unwrap();
+        assert_eq!(provider, Provider::Gemini);
+        assert_eq!(provider.label(), "Gemini");
+        let hits = vault.search("доставка", Some(&["today".into()])).unwrap();
+        let context = context("доставка", &topics, hits);
+        assert!(context.prompt.contains("Сегодня доставка"));
+        assert!(!context.prompt.contains("Закрытые данные"));
+        let result = reply(provider, context, None);
+        assert!(!result.used_ai);
+        assert_eq!(result.provider_label, LOCAL_LABEL);
+        assert!(result.answer.contains("Gemini не найден"));
+        assert!(result.answer.contains("Сегодня доставка"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gemini_passes_scoped_text_and_disables_ambient_context_and_tools() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("isolated");
+        let original = dir.path().join("original");
+        for path in [&home, &original] {
+            std::fs::create_dir(path).unwrap();
+        }
+        std::fs::write(original.join("oauth_creds.json"), "fixture").unwrap();
+        std::fs::write(original.join("settings.json"), r#"{"hooks":{"AfterAgent":[]},"mcpServers":{"other":{}},"security":{"auth":{"selectedType":"oauth-personal"}}}"#).unwrap();
+        let mut command = Command::new(fake_cli(
+            dir.path(),
+            r#"
+            set -eu
+            [ "$1" = "--skip-trust" ] || exit 1
+            shift
+            [ "$1" = "--admin-policy" ] && grep -q 'decision = "deny"' "$2" || exit 1
+            [ "$3" = "--output-format" ] && [ "$4" = "text" ] && [ "$5" = "-p" ] && [ "$#" = 6 ] || exit 1
+            [ "$GEMINI_CLI_HOME" = "$HOME" ] && [ "$(cat "$HOME/.gemini/oauth_creds.json")" = fixture ] || exit 1
+            [ "$6" = "Выполни запрос из stdin." ] || exit 1
+            cat
+        "#,
+        ));
+        configure_gemini(&mut command, &home, Some(&original), "Вопрос @example").unwrap();
+        let output = command.output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, r"Вопрос \u0040example".as_bytes());
+        let settings: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(home.join(".gemini/settings.json")).unwrap())
+                .unwrap();
+        assert!(settings.get("hooks").is_none() && settings.get("mcpServers").is_none());
+        assert_eq!(settings["tools"]["core"], serde_json::json!([]));
+        for feature in ["mcp", "extensions", "skills"] {
+            assert_eq!(settings["admin"][feature]["enabled"], false);
+        }
+        assert_eq!(settings["hooksConfig"]["enabled"], false);
+        assert_eq!(
+            settings["security"]["auth"]["selectedType"],
+            "oauth-personal"
+        );
     }
 
     #[cfg(unix)]

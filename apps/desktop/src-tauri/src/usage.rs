@@ -91,13 +91,13 @@ struct Totals {
 }
 
 impl Totals {
-    fn from_usage(tokens: &TokenUsage, model: &str) -> Self {
+    fn from_usage(tokens: &TokenUsage, model: &str, date: &str, long_prompt: bool) -> Self {
         Self {
             input: tokens.input,
             read: tokens.cached_input,
             write: tokens.cache_write,
             output: tokens.output,
-            cost: pricing::lookup(model).map_or(0., |rate| rate.cost(tokens)),
+            cost: pricing::lookup(model, date, long_prompt).map_or(0., |rate| rate.cost(tokens)),
         }
     }
 
@@ -195,35 +195,34 @@ fn summarize_agents(
     now: i64,
 ) -> Vec<AgentUsageSummary> {
     let cost = agents.values().map(|a| a.totals.cost).sum();
-    ["codex", "claude"]
-        .into_iter()
-        .filter(|id| filter.is_none_or(|f| f == *id))
-        .filter_map(|id| {
-            let empty = AgentTotals::default();
-            let agent = agents.get(id).unwrap_or(&empty);
-            let quota = quotas.get(id).and_then(|q| quota_status(q, now));
-            if agent.sessions == 0 && quota.is_none() {
-                return None;
-            }
-            Some(AgentUsageSummary {
-                id: id.into(),
-                name: if id == "codex" {
-                    "Codex (ChatGPT)"
-                } else {
-                    "Claude"
-                }
-                .into(),
-                brand: id.into(),
-                cost_usd: agent.totals.cost,
-                share_percent: percent(agent.totals.cost, cost),
-                tokens_no_cache_read: agent.totals.no_cache_read(),
-                cache_hit_rate: agent.totals.hit_rate(),
-                session_count: agent.sessions,
-                quota,
-                pending: false,
-            })
+    [
+        ("codex", "Codex (ChatGPT)"),
+        ("claude", "Claude"),
+        ("gemini", "Gemini"),
+    ]
+    .into_iter()
+    .filter(|(id, _)| filter.is_none_or(|f| f == *id))
+    .filter_map(|(id, name)| {
+        let empty = AgentTotals::default();
+        let agent = agents.get(id).unwrap_or(&empty);
+        let quota = quotas.get(id).and_then(|q| quota_status(q, now));
+        if agent.sessions == 0 && quota.is_none() {
+            return None;
+        }
+        Some(AgentUsageSummary {
+            id: id.into(),
+            name: name.into(),
+            brand: id.into(),
+            cost_usd: agent.totals.cost,
+            share_percent: percent(agent.totals.cost, cost),
+            tokens_no_cache_read: agent.totals.no_cache_read(),
+            cache_hit_rate: agent.totals.hit_rate(),
+            session_count: agent.sessions,
+            quota,
+            pending: false,
         })
-        .collect()
+    })
+    .collect()
 }
 
 fn daily_label(date: &str) -> String {
@@ -262,6 +261,7 @@ fn report(
     let mut quotas = HashMap::<&str, &QuotaSnapshot>::new();
     let mut earliest: Option<&str> = None;
 
+    let mut rates = BTreeMap::new();
     for session in index {
         let id = session.agent;
         let selected = filter.is_none_or(|f| f == id);
@@ -290,12 +290,15 @@ fn report(
                 period.users += day.users;
                 period.assistants += day.assistants;
             }
-            for (model, amount) in &day.models {
+            for ((model, long_prompt), amount) in &day.models {
                 if in_month {
                     monthly.entry(id.into()).or_default().totals.add(amount);
                 }
                 if !in_period {
                     continue;
+                }
+                if let Some(rate) = pricing::lookup(model, date, *long_prompt) {
+                    rates.insert(rate.label, rate);
                 }
                 period.total.add(amount);
                 period
@@ -332,23 +335,17 @@ fn report(
         }
     }
     let total = &period.total;
-    let mut rates = BTreeMap::new();
     let mut models: Vec<_> = period
         .models
         .into_iter()
-        .map(|((id, model), m)| {
-            if let Some(rate) = pricing::lookup(&model) {
-                rates.insert(rate.label, rate);
-            }
-            BreakdownRow {
-                key: format!("{id}/{model}"),
-                label: model,
-                brand: id,
-                cost_usd: m.cost,
-                share_percent: percent(m.cost, total.cost),
-                tokens_no_cache_read: m.no_cache_read(),
-                cache_hit_rate: m.hit_rate(),
-            }
+        .map(|((id, model), m)| BreakdownRow {
+            key: format!("{id}/{model}"),
+            label: model,
+            brand: id,
+            cost_usd: m.cost,
+            share_percent: percent(m.cost, total.cost),
+            tokens_no_cache_read: m.no_cache_read(),
+            cache_hit_rate: m.hit_rate(),
         })
         .collect();
     models.sort_by(|a, b| {
@@ -400,7 +397,7 @@ pub(crate) async fn get_usage_report(
     agent: Option<String>,
 ) -> Result<UsageReport, String> {
     if !matches!(days, None | Some(7 | 30))
-        || !matches!(agent.as_deref(), None | Some("codex" | "claude"))
+        || !matches!(agent.as_deref(), None | Some("codex" | "claude" | "gemini"))
     {
         return Err("Неизвестный период или помощник".into());
     }
@@ -562,6 +559,143 @@ mod tests {
         assert!(report(&sessions, None, None, now + Days::new(7)).agents[0]
             .quota
             .is_none());
+    }
+
+    #[test]
+    fn gemini_reports_each_request_at_its_own_price_and_local_date() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let today = now().to_rfc3339();
+        let yesterday = (now() - Days::new(1)).to_rfc3339();
+        let cli = json!({"sessionId":"cli","startTime":yesterday,"messages":[
+            {"type":"user","timestamp":yesterday,"content":"private question"},
+            {"type":"gemini","timestamp":today,"model":"gemini-2.5-pro","tokens":{"input":200000,"cached":80000,"output":100,"thoughts":60,"total":200160}},
+            {"type":"gemini","timestamp":today,"model":"gemini-2.5-pro","tokens":{"input":200001,"cached":100000,"output":200,"total":200201}},
+            {"type":"gemini","timestamp":today,"model":"gemini-2.5-pro","tokens":{"input":100000,"cached":0,"output":0,"total":100000}}
+        ]});
+        file(
+            home.path(),
+            ".gemini/tmp/project/chats/session-one.json",
+            &[cli],
+        );
+        let planner = json!({"type":"PLANNER_RESPONSE","created_at":yesterday,"model":"gemini-3-flash-preview",
+            "input_tokens":50,"cache_read_tokens":1000,"output_tokens":30});
+        file(
+            home.path(),
+            ".gemini/antigravity-cli/brain/agy/.system_generated/logs/transcript.jsonl",
+            &[
+                json!({"type":"USER_INPUT","created_at":yesterday}),
+                planner.clone(),
+                json!({"type":"RUN_COMMAND","created_at":today,"input_tokens":999}),
+                json!({"type":"PLANNER_RESPONSE","created_at":today,"model":"gemini-experimental","output_tokens":2}),
+            ],
+        );
+        // Structured chat wins over its parallel transcript.
+        file(
+            home.path(),
+            ".gemini/antigravity-cli/brain/cli/.system_generated/logs/transcript.jsonl",
+            &[planner],
+        );
+        for _ in 0..2 {
+            let sessions = index::scan_for_test(home.path(), cache.path());
+            let r = report(&sessions, Some(7), Some("gemini"), now());
+            assert_eq!(
+                (r.session_count, r.user_messages, r.assistant_messages),
+                (2, 2, 5)
+            );
+            assert_eq!(
+                (
+                    r.input_uncached_tokens,
+                    r.input_cached_tokens,
+                    r.output_tokens
+                ),
+                (320051, 181000, 392)
+            );
+            assert_eq!(
+                (r.tokens_no_cache_read, r.tokens_total_with_cache),
+                (320443, 501443)
+            );
+            let cost = (220000. * 1.25
+                + 80000. * 0.125
+                + 160. * 10.
+                + 100001. * 2.50
+                + 100000. * 0.25
+                + 200. * 15.
+                + 50. * 0.5
+                + 1000. * 0.05
+                + 30. * 3.
+                + 2. * 2.5)
+                / 1e6;
+            assert!((r.total_cost_usd - cost).abs() < 1e-10);
+            assert_eq!(r.daily[5].tokens_by_agent["gemini"], 80);
+            assert_eq!(r.daily[6].tokens_by_agent["gemini"], 320363);
+            assert!((r.daily[5].by_agent["gemini"] - 165. / 1e6).abs() < 1e-10);
+            assert_eq!(r.models.len(), 3);
+            assert!(r.models.iter().all(|m| m.brand == "gemini"));
+            assert_eq!(r.pricing.len(), 4);
+            assert!(r.pricing.iter().any(|p| p.label.contains("оценка")));
+            for a in [&r.agents[0], &r.monthly_agents[0]] {
+                assert_eq!(
+                    (a.id.as_str(), a.name.as_str(), a.brand.as_str()),
+                    ("gemini", "Gemini", "gemini")
+                );
+                assert!(a.quota.is_none());
+                assert!(!a.pending);
+            }
+        }
+    }
+
+    #[test]
+    fn gemini_cli_jsonl_keeps_billed_calls_after_edits_removals_and_rewinds() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let start = now().to_rfc3339();
+        let response = |id, output| {
+            json!({
+                "id":id,"type":"gemini","model":"gemini-2.5-flash",
+                "tokens":{"input":60,"cached":20,"output":output,"thoughts":4}
+            })
+        };
+        let mut rewound = response("rewound", 100);
+        rewound["timestamp"] = json!((now() - Days::new(1)).to_rfc3339());
+        file(
+            home.path(),
+            ".gemini/tmp/project/chats/session-example.jsonl",
+            &[
+                json!({"sessionId":"native","projectHash":"example","startTime":start,"kind":"main","messages":[response("header", 8)]}),
+                json!({"id":"discarded","type":"user"}),
+                json!({"id":"tool","type":"user","content":[{"functionResponse":{"name":"search"}},{"text":"tool output"}]}),
+                json!({"$set":{"messages":[{"id":"question","type":"user"}, response("snapshot", 10)]}}),
+                response("answer", 1),
+                response("answer", 30),
+                json!({"$patch":{"id":"answer","content":"corrected"}}),
+                response("removed", 150),
+                rewound,
+                json!({"id":"answer","type":"gemini","content":"saved copy without counters"}),
+                json!({"$patch":{"removeIds":["removed"]}}),
+                json!({"$rewindTo":"rewound"}),
+                json!({"id":"status","type":"info"}),
+            ],
+        );
+        let sessions = index::scan_for_test(home.path(), cache.path());
+        let r = report(&sessions, Some(7), Some("gemini"), now());
+        assert_eq!(
+            (r.session_count, r.user_messages, r.assistant_messages),
+            (1, 2, 5)
+        );
+        assert_eq!(
+            (
+                r.input_uncached_tokens,
+                r.input_cached_tokens,
+                r.output_tokens
+            ),
+            (200, 100, 318)
+        );
+        assert_eq!(r.daily[6].tokens_by_agent["gemini"], 374);
+        assert_eq!(r.daily[5].tokens_by_agent["gemini"], 144);
+        let rewound_cost = (40. * 0.3 + 20. * 0.03 + 104. * 2.5) / 1e6;
+        assert!((r.daily[5].by_agent["gemini"] - rewound_cost).abs() < 1e-10);
+        assert!((r.total_cost_usd - (200. * 0.3 + 100. * 0.03 + 318. * 2.5) / 1e6).abs() < 1e-10);
     }
 
     #[test]

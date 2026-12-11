@@ -12,6 +12,7 @@ pub(crate) enum Client {
     Claude,
     Codex,
     Cursor,
+    Gemini,
 }
 
 impl Client {
@@ -20,6 +21,7 @@ impl Client {
             "claude-code" => Ok(Self::Claude),
             "codex" => Ok(Self::Codex),
             "cursor" => Ok(Self::Cursor),
+            "gemini" => Ok(Self::Gemini),
             _ => bail!("Unsupported MCP client: {id}"),
         }
     }
@@ -28,6 +30,7 @@ impl Client {
             Self::Claude => "claude-code",
             Self::Codex => "codex",
             Self::Cursor => "cursor",
+            Self::Gemini => "gemini",
         }
     }
     pub(crate) fn name(self) -> &'static str {
@@ -35,6 +38,7 @@ impl Client {
             Self::Claude => "Claude Code",
             Self::Codex => "Codex CLI",
             Self::Cursor => "Cursor",
+            Self::Gemini => "Gemini",
         }
     }
     pub(crate) fn file(self) -> &'static str {
@@ -42,6 +46,7 @@ impl Client {
             Self::Claude => ".claude.json",
             Self::Codex => ".codex/config.toml",
             Self::Cursor => ".cursor/mcp.json",
+            Self::Gemini => ".gemini/settings.json",
         }
     }
     pub(crate) fn connected(self, path: &Path, id: &str, memory_cli: Option<&Path>) -> bool {
@@ -231,7 +236,12 @@ impl DiscoveryEnv {
     pub fn migrate_mcp_configs(&self, bandito_bin: &str) -> Result<()> {
         ensure!(!bandito_bin.trim().is_empty(), "Missing Bandito executable");
         let mut errors = Vec::new();
-        for client in [Client::Claude, Client::Codex, Client::Cursor] {
+        for client in [
+            Client::Claude,
+            Client::Codex,
+            Client::Cursor,
+            Client::Gemini,
+        ] {
             if let Err(error) = self.edit_client(client, Edit::Migrate(bandito_bin)) {
                 errors.push(format!("{}: {error}", client.name()));
             }

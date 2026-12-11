@@ -1,3 +1,6 @@
+:root {
+  --gemini-usage: #4ea1ff;
+}
 .usage-page {
   --usage-surface: #1d1d21;
   --codex-usage: #eb8728;
@@ -11,6 +14,9 @@
 }
 .usage-page [data-agent="claude"] {
   --agent-color: var(--claude-usage);
+}
+.usage-page [data-agent="gemini"] {
+  --agent-color: var(--gemini-usage);
 }
 .usage-header {
   display: flex;

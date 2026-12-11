@@ -1,6 +1,8 @@
-// Standard short-context USD per million tokens. Sources (2026-12-11):
+// Standard text API rates in USD per million tokens. Sources (2026-12-11):
 // https://developers.openai.com/api/docs/pricing
 // https://platform.claude.com/docs/en/about-claude/pricing
+// https://ai.google.dev/gemini-api/docs/pricing
+// https://cloud.google.com/model-garden/pricing
 use super::parser::TokenUsage;
 use serde::Serialize;
 
@@ -85,7 +87,68 @@ const RATES: &[Rate] = &[
     Rate::new("claude-3-opus", 15., 1.5, 18.75, 75.),
 ];
 
-pub(super) fn lookup(model: &str) -> Option<Rate> {
+const GEMINI_RATES: &[Rate] = &[
+    Rate::new("gemini-4-carbon", 4., 0.20, 0., 20.),
+    Rate::new("gemini-4-argon", 4., 0.20, 0., 20.),
+    Rate::new("gemini-4-neon", 3., 0.15, 0., 15.),
+    Rate::new("gemini-4-hydrogen", 1.5, 0.075, 0., 7.5),
+    Rate::new("gemini-3.8-flash", 0.75, 0.075, 0., 3.75),
+    Rate::new("gemini-3.6-flash", 0.75, 0.075, 0., 3.75),
+    Rate::new("gemini-3.5-flash-lite", 0.30, 0.03, 0., 2.5),
+    Rate::new("gemini-3.5-flash", 1.50, 0.15, 0., 9.),
+    Rate::new("gemini-3.1-pro", 2., 0.2, 0., 12.),
+    Rate::new("gemini-3.1-flash-lite", 0.25, 0.025, 0., 1.5),
+    Rate::new("gemini-3-pro", 2., 0.2, 0., 12.),
+    Rate::new("gemini-3-flash", 0.5, 0.05, 0., 3.),
+    Rate::new("gemini-2.5-pro", 1.25, 0.125, 0., 10.),
+    Rate::new("gemini-2.5-flash-lite", 0.10, 0.01, 0., 0.40),
+    Rate::new("gemini-2.5-flash", 0.30, 0.03, 0., 2.5),
+];
+
+fn gemini_rate(model: &str, date: &str, long_prompt: bool) -> Rate {
+    // Antigravity includes the thinking level in the model ID. Restrict the
+    // remaining suffix to known variants so an image/audio SKU is not mistaken
+    // for a text SKU with a published price.
+    let model = ["-high", "-medium", "-low", "-thinking"]
+        .iter()
+        .find_map(|s| model.strip_suffix(s))
+        .unwrap_or(model);
+    let model = model.trim_end_matches("-tiered");
+    let base = GEMINI_RATES.iter().find(|r| {
+        model.strip_prefix(r.label).is_some_and(|suffix| {
+            matches!(suffix, "" | "-preview" | "-preview-customtools")
+                || suffix
+                    .trim_start_matches("-preview")
+                    .strip_prefix('-')
+                    .is_some_and(|s| {
+                        !s.is_empty()
+                            && s.split('-')
+                                .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                    })
+        })
+    });
+    let Some(rate) = base else {
+        return Rate::new("Gemini · оценка по Gemini 2.5 Flash", 0.30, 0.03, 0., 2.5);
+    };
+    match rate.label {
+        "gemini-2.5-pro" if long_prompt => Rate::new("gemini-2.5-pro (>200k)", 2.5, 0.25, 0., 15.),
+        "gemini-3-pro" if long_prompt => Rate::new("gemini-3-pro (>200k)", 4., 0.4, 0., 18.),
+        "gemini-3.1-pro" if long_prompt => Rate::new("gemini-3.1-pro (>200k)", 4., 0.4, 0., 18.),
+        "gemini-3.8-flash" if date >= "2027-01-01" => {
+            Rate::new("gemini-3.8-flash (2027+)", 1.5, 0.15, 0., 7.5)
+        }
+        "gemini-3.6-flash" if date >= "2027-01-01" => {
+            Rate::new("gemini-3.6-flash (2027+)", 1.5, 0.15, 0., 7.5)
+        }
+        _ => *rate,
+    }
+}
+
+pub(super) fn lookup(model: &str, date: &str, long_prompt: bool) -> Option<Rate> {
+    let model = model.strip_prefix("models/").unwrap_or(model);
+    if model.starts_with("gemini") {
+        return Some(gemini_rate(model, date, long_prompt));
+    }
     let model = model.trim_end_matches("[1m]");
     RATES
         .iter()
@@ -96,4 +159,34 @@ pub(super) fn lookup(model: &str) -> Option<Rate> {
                     .is_some_and(|suffix| suffix.starts_with('-'))
         })
         .copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gemini_text_models_variants_and_estimates_use_distinct_rates() {
+        for (model, long, expected) in [
+            ("gemini-2.5-flash", false, (0.30, 0.03, 2.5)),
+            ("gemini-2.5-flash-lite", true, (0.1, 0.01, 0.4)),
+            (
+                "models/gemini-3.1-pro-preview-customtools",
+                true,
+                (4., 0.4, 18.),
+            ),
+            ("gemini-3-pro-high", false, (2., 0.2, 12.)),
+            ("gemini-3-flash-preview", true, (0.5, 0.05, 3.)),
+            ("gemini-4-neon-high", false, (3., 0.15, 15.)),
+            ("gemini-4-hydrogen-tiered-high", true, (1.5, 0.075, 7.5)),
+        ] {
+            let r = lookup(model, "2026-12-11", long).unwrap();
+            assert_eq!((r.input, r.cached, r.output), expected, "{model}");
+        }
+        for model in ["gemini", "gemini-future", "gemini-2.5-pro-preview-tts"] {
+            let r = lookup(model, "2026-12-11", false).unwrap();
+            assert!(r.label.contains("оценка"));
+        }
+        assert!(lookup("unknown", "2026-12-11", false).is_none());
+    }
 }

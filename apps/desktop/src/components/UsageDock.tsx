@@ -6,12 +6,12 @@ import {
   getQuotaCountdown,
   listenQuotaDock,
   useUsagePlans,
+  usageAgents,
   type AgentUsageSummary,
   type UsageAgent,
 } from "../lib/usageData";
 import "./usage-dock.css";
 
-const agentNames = { codex: "Codex (ChatGPT)", claude: "Claude" };
 const money = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
@@ -51,7 +51,7 @@ function reading(
     const utilization = (100 * agent.costUsd) / plan;
     return {
       value: clamp(utilization),
-      tone: agent.id === "claude" ? "terra" : "spend",
+      tone: agent.id,
       label: "За 30 дней · по ценам API",
       detail: `${money.format(agent.costUsd)} / ${money.format(plan)}`,
       reset: `${percent(utilization)} от цены подписки`,
@@ -136,14 +136,14 @@ export function UsageDock({
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
-  const rows = (["codex", "claude"] as const).flatMap((id) => {
+  const rows = usageAgents.flatMap(({ id, name, brand }) => {
     const agent = agents.find((item) => item.id === id);
     if (!agent && !connected.includes(id)) return [];
     return [
       {
         id,
-        name: agent?.name || agentNames[id],
-        brand: agent?.brand || id,
+        name: agent?.name || name,
+        brand: agent?.brand || brand,
         ...reading(agent, plans[id], loading, now),
       },
     ];

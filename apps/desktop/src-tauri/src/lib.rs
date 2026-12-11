@@ -3,6 +3,7 @@ mod calendar;
 mod cloud;
 mod discovery;
 mod folder;
+mod gemini_logs;
 mod harvest;
 mod speech;
 mod usage;
