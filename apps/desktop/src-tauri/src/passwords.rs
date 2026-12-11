@@ -200,11 +200,11 @@ fn import_parsed(
     })
 }
 
-fn import_export_folder(store: &SecretVault, root: &Path) -> Result<ImportReport> {
+fn import_folder(store: &SecretVault, root: &Path, keys: bool) -> Result<ImportReport> {
     const MAX_BYTES: u64 = 64 * 1024 * 1024;
     let mut folders = vec![(root.to_owned(), 0)];
     let mut parsed = import::Parsed {
-        format: "CSV / JSON",
+        format: if keys { "Brain / .env" } else { "CSV / JSON" },
         inputs: Vec::new(),
         failed: 0,
     };
@@ -228,29 +228,43 @@ fn import_export_folder(store: &SecretVault, root: &Path) -> Result<ImportReport
                 if matches!(
                     path.file_name().and_then(|name| name.to_str()),
                     Some(".git" | "node_modules" | "target")
-                ) {
+                ) || (keys && entry.file_name() == "dist")
+                {
                     continue;
                 }
-                if depth >= 16 {
+                if !keys && depth >= 16 {
                     return Err("Слишком много уровней вложенности. Выберите подпапку.".into());
                 }
                 folders.push((path, depth + 1));
                 continue;
             }
-            if !kind.is_file()
-                || !path
+            if !kind.is_file() {
+                continue;
+            }
+            let key_format = if keys {
+                let Some(format) = brain::KeyFormat::detect(&path) else {
+                    continue;
+                };
+                Some(format)
+            } else {
+                if !path
                     .extension()
                     .and_then(|ext| ext.to_str())
                     .is_some_and(|ext| {
                         ext.eq_ignore_ascii_case("csv") || ext.eq_ignore_ascii_case("json")
                     })
-            {
-                continue;
-            }
+                {
+                    continue;
+                }
+                None
+            };
             let size = entry
                 .metadata()
                 .map_err(|_| "Не удалось проверить размер файла.")?
                 .len();
+            if keys && size > brain::MAX_KEY_BYTES {
+                continue;
+            }
             if size > MAX_BYTES {
                 failed_files += 1;
                 continue;
@@ -261,7 +275,11 @@ fn import_export_folder(store: &SecretVault, root: &Path) -> Result<ImportReport
                     "Общий размер экспортов превышает 64 МБ. Выберите меньшую папку.".into(),
                 );
             }
-            match read_export(&path, "generic") {
+            let result = match key_format {
+                Some(format) => format.read(&path),
+                None => read_export(&path, "generic"),
+            };
+            match result {
                 Ok(file) => {
                     parsed.failed += file.failed;
                     parsed.inputs.extend(file.inputs);
@@ -289,13 +307,13 @@ pub(super) async fn pick_and_import_passwords(
     source_hint: String,
 ) -> Result<Option<ImportReport>> {
     let dialog = rfd::AsyncFileDialog::new().set_title("Импортировать пароли");
-    if source_hint == "folder" {
+    if matches!(source_hint.as_str(), "folder" | "env-folder") {
         let Some(folder) = dialog.pick_folder().await else {
             return Ok(None);
         };
         return with_services(state, move |s| {
             authorize(s, authenticate)?;
-            import_export_folder(&s.secrets()?, folder.path()).map(Some)
+            import_folder(&s.secrets()?, folder.path(), source_hint == "env-folder").map(Some)
         })
         .await;
     }
@@ -417,6 +435,50 @@ mod tests {
     }
 
     #[test]
+    fn nested_key_folder_ignores_unrelated_files_and_reports_real_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SecretVault::open(dir.path().join("vault")).unwrap();
+        let root = dir.path().join("keys");
+        let nested = root.join("one/two");
+        std::fs::create_dir_all(nested.join("dist")).unwrap();
+        for (name, text) in [
+            (".env.local", "A=sample"),
+            ("one/two/keys.json", r#"{"A":"sample","B":"fixture"}"#),
+            ("one/two/keys.yml", "C: 'test'"),
+            ("one/two/api-token.key", "fixture=="),
+            ("one/two/service.txt", "abc123456-fixture-token"),
+            ("one/two/README.md", "IGNORE=me"),
+            ("one/two/dist/.env", "IGNORE=me"),
+            ("notes.txt", "ordinary prose"),
+        ] {
+            std::fs::write(root.join(name), text).unwrap();
+        }
+        std::fs::write(nested.join("binary.json"), [0xff]).unwrap();
+        let run = || import_folder(&store, &root, true).unwrap();
+        let first = run();
+        assert_eq!(
+            (
+                first.imported_count,
+                first.skipped_duplicates,
+                first.failed_rows,
+                first.failed_files
+            ),
+            (5, 1, 0, Some(0))
+        );
+        std::fs::write(nested.join("broken.json"), "{").unwrap();
+        let retry = run();
+        assert_eq!(
+            (
+                retry.imported_count,
+                retry.skipped_duplicates,
+                retry.failed_rows,
+                retry.failed_files
+            ),
+            (0, 6, 0, Some(1))
+        );
+    }
+
+    #[test]
     fn folder_import_skips_duplicates_across_nested_exports_and_retries() {
         let dir = tempfile::tempdir().unwrap();
         let store = SecretVault::open(dir.path().join("storage")).unwrap();
@@ -429,7 +491,7 @@ mod tests {
         std::fs::write(nested.join("another.csv"), export).unwrap();
         std::fs::write(nested.join("invalid.json"), [0xff]).unwrap();
         std::fs::write(root.join(".git/ignored.csv"), export).unwrap();
-        let report = import_export_folder(&store, &root).unwrap();
+        let report = import_folder(&store, &root, false).unwrap();
         assert_eq!(
             (
                 report.imported_count,
@@ -438,7 +500,7 @@ mod tests {
             ),
             (1, 1, Some(1))
         );
-        let retry = import_export_folder(&store, &root).unwrap();
+        let retry = import_folder(&store, &root, false).unwrap();
         assert_eq!((retry.imported_count, retry.skipped_duplicates), (0, 2));
     }
 

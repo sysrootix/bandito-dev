@@ -1,3 +1,4 @@
+import { SelectDropdown } from "./SelectDropdown";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUpRight,
@@ -77,22 +78,16 @@ function TypingSoundSettings() {
         style={{ flexWrap: "wrap" }}
         data-sound-preview
       >
-        <select
-          className="pill"
-          aria-label="Стиль звука клавиш"
+        <SelectDropdown
+          label="Стиль звука клавиш"
           value={style}
-          onChange={(event) => {
-            const next = event.target.value as TypingStyle;
+          options={Object.entries(typingLabels).map(([value, label]) => ({ value, label }))}
+          onChange={(value) => {
+            const next = value as TypingStyle;
             setTypingStyle(next);
             setStyle(next);
           }}
-        >
-          {Object.entries(typingLabels).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
+        />
         <button type="button" className="pill" onClick={previewTyping}>
           Проверить звук
         </button>

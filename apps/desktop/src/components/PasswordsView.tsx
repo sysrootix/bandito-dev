@@ -177,8 +177,8 @@ const sources = {
     label: "Brain / .env",
     steps: [
       t(
-        "Выберите ключ .sops.json из ~/brain/secrets/kv или файл .env со строками NAME=value.",
-        "Choose a .sops.json key from ~/brain/secrets/kv or a .env file with NAME=value entries.",
+        "Выберите файл .env или ключ .sops.json из ~/brain/secrets/kv. Из папки можно импортировать также ключи в JSON, YAML и текстовых файлах.",
+        "Choose an .env file or a .sops.json key from ~/brain/secrets/kv. Folder import also supports JSON, YAML and plaintext key files.",
       ),
       t(
         "Для ключей Brain нужен установленный brain-secret. Чтобы увидеть .env в Finder, нажмите ⌘⇧.",
@@ -553,7 +553,7 @@ function ImportDialog({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const picking = useRef(false);
-  async function pick() {
+  async function pick(sourceHint: Source | "env-folder" = source) {
     if (picking.current) return;
     picking.current = true;
     setBusy(true);
@@ -561,7 +561,7 @@ function ImportDialog({
     try {
       const summary = await invoke<Imported | null>(
         "pick_and_import_passwords",
-        { sourceHint: source },
+        { sourceHint },
       );
       if (summary) {
         setResult(summary);
@@ -682,18 +682,32 @@ function ImportDialog({
             {t("Готово", "Done")}
           </button>
         ) : (
-          <button
-            className="pw-btn primary"
-            disabled={busy}
-            onClick={() => void pick()}
-          >
-            <FileInput size={16} />
-            {busy
-              ? t("Импортируем…", "Importing…")
-              : source === "folder"
-                ? t("Выбрать папку (с подпапками)", "Choose folder (including subfolders)")
-                : t("Выбрать файл и импортировать", "Choose file and import")}
-          </button>
+          <div className="pw-import-actions">
+            <button
+              className="pw-btn primary"
+              disabled={busy}
+              onClick={() => void pick()}
+            >
+              <FileInput size={16} />
+              {busy
+                ? t("Импортируем…", "Importing…")
+                : source === "folder"
+                  ? t("Выбрать папку (с подпапками)", "Choose folder (including subfolders)")
+                  : source === "env"
+                    ? t("Выбрать файл", "Choose file")
+                    : t("Выбрать файл и импортировать", "Choose file and import")}
+            </button>
+            {source === "env" && (
+              <button
+                className="pw-btn"
+                disabled={busy}
+                onClick={() => void pick("env-folder")}
+              >
+                <FolderOpen size={16} />
+                {t("Выбрать папку (с подпапками)", "Choose folder (including subfolders)")}
+              </button>
+            )}
+          </div>
         )}
       </div>
     </Modal>

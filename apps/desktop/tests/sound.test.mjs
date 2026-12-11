@@ -16,13 +16,13 @@ test("typing preferences survive reload and are independent of click sounds", as
     },
   });
   const sound = await import("../src/lib/sound.ts?first");
-  assert.equal(sound.getTypingEnabled(), false);
+  assert.equal(sound.getTypingEnabled(), true);
   assert.equal(sound.getTypingStyle(), "soft");
   sound.setSoundPack("off");
   sound.setTypingStyle("thock");
-  sound.setTypingEnabled(true);
+  sound.setTypingEnabled(false);
   const restored = await import("../src/lib/sound.ts?reload");
   assert.equal(restored.getSoundPack(), "off");
-  assert.equal(restored.getTypingEnabled(), true);
+  assert.equal(restored.getTypingEnabled(), false);
   assert.equal(restored.getTypingStyle(), "thock");
 });
