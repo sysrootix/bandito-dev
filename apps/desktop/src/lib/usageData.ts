@@ -17,7 +17,7 @@ export interface QuotaSnapshot {
 }
 
 export interface AgentUsageSummary {
-  id: UsageAgent;
+  id: string;
   name: string;
   brand: BrandId;
   costUsd: number;
@@ -34,8 +34,8 @@ export interface DailyUsage {
   label: string;
   costUsd: number;
   tokens: number;
-  byAgent: Partial<Record<UsageAgent, number>>;
-  tokensByAgent: Partial<Record<UsageAgent, number>>;
+  byAgent: Partial<Record<string, number>>;
+  tokensByAgent: Partial<Record<string, number>>;
   cacheHitRate: number;
 }
 
@@ -158,7 +158,7 @@ export function setUsagePlan(agent: UsageAgent, price: number | null) {
 
 export async function fetchUsageReport(
   days: UsageDays,
-  agent: UsageAgent | null,
+  agent: string | null,
 ): Promise<UsageReport> {
   if (isDesktop)
     return invoke<UsageReport>("get_usage_report", { days, agent });

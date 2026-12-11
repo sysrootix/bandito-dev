@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useId, useState, type CSSProperties } from "react";
 import { ArrowRight, Gauge } from "lucide-react";
 import { BrandIcon } from "./BrandIcons";
 import {
@@ -11,7 +11,6 @@ import {
 } from "../lib/usageData";
 import "./usage-dock.css";
 
-const agentNames = { codex: "Codex (ChatGPT)", claude: "Claude" };
 const money = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
@@ -66,7 +65,7 @@ function reading(
   };
 }
 
-function useDockSnapshot() {
+export function useDockSnapshot() {
   const [agents, setAgents] = useState<AgentUsageSummary[]>([]);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
@@ -121,130 +120,153 @@ function useDockSnapshot() {
 
 export function UsageDock({
   onOpen,
+  agents,
+  loading,
   connected = [],
 }: {
-  onOpen: () => void;
+  onOpen: (agentId: string) => void;
+  agents: AgentUsageSummary[];
+  loading: boolean;
   connected?: UsageAgent[];
 }) {
-  const { agents, loading } = useDockSnapshot();
   const plans = useUsagePlans();
-  const [open, setOpen] = useState(false);
+  const [hoveredAgentId, setHoveredAgentId] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const [focusedAgentId, setFocusedAgentId] = useState<string | null>(null);
   const panelId = useId();
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
-  const rows = (["codex", "claude"] as const).flatMap((id) => {
+  const ids = new Set([...agents.map((agent) => agent.id), ...connected]);
+  const rows = Array.from(ids, (id) => {
     const agent = agents.find((item) => item.id === id);
-    if (!agent && !connected.includes(id)) return [];
-    return [
-      {
-        id,
-        name: agent?.name || agentNames[id],
-        brand: agent?.brand || id,
-        ...reading(agent, plans[id], loading, now),
-      },
-    ];
+    return {
+      id,
+      name:
+        id === "codex"
+          ? "Codex"
+          : agent?.name || (id === "claude" ? "Claude" : id),
+      brand: agent?.brand ?? (id === "claude" ? "claude" : "codex"),
+      ...reading(
+        agent,
+        id === "codex" || id === "claude" ? plans[id] : undefined,
+        loading,
+        now,
+      ),
+    };
   });
+  const activeId = hoveredAgentId ?? focusedAgentId;
   if (!rows.length) return null;
-  function navigate() {
-    setOpen(false);
-    onOpen();
+  function navigate(agentId: string) {
+    setHoveredAgentId(null);
+    setFocusedAgentId(null);
+    onOpen(agentId);
   }
   return (
     <div
       className="usage-dock"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={(event) => {
-        if (!event.currentTarget.contains(document.activeElement))
-          setOpen(false);
-      }}
-      onFocus={() => setOpen(true)}
+      onMouseLeave={() => setHoveredAgentId(null)}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+        if (!event.currentTarget.contains(event.relatedTarget))
+          setFocusedAgentId(null);
       }}
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || !open) return;
+        if (event.key !== "Escape" || !activeId) return;
         event.stopPropagation();
-        trigger.current?.focus();
-        setOpen(false);
+        const ring = event.currentTarget.querySelector<HTMLButtonElement>(
+          ".usage-dock-ring[aria-expanded=true]",
+        );
+        ring?.focus();
+        setHoveredAgentId(null);
+        setFocusedAgentId(null);
       }}
     >
       <div className="usage-dock-stack">
         {rows.map((row) => (
-          <button
-            type="button"
+          <div
             key={row.id}
-            className={`usage-dock-ring ud-${row.tone}`}
-            aria-label={`Использование · ${row.name}`}
-            aria-expanded={open}
-            aria-controls={open ? panelId : undefined}
-            onFocus={(event) => {
-              trigger.current = event.currentTarget;
+            className="usage-dock-item"
+            onFocus={() => {
+              setHoveredAgentId(null);
+              setFocusedAgentId(row.id);
             }}
-            onMouseEnter={(event) => {
-              trigger.current = event.currentTarget;
-            }}
-            onClick={navigate}
           >
-            <svg
-              viewBox="0 0 34 34"
-              aria-hidden="true"
-              className="usage-dock-arc"
+            <button
+              type="button"
+              className={`usage-dock-ring ud-${row.tone}`}
+              aria-label={`Использование · ${row.name}`}
+              aria-expanded={row.id === activeId}
+              aria-controls={row.id === activeId ? panelId : undefined}
+              onMouseEnter={() => setHoveredAgentId(row.id)}
+              onClick={() => navigate(row.id)}
             >
-              <circle className="usage-dock-track" cx="17" cy="17" r="15.25" />
-              {row.value !== null && row.value > 0 && (
+              <svg
+                viewBox="0 0 34 34"
+                aria-hidden="true"
+                className="usage-dock-arc"
+              >
                 <circle
-                  pathLength="100"
+                  className="usage-dock-track"
                   cx="17"
                   cy="17"
                   r="15.25"
-                  strokeDasharray={`${row.value} 100`}
-                  transform="rotate(-90 17 17)"
                 />
-              )}
-            </svg>
-            <BrandIcon id={row.brand} size={17} />
-          </button>
-        ))}
-      </div>
-      {open && (
-        <section
-          className="usage-dock-panel"
-          aria-labelledby={panelId + "-heading"}
-          id={panelId}
-        >
-          <h2 id={panelId + "-heading"}>
-            <Gauge size={16} />
-            Использование
-          </h2>
-          {rows.map((row) => (
-            <div key={row.id} className={`usage-dock-agent ud-${row.tone}`}>
-              <div className="usage-dock-agent-title">
-                <BrandIcon id={row.brand} size={15} />
-                <strong>{row.name}</strong>
-              </div>
-              <span className="usage-dock-window">{row.label}</span>
-              <div className="usage-dock-meter" aria-hidden="true">
-                {row.value !== null && (
-                  <i
-                    style={
-                      { "--fill": clamp(row.value) + "%" } as CSSProperties
-                    }
+                {row.value !== null && row.value > 0 && (
+                  <circle
+                    pathLength="100"
+                    cx="17"
+                    cy="17"
+                    r="15.25"
+                    strokeDasharray={`${row.value} 100`}
+                    transform="rotate(-90 17 17)"
                   />
                 )}
-              </div>
-              <div className="usage-dock-detail">{row.detail}</div>
-              {row.reset && <div className="usage-dock-reset">{row.reset}</div>}
-            </div>
-          ))}
-          <button type="button" className="usage-dock-link" onClick={navigate}>
-            Подробнее об использовании <ArrowRight size={14} />
-          </button>
-        </section>
-      )}
+              </svg>
+              <BrandIcon id={row.brand} size={17} />
+            </button>
+            {activeId === row.id && (
+              <section
+                className="usage-dock-panel"
+                aria-labelledby={panelId + "-heading"}
+                id={panelId}
+              >
+                <h2 id={panelId + "-heading"}>
+                  <Gauge size={16} />
+                  Использование
+                </h2>
+                <div className={`usage-dock-agent ud-${row.tone}`}>
+                  <div className="usage-dock-agent-title">
+                    <BrandIcon id={row.brand} size={15} />
+                    <strong>{row.name}</strong>
+                  </div>
+                  <span className="usage-dock-window">{row.label}</span>
+                  <div className="usage-dock-meter" aria-hidden="true">
+                    {row.value !== null && (
+                      <i
+                        style={
+                          { "--fill": clamp(row.value) + "%" } as CSSProperties
+                        }
+                      />
+                    )}
+                  </div>
+                  <div className="usage-dock-detail">{row.detail}</div>
+                  {row.reset && (
+                    <div className="usage-dock-reset">{row.reset}</div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="usage-dock-link"
+                  onClick={() => navigate(row.id)}
+                >
+                  Подробнее о {row.name} <ArrowRight size={14} />
+                </button>
+              </section>
+            )}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

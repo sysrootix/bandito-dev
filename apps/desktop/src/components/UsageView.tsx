@@ -13,6 +13,7 @@ import {
   setUsagePlan,
   USAGE_PLAN_OPTIONS,
   useUsagePlans,
+  type AgentUsageSummary,
   type UsageAgent,
   type UsageDays,
   type UsageReport,
@@ -32,14 +33,6 @@ const periods: { days: UsageDays; label: string }[] = [
   { days: 7, label: "7 дней" },
   { days: 30, label: "30 дней" },
   { days: null, label: "Всё время" },
-];
-const agentOptions = [
-  { value: "all", label: "Все агенты", icon: <Layers size={15} /> },
-  ...agents.map((a) => ({
-    value: a.id,
-    label: a.name,
-    icon: <BrandIcon id={a.brand} size={16} />,
-  })),
 ];
 const decimal = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
 const integer = new Intl.NumberFormat("ru-RU");
@@ -217,11 +210,11 @@ function UsageHero({
 function Chart({
   daily,
   metric,
-  agent,
+  rows,
 }: {
   daily: Daily[];
   metric: Metric;
-  agent: UsageAgent | null;
+  rows: { id: string; name: string }[];
 }) {
   const [active, setActive] = useState<number | null>(null);
   const element = useRef<HTMLDivElement>(null);
@@ -235,8 +228,7 @@ function Chart({
     return () => observer.disconnect();
   }, []);
   const selected = active === null ? undefined : daily[active];
-  const rows = agents.filter((a) => !agent || a.id === agent);
-  const value = (day: Daily, id: UsageAgent) =>
+  const value = (day: Daily, id: string) =>
     (metric === "cost" ? day.byAgent[id] : day.tokensByAgent[id]) ?? 0;
   const high = daily.reduce(
     (max, day) =>
@@ -282,7 +274,7 @@ function Chart({
           {rows.map((a) => (
             <span data-agent={a.id} key={a.id}>
               <i className="usage-dot" />
-              {a.id === "codex" ? "Codex" : "Claude"}
+              {a.id === "codex" ? "Codex" : a.name}
             </span>
           ))}
         </div>
@@ -602,8 +594,29 @@ function About({ report }: { report: UsageReport }) {
   );
 }
 
-export function UsageView() {
-  const [agent, setAgent] = useState<UsageAgent | null>(null);
+export function UsageView({
+  initialAgent,
+  onAgentChange,
+  dockAgents = [],
+}: {
+  initialAgent?: string;
+  onAgentChange?: (id: string | undefined) => void;
+  dockAgents?: AgentUsageSummary[];
+} = {}) {
+  const [agent, setAgent] = useState(initialAgent);
+  useEffect(() => setAgent(initialAgent), [initialAgent]);
+  const availableAgents = [
+    ...agents,
+    ...dockAgents.filter((item) => !agents.some(({ id }) => id === item.id)),
+  ];
+  const agentOptions = [
+    { value: "all", label: "Все агенты", icon: <Layers size={15} /> },
+    ...availableAgents.map((a) => ({
+      value: a.id,
+      label: a.name,
+      icon: <BrandIcon id={a.brand} size={16} />,
+    })),
+  ];
   const [days, setDays] = useState<UsageDays>(7);
   const [metric, setMetric] = useState<Metric>("cost");
   const [revision, setRevision] = useState(0);
@@ -619,7 +632,7 @@ export function UsageView() {
     let current = true;
     setLoading(true);
     setFailure(null);
-    fetchUsageReport(days, agent)
+    fetchUsageReport(days, agent ?? null)
       .then(
         (report) => {
           if (current) setResult({ key, report });
@@ -644,7 +657,11 @@ export function UsageView() {
             label="Агент"
             value={agent ?? "all"}
             options={agentOptions}
-            onChange={(v) => setAgent(v === "all" ? null : (v as UsageAgent))}
+            onChange={(value) => {
+              const next = value === "all" ? undefined : value;
+              setAgent(next);
+              onAgentChange?.(next);
+            }}
           />
           <div className="usage-switch" role="group" aria-label="Метрика">
             <button
@@ -714,7 +731,7 @@ export function UsageView() {
                   key={key}
                   daily={report.daily}
                   metric={metric}
-                  agent={agent}
+                  rows={availableAgents.filter((a) => !agent || a.id === agent)}
                 />
               </div>
               <Totals report={report} />
@@ -727,7 +744,10 @@ export function UsageView() {
               <p>
                 За выбранный период на этом устройстве нет записей об
                 использовании{" "}
-                {agent ? agents.find((a) => a.id === agent)?.name : "агентов"}.
+                {agent
+                  ? availableAgents.find((a) => a.id === agent)?.name || agent
+                  : "агентов"}
+                .
               </p>
             </div>
           )}
