@@ -95,6 +95,15 @@ pub struct VaultSettings {
     pub app_sources: Vec<AppSource>,
     pub devices: Vec<DeviceNode>,
     pub touch_id_secrets: bool,
+    // Preserve the wire digest of existing snapshots when no photo is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_data_url: Option<String>,
+}
+
+impl Default for VaultSettings {
+    fn default() -> Self {
+        crate::starter::settings()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

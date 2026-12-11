@@ -187,5 +187,6 @@ pub(crate) fn settings() -> VaultSettings {
         app_sources,
         devices,
         touch_id_secrets: true,
+        avatar_data_url: None,
     }
 }

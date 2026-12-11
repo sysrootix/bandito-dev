@@ -67,6 +67,7 @@ export interface VaultSettings {
   app_sources: AppSource[];
   devices: DeviceNode[];
   touch_id_secrets: boolean;
+  avatar_data_url?: string | null;
 }
 export interface VaultSnapshot {
   vault_path: string;

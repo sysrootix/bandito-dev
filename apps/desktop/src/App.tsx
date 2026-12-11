@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Asterisk,
   BookOpen,
   CalendarDays,
   ChevronRight,
   Command,
   Compass,
-  Cpu,
   Layers3,
   LockKeyhole,
   Menu,
@@ -20,6 +18,7 @@ import {
 import { APP_NAME } from "./config/brand";
 import { backend, isDesktop } from "./lib/backend";
 import { AccountButton, AuthScreen } from "./components/AuthScreen";
+import { BrandIcon } from "./components/BrandIcons";
 import { Guide, showWelcome } from "./components/Guide";
 import type {
   ChatProvider,
@@ -436,7 +435,22 @@ function Workspace({
             </div>
           ))}
         </div>
-        <AccountButton session={session} onClick={openAccount} />
+        <AccountButton
+          session={session}
+          avatarUrl={snapshot?.settings.avatar_data_url ?? null}
+          onAvatarChange={async (dataUrl) =>
+            snapshot
+              ? save({ ...snapshot.settings, avatar_data_url: dataUrl })
+              : false
+          }
+          cloudSync={async () => {
+            if (!navigator.onLine) return;
+            await backend.cloudSyncNow();
+            await Promise.all([refreshSession(), reload()]);
+          }}
+          openProtection={openAccount}
+          logout={async () => updateSession(await backend.cloudLogout())}
+        />
       </aside>
       <div className="workspace">
         <header className="topbar" data-tauri-drag-region>
@@ -462,14 +476,7 @@ function Workspace({
               options={providers.map((p) => ({
                 value: p.id,
                 label: p.name,
-                icon:
-                  p.id === "claude" ? (
-                    <Asterisk size={16} />
-                  ) : p.id === "local" ? (
-                    <Glass size={15} />
-                  ) : (
-                    <Cpu size={15} />
-                  ),
+                icon: <BrandIcon id={p.id} size={16} />,
                 disabled: !p.available,
               }))}
             />

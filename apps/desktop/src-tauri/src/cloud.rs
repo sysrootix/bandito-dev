@@ -559,6 +559,15 @@ mod tests {
                 0o600
             );
         }
+        let avatar = concat!(
+            "data:image/png;base64,",
+            "iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAAAAAB5Gfe6AAAAVElEQVR42u3BAQEAAACAkP6v",
+            "7ggKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "AAAAAAAAAAAAAAAAGAEPAAEccgnDAAAAAElFTkSuQmCC",
+        );
+        let mut settings = a.load_settings().unwrap();
+        settings.avatar_data_url = Some(avatar.into());
+        a.save_settings(&settings).unwrap();
         a.create_note("today", "Sync", "shared content", "test")
             .unwrap();
         assert!(matches!(
@@ -602,7 +611,9 @@ mod tests {
                 .action,
             Action::UpToDate
         ));
-        assert!(!b.load_settings().unwrap().touch_id_secrets);
+        let pulled = b.load_settings().unwrap();
+        assert!(!pulled.touch_id_secrets);
+        assert_eq!(pulled.avatar_data_url.as_deref(), Some(avatar));
         assert_eq!(fs::read(extra).unwrap(), b"attachment");
         assert_eq!(b.search("shared", None).unwrap().len(), 1);
         assert_eq!(
