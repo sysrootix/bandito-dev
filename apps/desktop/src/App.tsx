@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  BarChart3,
   BookOpen,
   CalendarDays,
   ChevronRight,
@@ -36,6 +37,8 @@ import { Connections } from "./components/Connections";
 import { Protection } from "./components/Protection";
 import { Search } from "./components/Search";
 import { SelectDropdown } from "./components/SelectDropdown";
+import { UsageDock } from "./components/UsageDock";
+import { UsageView } from "./components/UsageView";
 import { TopicView } from "./components/TopicView";
 import { errorMessage, IconButton, Mark, TopicIcon } from "./components/shared";
 const sections = [
@@ -43,6 +46,7 @@ const sections = [
   { id: "topics", title: "Темы", icon: BookOpen },
   { id: "calendar", title: "Календарь", icon: CalendarDays },
   { id: "links", title: "Связи", icon: Workflow },
+  { id: "usage", title: "Использование", icon: BarChart3 },
   { id: "protection", title: "Защита", icon: ShieldCheck },
 ] as const;
 type Section = (typeof sections)[number]["id"];
@@ -356,6 +360,7 @@ function Workspace({
           {sections.map((s) => (
             <button
               className={"rail-link" + (s.id === view ? " selected" : "")}
+              aria-label={s.title}
               aria-current={s.id === view ? "page" : undefined}
               key={s.id}
               onClick={() => go(s.id)}
@@ -366,6 +371,12 @@ function Workspace({
           ))}
         </div>
         <div className="rail-end">
+          <UsageDock
+            connected={providers.flatMap((p) =>
+              p.connected && p.id !== "local" ? [p.id] : [],
+            )}
+            onOpen={() => go("usage")}
+          />
           <button className="rail-link" onClick={() => setGuide(true)}>
             <Compass size={19} />
             <span>Гид</span>
@@ -488,7 +499,8 @@ function Workspace({
             />
           )}
         </header>
-        {!snapshot ? (
+        {view === "usage" && <UsageView />}
+        {!snapshot && view !== "usage" && (
           <div className="page">
             <h2>{loadError || "Открываем память…"}</h2>
             {loadError && (
@@ -501,7 +513,8 @@ function Workspace({
               </button>
             )}
           </div>
-        ) : (
+        )}
+        {snapshot && (
           <>
             <div className="memory-slot" hidden={view !== "memory"}>
               <Memory

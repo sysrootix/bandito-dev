@@ -5,6 +5,7 @@ mod discovery;
 mod folder;
 mod harvest;
 mod speech;
+mod usage;
 
 use bandito_core::model::{
     Note, SearchHit, SyncStatus, TaskItem, Topic, VaultSettings, VaultSnapshot,
@@ -398,10 +399,13 @@ pub fn run() {
     tauri::Builder::default()
         .manage(Arc::new(Mutex::new(services)))
         .setup(|app| {
+            usage::setup(app);
             calendar::start_observer(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            usage::get_usage_report,
+            usage::get_quota_dock,
             get_snapshot,
             get_sync_status,
             create_note,
