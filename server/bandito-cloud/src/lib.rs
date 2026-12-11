@@ -1,3 +1,4 @@
+mod admin;
 mod auth;
 mod db;
 mod feedback;
@@ -10,10 +11,10 @@ pub mod client;
 
 use axum::{
     extract::{rejection::JsonRejection, DefaultBodyLimit, FromRequest, Request, State},
-    http::{header, HeaderValue, Method, StatusCode},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{from_fn_with_state, Next},
     response::{Html, IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
     Json, Router,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -67,6 +68,7 @@ struct GithubAsset {
 struct App {
     db: db::Db,
     google: Option<oauth::GoogleOAuth>,
+    admin_token: Option<Arc<String>>,
     passwords: Arc<Semaphore>,
     dummy_hash: Arc<String>,
     http: reqwest::Client,
@@ -142,17 +144,32 @@ async fn limit_uploads(
 }
 
 pub fn router(data_dir: &Path) -> Result<Router> {
-    router_with_options(data_dir, oauth::routes::from_env()?, GITHUB_RELEASES_API)
+    router_with_options(
+        data_dir,
+        oauth::routes::from_env()?,
+        admin::token_from_env(),
+        GITHUB_RELEASES_API,
+    )
+}
+
+pub fn router_with_admin_token(data_dir: &Path, admin_token: Option<String>) -> Result<Router> {
+    router_with_options(
+        data_dir,
+        oauth::routes::from_env()?,
+        admin::normalize_token(admin_token),
+        GITHUB_RELEASES_API,
+    )
 }
 
 #[cfg(test)]
 fn router_with_google(data_dir: &Path, google: Option<oauth::GoogleOAuth>) -> Result<Router> {
-    router_with_options(data_dir, google, GITHUB_RELEASES_API)
+    router_with_options(data_dir, google, None, GITHUB_RELEASES_API)
 }
 
 fn router_with_options(
     data_dir: &Path,
     google: Option<oauth::GoogleOAuth>,
+    admin_token: Option<Arc<String>>,
     releases_api_url: &str,
 ) -> Result<Router> {
     let http = reqwest::Client::builder()
@@ -161,6 +178,7 @@ fn router_with_options(
         .map_err(ApiError::internal)?;
     let state = App {
         google,
+        admin_token,
         db: db::Db::new(data_dir)?,
         passwords: Arc::new(Semaphore::new(2)),
         dummy_hash: Arc::new(auth::hash_password(&uuid::Uuid::new_v4().to_string())?),
@@ -178,6 +196,14 @@ fn router_with_options(
         .route("/oauth/google/refresh", post(oauth::routes::refresh))
         .route("/feedback", post(feedback::submit))
         .route("/latest-release", get(latest_release))
+        .route("/admin/login", post(admin::login))
+        .route("/admin/logout", post(admin::logout))
+        .route("/admin/stats", get(admin::stats))
+        .route(
+            "/admin/feedback/{id}/status",
+            post(admin::update_feedback_status),
+        )
+        .route("/admin/feedback/{id}", delete(admin::delete_feedback))
         .route("/sync/pull", get(sync::pull))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .route(
@@ -195,6 +221,7 @@ fn router_with_options(
         ));
     Ok(Router::new()
         .route("/", get(|| async { Html(include_str!("../static/index.html")) }))
+        .route("/admin", get(admin::page))
         .route("/download", get(download_latest))
         .route("/llms.txt", get(|| async {
             ([(header::CONTENT_TYPE, "text/markdown; charset=utf-8")], include_str!("../static/llms.txt"))
@@ -219,7 +246,7 @@ fn router_with_options(
         .method_not_allowed_fallback(|| async { ApiError(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed") })
         .layer(CorsLayer::new()
             .allow_origin(HeaderValue::from_static("https://bandito.dev"))
-            .allow_methods([Method::GET, Method::POST])
+            .allow_methods([Method::GET, Method::POST, Method::DELETE])
             .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]))
         .layer(TraceLayer::new_for_http().make_span_with(|req: &Request| {
             tracing::info_span!("http", method = %req.method(), route = req.extensions().get::<axum::extract::MatchedPath>().map(|p| p.as_str()).unwrap_or("unmatched"))
@@ -311,8 +338,26 @@ async fn resolve_latest_release(app: &App) -> LatestRelease {
     }
 }
 
-async fn download_latest(State(app): State<App>) -> impl IntoResponse {
+async fn download_latest(State(app): State<App>, headers: HeaderMap) -> impl IntoResponse {
     let release = resolve_latest_release(&app).await;
+    let version = release.version.clone();
+    let referer = admin::normalize_referer(headers.get(header::REFERER).and_then(|v| v.to_str().ok()));
+    let user_agent =
+        admin::truncate_user_agent(headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()));
+    let created_at = now();
+    if let Err(err) = app
+        .db
+        .write(move |conn| {
+            conn.execute(
+                "INSERT INTO downloads(version, referer, user_agent, created_at) VALUES(?1, ?2, ?3, ?4)",
+                rusqlite::params![version, referer, user_agent, created_at],
+            )?;
+            Ok(())
+        })
+        .await
+    {
+        tracing::warn!(error = %err, "failed to record download event");
+    }
     (
         StatusCode::FOUND,
         [(header::LOCATION, release.download_url)],
@@ -406,6 +451,7 @@ mod release_tests {
         let app = router_with_options(
             dir.path(),
             None,
+            None,
             &format!("http://{gh_addr}/releases"),
         )
         .unwrap();
@@ -456,7 +502,7 @@ mod release_tests {
     #[tokio::test]
     async fn download_falls_back_when_github_is_unreachable() {
         let dir = tempfile::TempDir::new().unwrap();
-        let app = router_with_options(dir.path(), None, "http://127.0.0.1:1/unreachable").unwrap();
+        let app = router_with_options(dir.path(), None, None, "http://127.0.0.1:1/unreachable").unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let app_task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });

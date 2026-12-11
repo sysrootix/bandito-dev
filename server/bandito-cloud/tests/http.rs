@@ -1,4 +1,4 @@
-use bandito_cloud::{router, MAX_PAYLOAD_BYTES};
+use bandito_cloud::{router, router_with_admin_token, MAX_PAYLOAD_BYTES};
 use reqwest::{Client, Method, RequestBuilder, StatusCode};
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -19,7 +19,14 @@ impl Server {
     }
 
     async fn open(dir: TempDir) -> Self {
-        let app = router(dir.path()).unwrap();
+        Self::open_with_admin(dir, None).await
+    }
+
+    async fn open_with_admin(dir: TempDir, admin_token: Option<String>) -> Self {
+        let app = match admin_token {
+            Some(_) => router_with_admin_token(dir.path(), admin_token).unwrap(),
+            None => router(dir.path()).unwrap(),
+        };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -557,6 +564,285 @@ async fn download_redirects_and_latest_release_returns_json() {
         .unwrap()
         .starts_with("https://github.com/sysrootix/bandito-dev/releases"));
     assert!(meta.get("version").is_some());
+
+    server.task.abort();
+}
+
+#[tokio::test]
+async fn admin_disabled_when_token_missing_or_short_and_page_has_no_store_headers() {
+    let dir = TempDir::new().unwrap();
+    let app = router_with_admin_token(dir.path(), Some("too-short".into())).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = Client::new();
+
+    let page = client.get(format!("{origin}/admin")).send().await.unwrap();
+    assert_eq!(page.status(), StatusCode::OK);
+    assert_eq!(page.headers()["cache-control"], "no-store");
+    assert_eq!(page.headers()["x-robots-tag"], "noindex, nofollow");
+    let html = page.text().await.unwrap();
+    assert!(html.contains("Панель владельца Bandito"));
+
+    let stats = check(
+        client.get(format!("{origin}/api/v1/admin/stats")),
+        StatusCode::SERVICE_UNAVAILABLE,
+    )
+    .await;
+    assert_eq!(stats["error"], "admin_disabled");
+
+    let login = check(
+        client
+            .post(format!("{origin}/api/v1/admin/login"))
+            .json(&json!({"token": "too-short"})),
+        StatusCode::SERVICE_UNAVAILABLE,
+    )
+    .await;
+    assert_eq!(login["error"], "admin_disabled");
+
+    task.abort();
+}
+
+#[tokio::test]
+async fn admin_auth_downloads_analytics_and_feedback_management() {
+    let admin_token = "founder-secret-token-0123456789";
+    let server =
+        Server::open_with_admin(TempDir::new().unwrap(), Some(admin_token.into())).await;
+
+    // 1. Unauthenticated stats request is rejected with 401.
+    let unauth = check(
+        server.api(Method::GET, "admin/stats"),
+        StatusCode::UNAUTHORIZED,
+    )
+    .await;
+    assert_eq!(unauth["error"], "unauthorized");
+
+    // Wrong login token is rejected with 401.
+    check(
+        server
+            .api(Method::POST, "admin/login")
+            .json(&json!({"token": "wrong-token-0000000000"})),
+        StatusCode::UNAUTHORIZED,
+    )
+    .await;
+
+    // 2. Valid login sets HttpOnly/Secure/SameSite=Strict cookie.
+    let login_resp = server
+        .api(Method::POST, "admin/login")
+        .json(&json!({"token": admin_token}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(login_resp.status(), StatusCode::OK);
+    let set_cookie = login_resp.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(set_cookie.starts_with("bandito_admin="));
+    assert!(set_cookie.contains("HttpOnly"));
+    assert!(set_cookie.contains("Secure"));
+    assert!(set_cookie.contains("SameSite=Strict"));
+    assert!(set_cookie.contains("Path=/"));
+    assert!(set_cookie.contains("Max-Age=604800"));
+    let cookie_pair = set_cookie.split(';').next().unwrap().to_owned();
+
+    // 3. Record downloads with referers, register a user, push snapshot, submit feedback.
+    let no_redirect = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    for (referer, ua) in [
+        (Some("https://x.com/sysrootix/status/42"), "Mozilla/5.0 Mac"),
+        (
+            Some("https://www.github.com/sysrootix/bandito-dev"),
+            "Mozilla/5.0",
+        ),
+        (None, "curl/8.7.1"),
+    ] {
+        let mut req = no_redirect
+            .get(format!("{}/download", server.origin))
+            .header("user-agent", ua);
+        if let Some(r) = referer {
+            req = req.header("referer", r);
+        }
+        let resp = req.send().await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FOUND);
+    }
+
+    let user = server.register("founder-user@example.org").await;
+    check(
+        server.push(token(&user), 0, "MacBook", r#"{"secret":"do-not-leak"}"#),
+        StatusCode::OK,
+    )
+    .await;
+
+    let fb = check(
+        server
+            .api(Method::POST, "feedback")
+            .bearer_auth(token(&user))
+            .json(&json!({
+                "kind": "idea",
+                "title": "Добавить горячую клавишу",
+                "body": "Быстрый захват по Cmd+Shift+N",
+                "app_version": "1.2.1",
+                "os_info": "macos aarch64"
+            })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let fb_id = fb["id"].as_str().unwrap().to_owned();
+
+    // 4. Cookie grants access to /api/v1/admin/stats.
+    let stats = check(
+        server
+            .api(Method::GET, "admin/stats")
+            .header("cookie", &cookie_pair),
+        StatusCode::OK,
+    )
+    .await;
+
+    assert_eq!(stats["overview"]["total_users"], 1);
+    assert_eq!(stats["overview"]["users_today"], 1);
+    assert_eq!(stats["overview"]["total_downloads"], 3);
+    assert_eq!(stats["overview"]["downloads_today"], 3);
+    assert_eq!(stats["overview"]["active_sync_24h"], 1);
+    assert_eq!(stats["overview"]["total_devices"], 1);
+    assert_eq!(
+        stats["overview"]["total_storage_bytes"],
+        r#"{"secret":"do-not-leak"}"#.len() as i64
+    );
+    assert_eq!(stats["overview"]["total_feedback"], 1);
+    assert_eq!(stats["overview"]["new_feedback"], 1);
+    assert_eq!(stats["daily_14d"].as_array().unwrap().len(), 14);
+
+    let referrers = stats["referrers"].as_array().unwrap();
+    let sources: Vec<&str> = referrers
+        .iter()
+        .map(|r| r["source"].as_str().unwrap())
+        .collect();
+    assert!(sources.contains(&"x.com"));
+    assert!(sources.contains(&"github.com"));
+    assert!(sources.contains(&"direct"));
+
+    // Verify no password_hash or note contents are leaked.
+    let raw_stats = stats.to_string();
+    assert!(!raw_stats.contains("password_hash"));
+    assert!(!raw_stats.contains("do-not-leak"));
+    assert_eq!(stats["users"][0]["email"], "founder-user@example.org");
+    assert_eq!(stats["users"][0]["device_count"], 1);
+    assert_eq!(stats["users"][0]["sync_version"], 1);
+
+    // 5. Bearer token also works and updates feedback status.
+    let invalid_status = check(
+        server
+            .api(Method::POST, &format!("admin/feedback/{fb_id}/status"))
+            .bearer_auth(admin_token)
+            .json(&json!({"status": "bogus"})),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(invalid_status["error"], "invalid_feedback_status");
+
+    let updated = check(
+        server
+            .api(Method::POST, &format!("admin/feedback/{fb_id}/status"))
+            .bearer_auth(admin_token)
+            .json(&json!({"status": "done"})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(updated["ok"], true);
+    assert_eq!(updated["status"], "done");
+
+    let after_update = check(
+        server
+            .api(Method::GET, "admin/stats")
+            .bearer_auth(admin_token),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(after_update["overview"]["new_feedback"], 0);
+    assert_eq!(after_update["feedback"][0]["status"], "done");
+
+    // 6. Delete feedback item.
+    let deleted = check(
+        server
+            .api(Method::DELETE, &format!("admin/feedback/{fb_id}"))
+            .header("cookie", &cookie_pair),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(deleted["ok"], true);
+
+    check(
+        server
+            .api(Method::DELETE, &format!("admin/feedback/{fb_id}"))
+            .header("cookie", &cookie_pair),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+
+    let after_delete = check(
+        server
+            .api(Method::GET, "admin/stats")
+            .header("cookie", &cookie_pair),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(after_delete["overview"]["total_feedback"], 0);
+    assert!(after_delete["feedback"].as_array().unwrap().is_empty());
+
+    // 7. Logout clears cookie.
+    let logout = server
+        .api(Method::POST, "admin/logout")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(logout.status(), StatusCode::OK);
+    assert!(logout.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .contains("Max-Age=0"));
+
+    server.task.abort();
+}
+
+#[tokio::test]
+async fn legacy_db_without_feedback_status_migrates_safely() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("bandito-cloud.sqlite3");
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE feedback (
+                id TEXT PRIMARY KEY NOT NULL,
+                user_email TEXT,
+                kind TEXT NOT NULL,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL,
+                app_version TEXT NOT NULL,
+                os_info TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            INSERT INTO feedback(id, user_email, kind, title, body, app_version, os_info, created_at)
+            VALUES('legacy-1', NULL, 'bug', 'Old bug', 'Details', '1.1.0', 'macos', '2026-01-01T00:00:00.000Z');",
+        )
+        .unwrap();
+    }
+
+    let admin_token = "migration-test-token-1234567890";
+    let server = Server::open_with_admin(dir, Some(admin_token.into())).await;
+    let stats = check(
+        server
+            .api(Method::GET, "admin/stats")
+            .bearer_auth(admin_token),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(stats["overview"]["total_feedback"], 1);
+    assert_eq!(stats["overview"]["new_feedback"], 1);
+    assert_eq!(stats["feedback"][0]["id"], "legacy-1");
+    assert_eq!(stats["feedback"][0]["status"], "new");
 
     server.task.abort();
 }

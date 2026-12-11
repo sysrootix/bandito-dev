@@ -39,7 +39,17 @@ impl Db {
             path: Arc::new(path),
             slots: Arc::new(Semaphore::new(8)),
         };
-        db.connect()?.execute_batch(include_str!("schema.sql"))?;
+        let conn = db.connect()?;
+        conn.execute_batch(include_str!("schema.sql"))?;
+        // Idempotent migration for existing databases created before feedback.status existed.
+        if let Err(err) = conn.execute(
+            "ALTER TABLE feedback ADD COLUMN status TEXT NOT NULL DEFAULT 'new'",
+            [],
+        ) {
+            if !err.to_string().contains("duplicate column name") {
+                return Err(err.into());
+            }
+        }
         Ok(db)
     }
 
