@@ -1,18 +1,20 @@
 //! Pull committed Markdown into the linked topic tree. A missing directory
 //! entry alone never authorizes deleting a note from the vault.
-use super::{digest, git, FileEntry, LinkedRepo, LinkedRepoSyncResult, RepoMap, Result};
+use super::{
+    digest, git, history, FileEntry, LinkedRepo, LinkedRepoSyncResult, RepoMap, Result, MAX_FILES,
+};
 use crate::cloud::storage::safe_path;
 use anyhow::Context;
 use bandito_core::{brain_section_title, model::Note, private_folder_name, LinkedImport, Vault};
-use chrono::Utc;
+use history::FileDates;
 use std::{
     collections::{BTreeMap, HashSet},
     fs::{self, File},
     io::Read,
     path::{Component, Path},
+    time::SystemTime,
 };
 
-const MAX_FILES: usize = 1000;
 const MAX_BYTES: u64 = 512 * 1024;
 const MAX_DEPTH: usize = 7;
 
@@ -226,13 +228,14 @@ fn open_regular(root: &Path, rel: &Path) -> Option<File> {
     .then_some(file)
 }
 
-fn read_markdown(dir: &Path, relative: &Path) -> anyhow::Result<Option<String>> {
+fn read_markdown(dir: &Path, relative: &Path) -> anyhow::Result<Option<(String, SystemTime)>> {
     if safe_path(dir, relative).is_err() {
         return Ok(None);
     }
     let Some(file) = open_regular(dir, relative) else {
         return Ok(None);
     };
+    let modified = file.metadata()?.modified()?;
     let mut bytes = Vec::new();
     file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_BYTES
@@ -242,7 +245,7 @@ fn read_markdown(dir: &Path, relative: &Path) -> anyhow::Result<Option<String>> 
     {
         return Ok(None);
     }
-    Ok(String::from_utf8(bytes).ok())
+    Ok(String::from_utf8(bytes).ok().map(|text| (text, modified)))
 }
 
 fn folder(
@@ -321,6 +324,16 @@ pub(super) fn pull_repo_into_vault(
     map: &mut RepoMap,
     result: &mut LinkedRepoSyncResult,
 ) -> Result<()> {
+    import_with_limit(vault, dir, map, result, MAX_FILES)
+}
+
+fn import_with_limit(
+    vault: &Vault,
+    dir: &Path,
+    map: &mut RepoMap,
+    result: &mut LinkedRepoSyncResult,
+    limit: usize,
+) -> Result<()> {
     let mut entries = BTreeMap::new();
     let mut dirty = HashSet::new();
     // A new GitHub repository can have an unborn branch. Never infer
@@ -359,6 +372,15 @@ pub(super) fn pull_repo_into_vault(
     {
         return Err("В связанном репозитории отсутствует текущий коммит.".into());
     }
+    let file_dates = if has_head {
+        history::file_dates(dir, |path| {
+            entries.get(path) == Some(&TreeEntry::MarkdownCandidate)
+                && allowed_file(Path::new(path))
+        })
+        .unwrap_or_default()
+    } else {
+        Default::default()
+    };
     let repo_id = result.repo.id.clone();
     let mut next = map.clone();
     let mut root_topic_id = String::new();
@@ -374,7 +396,7 @@ pub(super) fn pull_repo_into_vault(
                     && allowed_dir(Path::new(raw))
                     && safe_path(dir, Path::new(raw)).is_ok()
             });
-            for (raw, _) in folders.take(MAX_FILES) {
+            for (raw, _) in folders.take(limit) {
                 folder(edit, &mut next, &result.repo, &mut created, Path::new(raw))?;
             }
             // Compare against the full commit tree, independent of limits,
@@ -419,21 +441,32 @@ pub(super) fn pull_repo_into_vault(
                 {
                     continue;
                 }
-                if count == MAX_FILES
-                    || (next.file_map.len() >= MAX_FILES && !next.file_map.contains_key(raw))
+                if count == limit
+                    || (next.file_map.len() >= limit && !next.file_map.contains_key(raw))
                 {
                     break;
                 }
                 count += 1;
-                let Some(text) = read_markdown(dir, path)? else {
+                let Some((text, modified)) = read_markdown(dir, path)? else {
                     continue;
                 };
                 let content_sha256 = digest(text.as_bytes());
                 let existing = next.file_map.get(raw).cloned();
-                if existing
+                let unchanged = existing
                     .as_ref()
-                    .is_some_and(|e| e.content_sha256 == content_sha256)
-                {
+                    .is_some_and(|e| e.content_sha256 == content_sha256);
+                let dates = file_dates.get(raw).cloned().unwrap_or_else(|| {
+                    let mut fallback = FileDates::from_mtime(modified);
+                    if let Some(previous) = existing.as_ref().and_then(|entry| entry.dates.as_ref())
+                    {
+                        if unchanged {
+                            return previous.clone();
+                        }
+                        fallback.created.clone_from(&previous.created);
+                    }
+                    fallback
+                });
+                if unchanged && existing.as_ref().and_then(|e| e.dates.as_ref()) == Some(&dates) {
                     continue;
                 }
                 let parent = path.parent().context("missing parent")?;
@@ -448,6 +481,25 @@ pub(super) fn pull_repo_into_vault(
                         )
                     });
                 let current = edit.note(&topic_id, &note_id)?;
+                if unchanged {
+                    // Migrate an old import or a history-only timestamp change.
+                    // Preserve an independent local edit and its modification time.
+                    if let (Some(entry), Some(mut note)) = (next.file_map.get_mut(raw), current) {
+                        let clean = note_digest(&note) == entry.note_sha256;
+                        if note.created_at != dates.created
+                            || (clean && note.updated_at != dates.updated)
+                        {
+                            note.created_at.clone_from(&dates.created);
+                            if clean {
+                                note.updated_at.clone_from(&dates.updated);
+                            }
+                            edit.put_note(&note, false)?;
+                            updated += 1;
+                        }
+                        entry.dates = Some(dates);
+                    }
+                    continue;
+                }
                 let (_, body) = without_frontmatter(&text);
                 let stem = path
                     .file_stem()
@@ -462,6 +514,13 @@ pub(super) fn pull_repo_into_vault(
                             && n.title == title
                             && (n.body == body || render_note(n, Some(&text)) == text) =>
                     {
+                        let mut note = n.clone();
+                        if note.created_at != dates.created || note.updated_at != dates.updated {
+                            note.created_at.clone_from(&dates.created);
+                            note.updated_at.clone_from(&dates.updated);
+                            edit.put_note(&note, false)?;
+                            updated += 1;
+                        }
                         next.file_map.insert(
                             raw.clone(),
                             FileEntry {
@@ -469,6 +528,7 @@ pub(super) fn pull_repo_into_vault(
                                 note_id,
                                 content_sha256,
                                 note_sha256: note_digest(n),
+                                dates: Some(dates),
                             },
                         );
                         continue;
@@ -476,7 +536,6 @@ pub(super) fn pull_repo_into_vault(
                     (None, None) => (),
                     _ => return Err(conflict(raw)),
                 }
-                let now = Utc::now().to_rfc3339();
                 let note = Note {
                     id: note_id.clone(),
                     topic_id: topic_id.clone(),
@@ -486,11 +545,8 @@ pub(super) fn pull_repo_into_vault(
                         .as_ref()
                         .map(|n| n.source.clone())
                         .unwrap_or_else(|| format!("GitHub · {}", result.repo.slug)),
-                    created_at: current
-                        .as_ref()
-                        .map(|n| n.created_at.clone())
-                        .unwrap_or_else(|| now.clone()),
-                    updated_at: now,
+                    created_at: dates.created.clone(),
+                    updated_at: dates.updated.clone(),
                 };
                 edit.put_note(&note, current.is_none())?;
                 if current.is_none() {
@@ -505,6 +561,7 @@ pub(super) fn pull_repo_into_vault(
                         note_id,
                         content_sha256,
                         note_sha256: note_digest(&note),
+                        dates: Some(dates),
                     },
                 );
             }
@@ -688,24 +745,31 @@ mod tests {
         let mut map = RepoMap::default();
         pull_repo_into_vault(&vault, &dir, &mut map, &mut result).unwrap();
         let original_id = map.file_map["z.md"].note_id.clone();
-        for number in 0..MAX_FILES {
+        const TEST_LIMIT: usize = 1_055;
+        for number in 0..TEST_LIMIT {
             fs::write(dir.join(format!("{number:04}.md")), "Another note").unwrap();
         }
         fs::write(dir.join("z.md"), "ChangedOriginalMarker").unwrap();
         git(&dir, &["add", "."]).unwrap();
         git(&dir, &["commit", "-m", "add notes"]).unwrap();
-        pull_repo_into_vault(&vault, &dir, &mut map, &mut result).unwrap();
-        assert_eq!(map.file_map.len(), MAX_FILES);
+        import_with_limit(&vault, &dir, &mut map, &mut result, TEST_LIMIT).unwrap();
+        assert_eq!(map.file_map.len(), TEST_LIMIT);
         assert_eq!(
             vault.search("ChangedOriginalMarker", None).unwrap()[0].note_id,
             original_id
         );
-        assert!(!map.file_map.contains_key("0999.md"));
+        assert!(!map.file_map.contains_key("1054.md"));
         git(&dir, &["rm", "0000.md"]).unwrap();
         git(&dir, &["commit", "-m", "free a slot"]).unwrap();
-        pull_repo_into_vault(&vault, &dir, &mut map, &mut result).unwrap();
-        assert_eq!(map.file_map.len(), MAX_FILES);
-        assert!(map.file_map.contains_key("0999.md"));
+        import_with_limit(&vault, &dir, &mut map, &mut result, TEST_LIMIT).unwrap();
+        assert_eq!(map.file_map.len(), TEST_LIMIT);
+        assert!(map.file_map.contains_key("1054.md"));
         assert_eq!(map.file_map["z.md"].note_id, original_id);
+        fs::write(dir.join("extra.md"), "BeyondOldBudget").unwrap();
+        git(&dir, &["add", "."]).unwrap();
+        git(&dir, &["commit", "-m", "exceed test budget"]).unwrap();
+        pull_repo_into_vault(&vault, &dir, &mut map, &mut result).unwrap();
+        assert_eq!(map.file_map.len(), TEST_LIMIT + 1);
+        assert!(map.file_map.contains_key("extra.md"));
     }
 }

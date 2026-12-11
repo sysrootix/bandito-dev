@@ -74,7 +74,6 @@ fn sync_refuses_private_files_already_in_the_index() -> Result<()> {
     for private in [
         ".bandito/google-accounts.json",
         ".bandito/secrets/secrets.enc.json",
-        ".kora/cloud-session.json",
     ] {
         let path = dir.path().join(private);
         fs::create_dir_all(path.parent().unwrap())?;
@@ -274,5 +273,236 @@ fn invalid_remote_or_nonempty_destination_leaves_user_files_intact() -> Result<(
     fs::write(target.join("existing.md"), "keep me")?;
     assert!(SyncEngine::restore_from_remote(url, &target).is_err());
     assert_eq!(fs::read_to_string(target.join("existing.md"))?, "keep me");
+    Ok(())
+}
+
+#[test]
+fn untracks_legacy_metadata_without_deleting_files_or_sending_private_history() -> Result<()> {
+    let dir = tempdir()?;
+    let engine = SyncEngine::new(dir.path().join("vault"));
+    engine.init_repo()?;
+    let path = engine.root().join(".kora/cloud-session.json");
+    fs::create_dir_all(path.parent().unwrap())?;
+    fs::write(&path, "local only")?;
+    engine.read(&["add", "--force", "--", ".kora"])?;
+    let remote = bare_remote(dir.path())?;
+    engine.set_remote(remote.to_str().unwrap())?;
+    // Desktop preflight calls init_repo even on a repository from an older client.
+    engine.init_repo()?;
+    assert!(engine.read(&["ls-files", "--", ".kora"])?.is_empty());
+    assert!(engine.sync_remote()?.synced);
+    assert!(engine
+        .read(&["ls-tree", "-r", "HEAD", "--", ".kora"])?
+        .is_empty());
+    assert_eq!(fs::read_to_string(&path)?, "local only");
+
+    engine.read(&["add", "--force", "--", ".kora"])?;
+    engine.read(&["commit", "-m", "Old client recorded session"])?;
+    let backup_head = engine.read(&["rev-parse", "refs/remotes/origin/main"])?;
+    assert!(engine.sync_remote().is_err());
+    assert_eq!(
+        engine.read(&["ls-remote", "--heads", "origin", "main"])?,
+        format!("{backup_head}\trefs/heads/main")
+    );
+    // If an older client had already pushed that commit, a deletion-only
+    // cleanup can reach that same remote without transferring a new secret.
+    engine.read(&["push", "origin", "HEAD^:refs/heads/main"])?;
+    assert!(engine.sync_remote()?.synced);
+    assert!(engine
+        .read(&["ls-tree", "-r", "origin/main", "--", ".kora"])?
+        .is_empty());
+    assert_eq!(fs::read_to_string(path)?, "local only");
+    Ok(())
+}
+
+#[test]
+fn simultaneous_backups_publish_the_same_revision() -> Result<()> {
+    let dir = tempdir()?;
+    let engine = SyncEngine::new(dir.path().join("vault"));
+    engine.init_repo()?;
+    let remote = bare_remote(dir.path())?;
+    engine.set_remote(remote.to_str().unwrap())?;
+    fs::write(engine.root().join("note.md"), "one revision")?;
+    std::thread::scope(|scope| -> Result<()> {
+        let a = scope.spawn(|| engine.sync_remote());
+        let b = scope.spawn(|| engine.sync_remote());
+        let a = a.join().unwrap()?;
+        let b = b.join().unwrap()?;
+        assert!(a.synced && b.synced);
+        assert_eq!(a.last_commit, b.last_commit);
+        Ok(())
+    })?;
+    assert_eq!(engine.read(&["rev-list", "--count", "HEAD"])?, "1");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn github_helper_uses_discovered_executable_without_reading_credentials() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Stdio;
+    let dir = tempdir()?;
+    let gh = dir.path().join("gh's test path");
+    fs::write(
+        &gh,
+        r#"#!/bin/sh
+[ "$*" = "auth git-credential get" ] || exit 1
+printf 'username=fixture\npassword=fixture\n'
+"#,
+    )?;
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o700))?;
+    let mut cmd = git();
+    cmd.env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .current_dir(dir.path());
+    github_credentials(&mut cmd, Some(&gh));
+    let mut child = cmd
+        .args(["credential", "fill"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"protocol=https\nhost=github.com\n\n")?;
+    let out = child.wait_with_output()?;
+    assert!(out.status.success());
+    assert!(String::from_utf8(out.stdout)?.contains("username=fixture"));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn ssh_backup_creates_missing_origin_and_pushes_through_git() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    const FIXTURE: &str = "BANDITO_TEST_SSH_FIXTURE";
+    if let Some(root) = std::env::var_os(FIXTURE) {
+        let root = PathBuf::from(root);
+        let mut local = SyncEngine::new(root.join("vault"));
+        local.init_repo()?;
+        local.set_remote("ssh://fixture/~/backups/memory.git")?;
+        fs::write(local.root().join("note.md"), "first")?;
+        assert!(local.sync_remote()?.synced);
+        fs::write(local.root().join("note.md"), "second")?;
+        assert!(local.sync_remote()?.synced);
+        let remote = root.join("backups/memory.git");
+        let out = value(output(
+            git()
+                .arg("--git-dir")
+                .arg(remote)
+                .args(["show", "main:note.md"]),
+        )?)?;
+        assert_eq!(out, "second");
+
+        // Simulate a transport that connected and spawned a stuck grandchild.
+        // The entire group must stop, and another sync must regain the vault lock.
+        fs::write(root.join("hang"), "")?;
+        local.network_timeout = std::time::Duration::from_millis(300);
+        let error = local.sync_remote().unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::TimedOut
+        );
+        assert!(root.join("started").exists());
+        fs::remove_file(root.join("hang"))?;
+        local.network_timeout = transport::TIMEOUT;
+        assert!(local.sync_remote()?.synced);
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        assert!(!root.join("orphan").exists());
+        return Ok(());
+    }
+
+    // Scope PATH/HOME and the SSH transport to a child so parallel tests cannot
+    // inherit the fixture, and an owner's real SSH config is never consulted.
+    let dir = tempdir()?;
+    let ssh = dir.path().join("ssh");
+    fs::write(
+        &ssh,
+        r#"#!/bin/sh
+if [ -f "$HOME/hang" ]; then
+    touch "$HOME/started"
+    (sleep 0.6; touch "$HOME/orphan") &
+    wait
+    exit 1
+fi
+for arg do last=$arg; done
+exec sh -c "$last"
+"#,
+    )?;
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o700))?;
+    let mut search = vec![dir.path().to_owned()];
+    search.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let out = Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "tests::ssh_backup_creates_missing_origin_and_pushes_through_git",
+            "--nocapture",
+        ])
+        .env(FIXTURE, dir.path())
+        .env("HOME", dir.path())
+        .env("PATH", std::env::join_paths(search)?)
+        .env("GIT_SSH_COMMAND", &ssh)
+        .env("GIT_SSH_VARIANT", "ssh")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()?;
+    ensure!(
+        out.status.success(),
+        "SSH fixture failed: {} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(dir.path().join("started").exists());
+    Ok(())
+}
+
+#[test]
+fn migrated_legacy_lock_and_settings_back_up_to_new_or_existing_origin() -> Result<()> {
+    let dir = tempdir()?;
+    for (scenario, was_pushed, lock_bytes, should_sync) in [
+        ("new", false, "", true),
+        ("existing", true, "", true),
+        ("private-in-history", false, "private bytes", false),
+    ] {
+        let root = dir.path().join(scenario);
+        let engine = SyncEngine::new(root.join("vault"));
+        engine.init_repo()?;
+        let remote = bare_remote(&root)?;
+        engine.set_remote(remote.to_str().unwrap())?;
+        let legacy = engine.root().join(".kora");
+        fs::create_dir_all(legacy.join("secrets"))?;
+        fs::write(legacy.join("settings.json"), "{}")?;
+        let lock = legacy.join("secrets/.secrets.lock");
+        fs::write(&lock, lock_bytes)?;
+        engine.read(&["add", "--force", "--", ".kora"])?;
+        engine.read(&["commit", "-m", "Legacy vault settings and lock"])?;
+        if was_pushed {
+            engine.read(&["push", "origin", "main"])?;
+        }
+        if !lock_bytes.is_empty() {
+            fs::write(lock, "")?;
+            engine.read(&["add", "-u", "--", ".kora"])?;
+            engine.read(&["commit", "-m", "Clear legacy lock"])?;
+        }
+        // Reproduce a completed .kora -> .bandito migration with both D entries.
+        fs::remove_dir_all(legacy)?;
+        assert!(engine
+            .read(&["status", "--porcelain"])?
+            .contains("D .kora/secrets/.secrets.lock"));
+        engine.init_repo()?;
+        let result = engine.sync_remote();
+        if should_sync {
+            assert!(result?.synced);
+            assert!(engine
+                .read(&["ls-tree", "-r", "origin/main", "--", ".kora"])?
+                .is_empty());
+        } else {
+            assert!(result.is_err());
+            assert!(engine.read(&["ls-remote", "--heads", "origin"])?.is_empty());
+        }
+    }
     Ok(())
 }

@@ -126,6 +126,7 @@ struct ProviderContext {
     label: &'static str,
     topics: Vec<(String, String)>,
     existing_titles: Vec<String>,
+    options: crate::ai::ModelOptions,
 }
 
 fn provider_contexts(snapshot: &VaultSnapshot) -> Vec<ProviderContext> {
@@ -146,12 +147,14 @@ fn provider_contexts(snapshot: &VaultSnapshot) -> Vec<ProviderContext> {
         .into_iter()
         .map(|(binary, alias, label)| {
             let current = connection(binary, alias);
-            let allowed = snapshot.topics.iter().filter(|t| {
-                !t.private_by_default && current.is_some_and(|c| c.allowed_topics.contains(&t.id))
-            });
+            let allowed = snapshot
+                .topics
+                .iter()
+                .filter(|t| !t.private_by_default && current.is_some_and(|c| c.allows_topic(t)));
             ProviderContext {
                 binary,
                 label,
+                options: crate::ai::ModelOptions::from_connection(current),
                 topics: allowed
                     .clone()
                     .map(|t| (t.id.clone(), t.title.clone()))

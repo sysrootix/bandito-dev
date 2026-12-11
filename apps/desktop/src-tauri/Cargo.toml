@@ -24,6 +24,7 @@ indexmap = "2"
 dom_query = { version = "0.30", features = ["markdown"] }
 regex = "1"
 dirs = "5"
+dotenvy = "0.15"
 bandito-discover = { path = "../../../crates/bandito-discover" }
 bandito-cloud = { path = "../../../server/bandito-cloud", default-features = false, features = ["client"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

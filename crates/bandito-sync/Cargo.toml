@@ -10,3 +10,7 @@ bandito-core = { path = "../bandito-core" }
 serde.workspace = true
 thiserror.workspace = true
 tempfile.workspace = true
+wait-timeout = "0.2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

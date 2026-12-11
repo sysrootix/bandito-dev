@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { Check, PawPrint, Sparkle } from "lucide-react";
 import avatar from "../assets/bandito-avatar-silver.jpg";
-import type { HarvestProgress } from "../lib/model";
+import type { HarvestProgress, RepoStage } from "../lib/model";
 import "./raccoon-progress.css";
 
 const steps = ["Чтение чатов", "Скрытие паролей", "Сборка карточек"];
@@ -14,7 +14,80 @@ const captions = [
   ],
 ];
 
-export function RaccoonProgress({ progress }: { progress: HarvestProgress }) {
+function RaccoonScene({
+  label,
+  value,
+  description,
+}: {
+  label: string;
+  value?: number;
+  description: string;
+}) {
+  return (
+    <div
+      className="raccoon-scene"
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={value}
+      aria-valuetext={description}
+    >
+      <div className="raccoon-track" aria-hidden="true">
+        <span className="raccoon-fill" />
+        <span className="raccoon-trail">
+          {[12, 34, 56, 78, 96].map((position) => (
+            <PawPrint
+              key={position}
+              size={10}
+              style={{ left: position + "%" }}
+            />
+          ))}
+        </span>
+        <span className="raccoon-sparks">
+          {[12, 40, 76].map((position, i) => (
+            <Sparkle
+              key={position}
+              size={i === 1 ? 12 : 8}
+              style={{ left: position + "%", animationDelay: i * -0.5 + "s" }}
+            />
+          ))}
+        </span>
+        <span className="raccoon-runner">
+          <img src={avatar} alt="" />
+        </span>
+      </div>
+    </div>
+  );
+}
+
+const repoCaptions: Record<RepoStage, string> = {
+  cloning: "Загружаем репозиторий с GitHub",
+  pulling: "Получаем изменения с GitHub",
+  importing: "Обновляем папки и заметки",
+  pushing: "Отправляем правки в GitHub",
+};
+
+export function RaccoonProgress(
+  props: { progress: HarvestProgress } | { repoStage: RepoStage },
+) {
+  if ("progress" in props)
+    return <HarvestRaccoonProgress progress={props.progress} />;
+  const label = repoCaptions[props.repoStage];
+  return (
+    <section
+      className="raccoon-progress raccoon-repo"
+      data-stage={props.repoStage}
+    >
+      <RaccoonScene label="Синхронизация репозитория" description={label} />
+      <p className="raccoon-caption" role="status">
+        {label}…
+      </p>
+    </section>
+  );
+}
+
+function HarvestRaccoonProgress({ progress }: { progress: HarvestProgress }) {
   const { stage, processed, total, label } = progress;
   const step = stage === "reading" ? 0 : stage === "redacting" ? 1 : 2;
   const [caption, setCaption] = useState(0);
@@ -43,40 +116,11 @@ export function RaccoonProgress({ progress }: { progress: HarvestProgress }) {
           {verb} {processed} из {total} {noun}
         </span>
       </div>
-      <div
-        className="raccoon-scene"
-        role="progressbar"
-        aria-label="Сбор памяти"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={stage === "synthesizing" ? undefined : Math.round(pct)}
-        aria-valuetext={label + ". " + verb + " " + processed + " из " + total}
-      >
-        <div className="raccoon-track" aria-hidden="true">
-          <span className="raccoon-fill" />
-          <span className="raccoon-trail">
-            {[12, 34, 56, 78, 96].map((position) => (
-              <PawPrint
-                key={position}
-                size={10}
-                style={{ left: position + "%" }}
-              />
-            ))}
-          </span>
-          <span className="raccoon-sparks">
-            {[12, 40, 76].map((position, i) => (
-              <Sparkle
-                key={position}
-                size={i === 1 ? 12 : 8}
-                style={{ left: position + "%", animationDelay: i * -0.5 + "s" }}
-              />
-            ))}
-          </span>
-          <span className="raccoon-runner">
-            <img src={avatar} alt="" />
-          </span>
-        </div>
-      </div>
+      <RaccoonScene
+        label="Сбор памяти"
+        value={stage === "synthesizing" ? undefined : Math.round(pct)}
+        description={label + ". " + verb + " " + processed + " из " + total}
+      />
       <p className="raccoon-caption">
         {stage === "done"
           ? "Всё готово к проверке"

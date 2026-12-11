@@ -28,6 +28,7 @@ interface SelectDropdownProps {
   disabled?: boolean;
   className?: string;
   placeholder?: string;
+  alwaysSearchable?: boolean;
 }
 
 export function SelectDropdown({
@@ -39,9 +40,11 @@ export function SelectDropdown({
   disabled,
   className = "",
   placeholder = "Выберите из списка",
+  alwaysSearchable = false,
 }: SelectDropdownProps) {
   const listId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
+  const anchorRect = useRef<DOMRect | null>(null);
   const popup = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const [position, setPosition] = useState<CSSProperties | null>(null);
@@ -49,7 +52,9 @@ export function SelectDropdown({
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState<string | undefined>();
   const selected = options.find((option) => option.value === value);
-  const searchable = options.filter((option) => option.value !== "").length > 6;
+  const searchable =
+    alwaysSearchable ||
+    options.filter((option) => option.value !== "").length > 6;
   const visible = options.filter((option) =>
     option.label
       .toLocaleLowerCase("ru")
@@ -63,6 +68,7 @@ export function SelectDropdown({
   function show() {
     const anchor = trigger.current?.getBoundingClientRect();
     if (!anchor || disabled) return;
+    anchorRect.current = anchor;
     trigger.current?.focus({ preventScroll: true });
     const margin = 8;
     const gap = 6;
@@ -128,14 +134,26 @@ export function SelectDropdown({
         return;
       setOpen(false);
     }
+    function onScroll(event: Event) {
+      // Focusing a trigger that was just scrolled into view can deliver its
+      // pending scroll event after the popup has already been positioned.
+      const rect = trigger.current?.getBoundingClientRect();
+      if (
+        rect &&
+        rect.top === anchorRect.current?.top &&
+        rect.left === anchorRect.current?.left
+      )
+        return;
+      dismissOutside(event);
+    }
     document.addEventListener("pointerdown", dismissOutside, true);
     document.addEventListener("focusin", dismissOutside);
-    document.addEventListener("scroll", dismissOutside, true);
+    document.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", dismissOutside);
     return () => {
       document.removeEventListener("pointerdown", dismissOutside, true);
       document.removeEventListener("focusin", dismissOutside);
-      document.removeEventListener("scroll", dismissOutside, true);
+      document.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", dismissOutside);
     };
   }, [open, disabled]);

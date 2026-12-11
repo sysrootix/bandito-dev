@@ -21,7 +21,12 @@ import type {
   CloudSyncResult,
 } from "./model";
 import { DEFAULT_CLOUD_SERVER, DEFAULT_VAULT_DIR } from "../config/brand";
-import { brainFolders, reservedTopicIds } from "./model";
+import {
+  brainFolders,
+  canReadTopic,
+  reservedTopicIds,
+  scopedTopicIds,
+} from "./model";
 import type { SecretMeta, SyncStatus, Topic, VaultSnapshot } from "./model";
 
 function emptyTopic(
@@ -163,9 +168,9 @@ export function makeDemo(): VaultSnapshot {
     ),
   ];
   const settings = {
-    ai_connections: ["Claude", "ChatGPT", "Gemini", "Локально"].map(
+    ai_connections: ["Claude", "ChatGPT", "Gemini", "Локально", "Cursor"].map(
       (name, i) => ({
-        id: ["claude", "chatgpt", "gemini", "local"][i],
+        id: ["claude", "chatgpt", "gemini", "local", "code"][i],
         name,
         icon: "",
         color: "",
@@ -175,10 +180,10 @@ export function makeDemo(): VaultSnapshot {
           "Помощник OpenAI",
           "Помощник Google",
           "Поиск на вашем устройстве",
+          "Темы памяти в редакторе кода",
         ][i],
-        allowed_topics: topics
-          .filter((t) => i === 3 || !t.private_by_default)
-          .map((t) => t.id),
+        allow_all_public: i !== 3,
+        allowed_topics: i === 3 ? topics.map((t) => t.id) : [],
       }),
     ),
     app_sources: ["Granola", "Telegram", "Apple Notes", "PDF", "Календарь"].map(
@@ -605,14 +610,11 @@ export async function demoAsk(
   const connection = vault.settings.ai_connections.find(
     (ai) => ai.id === (provider === "codex" ? "chatgpt" : provider),
   );
-  const topics = vault.topics.filter(
-    (topic) =>
-      (!topicId || topic.id === topicId) &&
-      (connection
-        ? connection.allowed_topics.includes(topic.id) &&
-          (connection.enabled || !topic.private_by_default)
-        : !topic.private_by_default),
+  const allowed = vault.topics.filter((topic) =>
+    canReadTopic(connection, topic),
   );
+  const ids = scopedTopicIds(allowed, topicId);
+  const topics = allowed.filter((topic) => ids.has(topic.id));
   return {
     ...answerFromMemory(question, topics),
     providerLabel: "Локальный поиск",

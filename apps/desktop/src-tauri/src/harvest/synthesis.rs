@@ -358,7 +358,8 @@ pub(super) fn extract(
     if use_ai && !groups.is_empty() {
         for context in contexts {
             let (prompt, sources) = digest(&groups, context);
-            let Some(answer) = crate::ai::harvest_answer(context.binary, &prompt) else {
+            let Some(answer) = crate::ai::harvest_answer(context.binary, &prompt, &context.options)
+            else {
                 continue;
             };
             if let Some(candidates) = parse(&answer, &sources, topics, &context.existing_titles) {
@@ -442,6 +443,7 @@ mod tests {
         let topic_title = format!("{}{test_key}", "т".repeat(85));
         let context = ProviderContext {
             binary: "codex",
+            options: Default::default(),
             label: "Codex (ChatGPT)",
             topics: (0..25)
                 .map(|i| (format!("id{i}"), topic_title.clone()))
@@ -475,6 +477,7 @@ mod tests {
             &groups,
             &ProviderContext {
                 binary: "codex",
+                options: Default::default(),
                 label: "Codex (ChatGPT)",
                 topics: vec![],
                 existing_titles: vec![],

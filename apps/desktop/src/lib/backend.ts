@@ -1,6 +1,6 @@
 import type { GoogleAccount, MailPage, MailThread, OutgoingMail } from "./mail";
 import { listen } from "@tauri-apps/api/event";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   makeDemo,
   demoHarvestSources,
@@ -54,6 +54,7 @@ import type {
   MemoryAnswer,
   LinkedRepo,
   LinkedRepoSyncResult,
+  RepoStage,
   DiscoveryReport,
   GranolaImportReport,
   CloudSessionStatus,
@@ -193,6 +194,7 @@ export const backend = {
   askAiMemory: (args: {
     provider: string;
     question: string;
+    displayName?: string | null;
     topicId?: string;
   }) => call<MemoryAnswer>("ask_ai_memory", args, () => demoAsk(demo!, args)),
   startDictation: () => call("start_dictation", {}, demoDictation.start),
@@ -256,7 +258,7 @@ export const backend = {
     ),
   discover: () =>
     call<DiscoveryReport>("discover_environment", {}, () => demoDiscovery),
-  connectTool: (toolId: string, allowedTopics: string[]) =>
+  connectTool: (toolId: string, allowedTopics: string[] | null) =>
     call<string>("connect_discovered_tool", { toolId, allowedTopics }, () =>
       demoConnect(toolId, true),
     ),
@@ -270,20 +272,24 @@ export const backend = {
     ),
   listLinkedRepos: () =>
     call<LinkedRepo[]>("list_linked_repos", {}, () => demoLinkedRepos),
-  connectGithubRepo: (repo: string) =>
-    call<LinkedRepoSyncResult>("connect_github_repo", { repo }, () =>
-      demoConnectRepo(demo!, repo),
+  connectGithubRepo: (repo: string, onProgress?: (stage: RepoStage) => void) =>
+    call<LinkedRepoSyncResult>(
+      "connect_github_repo",
+      { repo, progress: isDesktop ? new Channel<RepoStage>(onProgress) : null },
+      () => demoConnectRepo(demo!, repo),
     ),
-  syncLinkedRepo: (repoId: string) =>
-    call<LinkedRepoSyncResult>("sync_linked_repo", { repoId }, () =>
-      demoSyncRepo(demo!, repoId),
+  syncLinkedRepo: (repoId: string, onProgress?: (stage: RepoStage) => void) =>
+    call<LinkedRepoSyncResult>(
+      "sync_linked_repo",
+      { repoId, progress: isDesktop ? new Channel<RepoStage>(onProgress) : null },
+      () => demoSyncRepo(demo!, repoId),
     ),
   disconnectLinkedRepo: (repoId: string, removeNotes: boolean) =>
     call<void>("disconnect_linked_repo", { repoId, removeNotes }, () =>
       demoDisconnectRepo(demo!, repoId, removeNotes),
     ),
   githubCreate: (repoName: string) =>
-    call<SyncStatus>("github_create_repo_and_attach", { repoName }, () => {
+    call<{ remote_url: string; status: SyncStatus | null; sync_error: string | null }>("github_create_repo_and_attach", { repoName }, () => {
       if (
         !/^[a-z0-9_.][a-z0-9_.-]*$/i.test(repoName) ||
         ["..", "."].includes(repoName)
@@ -295,7 +301,7 @@ export const backend = {
       demoDiscovery.github.repos.unshift(slug);
       demoSync.remote_url = "https://github.com/" + slug + ".git";
       demoSync.synced = true;
-      return demoSync;
+      return { remote_url: demoSync.remote_url, status: demoSync, sync_error: null };
     }),
   cloudStatus: () =>
     call<CloudSessionStatus>("cloud_status", {}, demoCloudStatus),

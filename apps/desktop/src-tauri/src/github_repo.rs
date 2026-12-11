@@ -1,6 +1,7 @@
 //! Linked repositories live outside the vault backup. Only mapped Markdown is published.
 mod checkout;
 mod edits;
+mod history;
 mod import;
 #[cfg(test)]
 mod tests;
@@ -56,6 +57,8 @@ struct FileEntry {
     note_id: String,
     content_sha256: String,
     note_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dates: Option<history::FileDates>,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -76,6 +79,7 @@ struct RepoTarget {
     use_gh: bool,
 }
 
+const MAX_FILES: usize = 25_000;
 const REGISTRY: &str = ".bandito/linked-repos.json";
 const META_ERROR: &str = "Не удалось прочитать данные связи GitHub.";
 fn digest(bytes: &[u8]) -> String {
@@ -153,7 +157,22 @@ fn acquire_lock(vault: &Vault, name: &str) -> Result<File> {
 const CHECKOUT_LOCK: &str = "index.db-linked-checkout-lock";
 const EDIT_LOCK: &str = "index.db-linked-edit-lock";
 
-fn connect(vault: &Vault, target: &RepoTarget) -> Result<LinkedRepoSyncResult> {
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum RepoStage {
+    Cloning,
+    Pulling,
+    Importing,
+    Pushing,
+}
+
+type Progress<'a> = &'a dyn Fn(RepoStage);
+
+fn connect(
+    vault: &Vault,
+    target: &RepoTarget,
+    progress: Progress<'_>,
+) -> Result<LinkedRepoSyncResult> {
     let _checkout = acquire_lock(vault, CHECKOUT_LOCK)?;
     let id = repo_id(&target.slug);
     cloud::prepare_ignore(vault.root())?;
@@ -161,9 +180,10 @@ fn connect(vault: &Vault, target: &RepoTarget) -> Result<LinkedRepoSyncResult> {
         fs::create_dir_all(meta_path(vault, Path::new(relative))?).map_err(|_| META_ERROR)?;
     }
     if list(vault)?.iter().any(|r| r.id == id) {
-        return sync_locked(vault, &id);
+        return sync_locked(vault, &id, progress);
     }
     let dir = checkout_path(vault, &target.slug)?;
+    progress(RepoStage::Cloning);
     checkout::clone_or_reuse(target, &dir)?;
     let branch = git(&dir, &["symbolic-ref", "--short", "HEAD"])?;
     let repo = LinkedRepo {
@@ -187,15 +207,15 @@ fn connect(vault: &Vault, target: &RepoTarget) -> Result<LinkedRepoSyncResult> {
     }
     update_registry(vault, &repo)?;
     drop(lock);
-    sync_locked(vault, &id)
+    sync_locked(vault, &id, progress)
 }
 
-fn sync(vault: &Vault, id: &str) -> Result<LinkedRepoSyncResult> {
+fn sync(vault: &Vault, id: &str, progress: Progress<'_>) -> Result<LinkedRepoSyncResult> {
     let _checkout = acquire_lock(vault, CHECKOUT_LOCK)?;
-    sync_locked(vault, id)
+    sync_locked(vault, id, progress)
 }
 
-fn sync_locked(vault: &Vault, id: &str) -> Result<LinkedRepoSyncResult> {
+fn sync_locked(vault: &Vault, id: &str, progress: Progress<'_>) -> Result<LinkedRepoSyncResult> {
     let lock = acquire_lock(vault, EDIT_LOCK)?;
     let mut repo = lookup(vault, id)?;
     let mut pending = repo.status == "pending";
@@ -211,6 +231,7 @@ fn sync_locked(vault: &Vault, id: &str) -> Result<LinkedRepoSyncResult> {
     };
     drop(lock);
     let work = (|| -> Result<()> {
+        progress(RepoStage::Pulling);
         let dir = verify_checkout(vault, &result.repo)?;
         let local = acquire_lock(vault, EDIT_LOCK)?;
         let mut map = load_map(vault, id)?;
@@ -225,6 +246,7 @@ fn sync_locked(vault: &Vault, id: &str) -> Result<LinkedRepoSyncResult> {
         pending |= !map.outbox.is_empty();
         edits::flush(vault, &dir, id, &mut map)?;
         let folders = map.folder_map.clone();
+        progress(RepoStage::Importing);
         import::pull_repo_into_vault(vault, &dir, &mut map, &mut result)?;
         if map.folder_map != folders {
             edits::invalidate(vault)?;
@@ -234,6 +256,7 @@ fn sync_locked(vault: &Vault, id: &str) -> Result<LinkedRepoSyncResult> {
         drop(local);
         let count = checkout::ahead(&dir)?;
         if count > 0 {
+            progress(RepoStage::Pushing);
             checkout::check_outgoing(&dir)?;
             let reference = format!("HEAD:refs/heads/{}", result.repo.branch);
             git(
@@ -321,20 +344,38 @@ pub(super) async fn remove_topic(state: State<'_, Shared>, topic_id: String) -> 
 pub(super) async fn list_linked_repos(state: State<'_, Shared>) -> Result<Vec<LinkedRepo>> {
     with_services(state, |s| list(&s.vault)).await
 }
+fn progress_reporter(
+    webview: tauri::Webview,
+    id: Option<tauri::ipc::JavaScriptChannelId>,
+) -> impl Fn(RepoStage) {
+    let channel = id.map(|id| id.channel_on(webview));
+    move |stage| {
+        if let Some(channel) = &channel {
+            let _ = channel.send(stage);
+        }
+    }
+}
+
 #[tauri::command]
 pub(super) async fn connect_github_repo(
     state: State<'_, Shared>,
     repo: String,
+    webview: tauri::Webview,
+    progress: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> Result<LinkedRepoSyncResult> {
     let target = RepoTarget::parse(&repo)?;
-    with_repo_vault(state, move |v| connect(v, &target)).await
+    let report = progress_reporter(webview, progress);
+    with_repo_vault(state, move |v| connect(v, &target, &report)).await
 }
 #[tauri::command]
 pub(super) async fn sync_linked_repo(
     state: State<'_, Shared>,
     repo_id: String,
+    webview: tauri::Webview,
+    progress: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> Result<LinkedRepoSyncResult> {
-    with_repo_vault(state, move |v| sync(v, &repo_id)).await
+    let report = progress_reporter(webview, progress);
+    with_repo_vault(state, move |v| sync(v, &repo_id, &report)).await
 }
 #[tauri::command]
 pub(super) async fn disconnect_linked_repo(
@@ -360,7 +401,7 @@ pub(super) async fn edit_note(
         tauri::async_runtime::spawn_blocking(move || {
             if let Ok(_guard) = acquire_lock(&vault, CHECKOUT_LOCK) {
                 if lookup(&vault, &id).is_ok_and(|repo| repo.status == "pending") {
-                    let _ = sync_locked(&vault, &id);
+                    let _ = sync_locked(&vault, &id, &|_| {});
                 }
             }
             let _ = app.emit("linked-repo-changed", ());

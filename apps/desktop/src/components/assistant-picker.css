@@ -1,0 +1,58 @@
+.assistant-picker {
+  position: relative;
+  min-width: 0;
+}
+.assistant-popover {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 6px);
+  right: 0;
+  width: min(260px, calc(100vw - 24px));
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 6px 22px #0004;
+}
+.assistant-choice {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  text-align: left;
+}
+.assistant-choice span {
+  flex: 1;
+}
+.assistant-choice:hover:enabled,
+.assistant-choice[aria-pressed="true"] {
+  background: var(--hover);
+}
+.assistant-settings {
+  display: grid;
+  gap: 10px;
+  padding: 10px 5px 5px;
+  border-top: 1px solid var(--line);
+}
+.assistant-settings label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.assistant-settings input,
+.assistant-settings select {
+  width: 100%;
+  padding: 6px 8px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font: inherit;
+  color: var(--text);
+}
+.assistant-settings .pill {
+  justify-self: end;
+}

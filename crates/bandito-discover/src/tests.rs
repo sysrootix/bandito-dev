@@ -35,6 +35,29 @@ impl Fixture {
     }
 }
 
+#[test]
+fn public_scope_is_dynamic_and_an_empty_manual_scope_stays_empty() -> Result<()> {
+    let f = Fixture::new()?;
+    let path = f.file(".gemini/settings.json", "{}")?;
+    for (allowed, expected) in [
+        (None, vec!["--vault", "/fixture", "mcp"]),
+        (
+            Some(&[][..]),
+            vec!["--vault", "/fixture", "mcp", "--topics", ""],
+        ),
+    ] {
+        f.env.connect_scoped_tool(
+            "gemini",
+            "bandito",
+            std::path::Path::new("/fixture"),
+            allowed,
+        )?;
+        let config: Value = serde_json::from_slice(&fs::read(&path)?)?;
+        assert_eq!(config["mcpServers"]["bandito"]["args"], json!(expected));
+    }
+    Ok(())
+}
+
 fn json_round_trip(id: &str, filename: &str) -> Result<()> {
     let f = Fixture::new()?;
     let original = r#"{ "hooks":{"AfterAgent":[{"command":"notify"}]},"security":{"auth":{"selectedType":"oauth-personal"}},"keep": [1, null, "yes"], "mcpServers": {"other": {"env":{"A":"B"}}, "bandito":{"command":"bandito","args":["mcp","--topics",""],"env":{"EDITOR":"cat"}}}, "large": 123456789012345678901234567890 }"#;

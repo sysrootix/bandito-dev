@@ -4,6 +4,7 @@ import {
   ChevronDown,
   FolderTree,
   LoaderCircle,
+  Plus,
   RefreshCw,
   SlidersHorizontal,
 } from "lucide-react";
@@ -20,6 +21,7 @@ import type {
   TreeImportReport,
   VaultSettings,
 } from "../lib/model";
+import { RaccoonProgress } from "./RaccoonProgress";
 import { RepoStatus } from "./GitHubRepoModal";
 import type { LinkedRepoController } from "../lib/useLinkedRepos";
 import { errorMessage, Modal, Toggle } from "./shared";
@@ -138,29 +140,24 @@ function ProviderCard({
   const prefs = settings.ai_connections.find(
     (ai) => ai.id === provider.settingsId,
   );
+  const [manualDraft, setManualDraft] = useState<boolean | null>(null);
   const unsupported = provider.id === "ollama";
   const eligible = topics.filter((topic) => !topic.private_by_default);
+  const savedManual = unsupported || (!!prefs && !prefs.allow_all_public);
+  const manual = manualDraft ?? savedManual;
   const saved = eligible
-    .filter((topic) =>
-      prefs ? prefs.allowed_topics.includes(topic.id) : topic.id === "today",
-    )
+    .filter((topic) => !savedManual || prefs?.allowed_topics.includes(topic.id))
     .map((topic) => topic.id);
-  const selected = unsupported
-    ? []
-    : draft === null
-      ? saved
-      : eligible
-          .filter((topic) => draft.includes(topic.id))
-          .map((topic) => topic.id);
+  const selected = unsupported ? [] : (draft ?? saved);
+  const chosenScope = manual ? selected : null;
+  const savedScope = savedManual ? saved : null;
+  const scopeLabel = manual
+    ? count(selected.length, "тема", "темы", "тем")
+    : "все открытые темы";
   const connected = !!tool?.connected;
   const ready =
     provider.assistant && (connected || (tool?.installed && prefs?.enabled));
-  const restart =
-    provider.id === "cursor"
-      ? "Перезапустите Cursor, чтобы применить изменения."
-      : "Откройте новую сессию в терминале, чтобы применить изменения.";
-
-  const persist = (enabled: boolean, allowed: string[]) => {
+  const persist = (enabled: boolean, allowed: string[] | null) => {
     const next: AiConnection = {
       id: provider.settingsId,
       name: provider.name,
@@ -169,7 +166,8 @@ function ProviderCard({
       color: "",
       ...prefs,
       enabled,
-      allowed_topics: allowed,
+      allow_all_public: allowed === null,
+      allowed_topics: allowed ?? [],
     };
     return save({
       ...settings,
@@ -179,7 +177,7 @@ function ProviderCard({
     });
   };
 
-  const apply = (enable: boolean, allowed: string[]) =>
+  const apply = (enable: boolean, allowed: string[] | null) =>
     run(provider.id, async () => {
       // Persist the matching chat scopes before editing the external client's access.
       if (!(await persist(enable, allowed))) return;
@@ -196,25 +194,29 @@ function ProviderCard({
         throw error;
       }
       setDraft(null);
+      setManualDraft(null);
       setExpanded(false);
       if (provider.assistant) onAssistantChange(provider.assistant, enable);
-      report((enable ? "Доступ настроен. " : "Помощник отключён. ") + restart);
+      report(enable ? "Доступ настроен." : "Помощник отключён.");
       await refreshDiscovery();
     });
 
   const editScope = () => {
-    if (connected) return apply(true, selected);
+    if (connected) return apply(true, chosenScope);
     return run(provider.id, async () => {
-      if (await persist(prefs?.enabled ?? false, selected)) {
+      if (await persist(prefs?.enabled ?? false, chosenScope)) {
         setExpanded(false);
         setDraft(null);
+        setManualDraft(null);
       }
     });
   };
   const dirty =
-    draft !== null &&
-    (selected.length !== saved.length ||
-      selected.some((id) => !saved.includes(id)));
+    manual !== savedManual ||
+    (manual &&
+      draft !== null &&
+      (selected.length !== saved.length ||
+        selected.some((id) => !saved.includes(id))));
   const possible = tool?.can_auto_connect || connected;
   return (
     <article className="links-card links-provider" data-brand={provider.id}>
@@ -233,11 +235,13 @@ function ProviderCard({
         {possible ? (
           <button
             className={"links-action" + (connected ? " secondary" : "")}
-            disabled={disabled || (!connected && !selected.length)}
+            disabled={disabled || (!connected && manual && !selected.length)}
             aria-label={
               (connected ? "Отключить " : "Подключить ") + provider.name
             }
-            onClick={() => apply(!connected, connected ? saved : selected)}
+            onClick={() =>
+              apply(!connected, connected ? savedScope : chosenScope)
+            }
           >
             {pending && <LoaderCircle size={13} className="links-spin" />}
             {connected ? "Отключить" : "Подключить"}
@@ -254,18 +258,15 @@ function ProviderCard({
           className="links-scope-pill"
           aria-expanded={expanded}
           aria-controls={region}
-          aria-label={
-            provider.name +
-            ". Доступ: " +
-            count(selected.length, "тема", "темы", "тем")
-          }
+          aria-label={provider.name + ". Доступ: " + scopeLabel}
           onClick={() => {
             setExpanded(!expanded);
             setDraft(null);
+            setManualDraft(null);
           }}
           disabled={disabled}
         >
-          Доступ: {count(selected.length, "тема", "темы", "тем")}
+          Доступ: {scopeLabel}
           <ChevronDown size={12} />
         </button>
       </div>
@@ -276,38 +277,46 @@ function ProviderCard({
       )}
       {expanded && !unsupported && (
         <div className="links-scopes" id={region}>
-          <p>
-            {connected
-              ? "Темы для этого помощника"
-              : "Какие темы открыть при подключении"}
-          </p>
-          {eligible.map((topic) => (
-            <div className="links-scope-row" key={topic.id}>
-              <span>{topic.title}</span>
-              <Toggle
-                label={provider.name + " · " + topic.title}
-                disabled={disabled}
-                checked={selected.includes(topic.id)}
-                onChange={() =>
-                  setDraft(
-                    selected.includes(topic.id)
-                      ? selected.filter((id) => id !== topic.id)
-                      : [...selected, topic.id],
-                  )
-                }
-              />
-            </div>
-          ))}
+          <div className="links-scope-row">
+            <span>Выбрать темы вручную</span>
+            <Toggle
+              label={"Выбрать темы вручную · " + provider.name}
+              checked={manual}
+              disabled={disabled}
+              onChange={() => setManualDraft(!manual)}
+            />
+          </div>
+          {!manual && (
+            <p>Помощнику доступны все открытые темы, включая новые.</p>
+          )}
+          {manual &&
+            eligible.map((topic) => (
+              <div className="links-scope-row" key={topic.id}>
+                <span>{topic.title}</span>
+                <Toggle
+                  label={provider.name + " · " + topic.title}
+                  disabled={disabled}
+                  checked={selected.includes(topic.id)}
+                  onChange={() =>
+                    setDraft(
+                      selected.includes(topic.id)
+                        ? selected.filter((id) => id !== topic.id)
+                        : [...selected, topic.id],
+                    )
+                  }
+                />
+              </div>
+            ))}
           {!eligible.length && (
             <small>Добавьте тему с доступом для нейросетей.</small>
           )}
-          {!!eligible.length && !selected.length && (
+          {manual && !!eligible.length && !selected.length && (
             <small>Для подключения нужна хотя бы одна тема.</small>
           )}
           {(dirty || (connected && provider.assistant && !prefs?.enabled)) && (
             <button
               className="links-action secondary"
-              disabled={disabled || (connected && !selected.length)}
+              disabled={disabled || (connected && manual && !selected.length)}
               onClick={editScope}
             >
               Сохранить доступ
@@ -614,6 +623,7 @@ export function Connections({
                 </p>
               </div>
             </div>
+            {linked.stage && <RaccoonProgress repoStage={linked.stage} />}
             {linked.repos.map((repo) => (
               <div className="repo-card-row" key={repo.id}>
                 <div>
@@ -645,7 +655,10 @@ export function Connections({
                 disabled={disabled}
                 onClick={() => openGithub("connect")}
               >
-                Подключить репозиторий
+                {linked.repos.length > 0 && <Plus size={15} />}
+                {linked.repos.length
+                  ? "Подключить ещё репозиторий"
+                  : "Подключить репозиторий"}
               </button>
               {linked.repos.length > 0 && (
                 <button

@@ -13,6 +13,7 @@ import { APP_NAME } from "../config/brand";
 import { githubSlug } from "../lib/githubAddress";
 import type { GithubDiscovery, LinkedRepo } from "../lib/model";
 import type { LinkedRepoController } from "../lib/useLinkedRepos";
+import { RaccoonProgress } from "./RaccoonProgress";
 import { BrandIcon } from "./BrandIcons";
 import { Modal, when } from "./shared";
 import "./github-repo.css";
@@ -103,6 +104,7 @@ export function GitHubRepoModal({
   return (
     <Modal title="GitHub репозиторий" close={close}>
       <div className="repo-dialog">
+        {linked.stage && <RaccoonProgress repoStage={linked.stage} />}
         {mode === "connect" ? (
           <>
             <div className="repo-lead">
@@ -235,7 +237,9 @@ export function GitHubRepoModal({
                   )}
                   {pending === "connect"
                     ? "Подключаем…"
-                    : "Подключить репозиторий"}
+                    : repos.length
+                      ? "Подключить ещё репозиторий"
+                      : "Подключить репозиторий"}
                 </button>
                 {repos.length > 0 && (
                   <button
@@ -333,7 +337,10 @@ export function GitHubRepoModal({
               disabled={!!pending}
               onClick={() => switchMode("connect")}
             >
-              <Plus size={15} /> Подключить репозиторий
+              <Plus size={15} />{" "}
+              {repos.length
+                ? "Подключить ещё репозиторий"
+                : "Подключить репозиторий"}
             </button>
           </>
         )}

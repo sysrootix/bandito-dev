@@ -27,9 +27,9 @@ import { APP_NAME } from "./config/brand";
 import { backend, isDesktop } from "./lib/backend";
 import { listenForInterfaceSounds, playSound } from "./lib/sound";
 import { AccountButton, AuthScreen } from "./components/AuthScreen";
-import { BrandIcon } from "./components/BrandIcons";
 import { Guide, showWelcome } from "./components/Guide";
 import type {
+  AiConnection,
   ChatProvider,
   MemoryAnswer,
   CloudSessionStatus,
@@ -59,7 +59,9 @@ import { useLinkedRepos } from "./lib/useLinkedRepos";
 import { Connections } from "./components/Connections";
 import { Protection } from "./components/Protection";
 import { Search } from "./components/Search";
-import { SelectDropdown } from "./components/SelectDropdown";
+import { AssistantPicker } from "./components/AssistantPicker";
+import { canReadTopic } from "./lib/model";
+import { useVaultBackup } from "./lib/useVaultBackup";
 import { UsageDock, useDockSnapshot } from "./components/UsageDock";
 import { UsageView } from "./components/UsageView";
 import { SettingsModal } from "./components/SettingsModal";
@@ -243,6 +245,7 @@ function Workspace({
       setLoadError("");
     }
   }, []);
+  useVaultBackup(snapshot?.topics, reload);
   const linked = useLinkedRepos(reload);
   const openGithub = (mode: "connect" | "manage") => {
     linked.clearError();
@@ -422,13 +425,9 @@ function Workspace({
       settingsId,
       available: id === "local" || !!(tool?.installed || tool?.connected),
       connected: !!tool?.connected || !!(tool?.installed && scopes?.enabled),
+      connection: scopes,
       allowedTopics: topics
-        .filter((t) =>
-          scopes
-            ? scopes.allowed_topics.includes(t.id) &&
-              (scopes.enabled || !t.private_by_default)
-            : !t.private_by_default && (id === "local" || t.id === "today"),
-        )
+        .filter((t) => canReadTopic(scopes, t))
         .map((t) => t.id)
         .sort(),
     };
@@ -441,54 +440,56 @@ function Workspace({
     if (connected) setProviderId(id);
     else if (provider.id === id) setProviderId("");
   };
+  function updateAssistant(patch: Partial<AiConnection>) {
+    return act(async () => {
+      const { settings, topics } = await backend.snapshot();
+      const entry = settings.ai_connections.find(
+        (ai) => ai.id === provider.settingsId,
+      );
+      const updated: AiConnection = {
+        name: provider.name,
+        icon: "",
+        color: "",
+        description: "",
+        enabled: false,
+        allow_all_public: entry ? !!entry.allow_all_public : true,
+        allowed_topics: [],
+        ...entry,
+        id: provider.settingsId,
+        ...patch,
+      };
+      // Enabling chat must not promote a disabled connection's historical private grants.
+      if (patch.enabled && entry && !entry.enabled && !entry.allow_all_public) {
+        updated.allowed_topics = topics
+          .filter((topic) => canReadTopic(entry, topic))
+          .map((topic) => topic.id);
+      }
+      await backend.saveSettings({
+        ...settings,
+        ai_connections: entry
+          ? settings.ai_connections.map((ai) =>
+              ai.id === entry.id ? updated : ai,
+            )
+          : [...settings.ai_connections, updated],
+      });
+    });
+  }
   async function askMemory(
     question: string,
     topicId?: string,
   ): Promise<MemoryAnswer> {
-    // Older installations granted terminal access independently of the chat setting.
-    // Activate chat on the user's first question, retaining the existing topic grant.
-    const chat = snapshot?.settings.ai_connections.find(
-      (ai) => ai.id === provider.settingsId,
-    );
-    if (provider.id !== "local" && !chat?.enabled) {
-      const saved = await act(async () => {
-        const { settings, topics } = await backend.snapshot();
-        const entry = settings.ai_connections.find(
-          (ai) => ai.id === provider.settingsId,
-        );
-        if (entry?.enabled) return;
-        const allowed = topics
-          .filter(
-            (t) =>
-              !t.private_by_default &&
-              (entry ? entry.allowed_topics.includes(t.id) : t.id === "today"),
-          )
-          .map((t) => t.id);
-        const updated = {
-          name: provider.name,
-          icon: "",
-          color: "",
-          description: "",
-          ...entry,
-          id: provider.settingsId,
-          enabled: true,
-          allowed_topics: allowed,
-        };
-        await backend.saveSettings({
-          ...settings,
-          ai_connections: entry
-            ? settings.ai_connections.map((ai) =>
-                ai.id === entry.id ? updated : ai,
-              )
-            : [...settings.ai_connections, updated],
-        });
-      });
-      if (!saved)
+    if (provider.id !== "local" && !provider.connection?.enabled) {
+      if (!(await updateAssistant({ enabled: true })))
         throw new Error(
           "Не удалось включить помощника. Проверьте его доступ в разделе «Связи».",
         );
     }
-    return backend.askAiMemory({ provider: provider.id, question, topicId });
+    return backend.askAiMemory({
+      provider: provider.id,
+      question,
+      topicId,
+      displayName: session.display_name,
+    });
   }
   const active = sections.find((s) => s.id === view)!;
   useEffect(() => {
@@ -699,17 +700,12 @@ function Workspace({
             <strong>{active.title}</strong>
           </div>
           {view === "memory" && (
-            <SelectDropdown
-              label="Выбрать помощника"
-              className="ai-select"
-              value={provider.id}
-              onChange={setProviderId}
-              options={providers.map((p) => ({
-                value: p.id,
-                label: p.name,
-                icon: <BrandIcon id={p.id} size={16} />,
-                disabled: !p.available,
-              }))}
+            <AssistantPicker
+              providers={providers}
+              provider={provider}
+              choose={setProviderId}
+              save={updateAssistant}
+              busy={busy || !snapshot}
             />
           )}
         </header>
@@ -722,7 +718,13 @@ function Workspace({
           />
         )}
         {view === "passwords" && (
-          <Suspense fallback={<div className="page" role="status">Открываем пароли…</div>}>
+          <Suspense
+            fallback={
+              <div className="page" role="status">
+                Открываем пароли…
+              </div>
+            }
+          >
             <PasswordsView covered={settingsOpen || search || guide} />
           </Suspense>
         )}
