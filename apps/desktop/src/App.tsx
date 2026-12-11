@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -12,6 +14,7 @@ import {
   ChevronRight,
   Command,
   Compass,
+  KeyRound,
   Layers3,
   Menu,
   PanelLeft,
@@ -62,6 +65,7 @@ import { UsageView } from "./components/UsageView";
 import { SettingsModal } from "./components/SettingsModal";
 import { TopicView } from "./components/TopicView";
 import { errorMessage, IconButton, Mark } from "./components/shared";
+const PasswordsView = lazy(() => import("./components/PasswordsView"));
 export default function App() {
   useEffect(listenForInterfaceSounds, []);
   const [newAccount, setNewAccount] = useState(false);
@@ -520,7 +524,8 @@ function Workspace({
       className={
         "shell" +
         (isDesktop ? " native" : "") +
-        (sidebarCollapsed ? " sidebar-collapsed" : "")
+        (sidebarCollapsed ? " sidebar-collapsed" : "") +
+        (view === "passwords" ? " passwords-shell" : "")
       }
     >
       {isDesktop && <div className="mac-title" data-tauri-drag-region />}
@@ -713,9 +718,15 @@ function Workspace({
             initialAgent={initialUsageAgent}
             onAgentChange={setInitialUsageAgent}
             dockAgents={dock.agents}
+            onQuotaSnapshot={dock.receive}
           />
         )}
-        {!snapshot && view !== "usage" && (
+        {view === "passwords" && (
+          <Suspense fallback={<div className="page" role="status">Открываем пароли…</div>}>
+            <PasswordsView covered={settingsOpen || search || guide} />
+          </Suspense>
+        )}
+        {!snapshot && view !== "usage" && view !== "passwords" && (
           <div className="page">
             <h2>{loadError || "Открываем память…"}</h2>
             {loadError && (

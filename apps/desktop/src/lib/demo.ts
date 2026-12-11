@@ -717,6 +717,44 @@ export function demoCalendarEvents({
     .filter((event) => event.date >= startDate && event.date <= endDate);
 }
 
+export function demoImportAppleNotes(vault: VaultSnapshot) {
+  let parent: Topic | undefined;
+  for (const title of ["Заметки Apple", "iCloud", "Поездки"]) {
+    const parentId: string | undefined = parent?.id;
+    parent =
+      vault.topics.find(
+        (t) =>
+          t.title === title &&
+          t.group === "Заметки Apple" &&
+          t.parent_id === parentId,
+      ) ??
+      demoCreateTopic(vault, title, "Заметки Apple", "folder", false, parentId);
+  }
+  const folder = parent!;
+  const id = "demo-apple-trip";
+  const duplicate = folder.notes.some((n) => n.id === id);
+  if (!duplicate) {
+    const now = new Date().toISOString();
+    folder.notes.push({
+      id,
+      topic_id: folder.id,
+      title: "Взять в дорогу",
+      body: "- Билеты\n- Наушники",
+      source: "Заметки Apple",
+      created_at: now,
+      updated_at: now,
+    });
+    folder.unread++;
+    folder.updated_at = now;
+  }
+  return {
+    importedNotes: duplicate ? 0 : 1,
+    foldersCount: 1,
+    skippedDuplicates: duplicate ? 1 : 0,
+    skippedLocked: 0,
+  };
+}
+
 export function demoImportFolder(target: Topic): Promise<FolderImportResult> {
   return new Promise((resolve, reject) => {
     const picker = document.createElement("input");

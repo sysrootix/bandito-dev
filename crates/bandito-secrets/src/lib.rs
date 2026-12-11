@@ -37,9 +37,18 @@ pub struct RedactedCommandOutput {
 struct Entry {
     #[serde(flatten)]
     meta: SecretMeta,
+    #[serde(flatten)]
+    sealed: Sealed,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Sealed {
     nonce_b64: String,
     ciphertext_b64: String,
 }
+
+mod credentials;
+pub use credentials::{PasswordDetails, PasswordSummary, SavePasswordInput};
 
 const DATABASE: &str = "secrets.enc.json";
 
@@ -76,7 +85,8 @@ fn master_key(dir: &Path) -> Result<[u8; 32]> {
         Ok(meta) => ensure!(meta.is_file(), "master.key must be a regular file"),
         Err(e) if e.kind() == ErrorKind::NotFound => {
             ensure!(
-                !dir.join(DATABASE).try_exists()?,
+                !dir.join(DATABASE).try_exists()?
+                    && !dir.join(credentials::DATABASE).try_exists()?,
                 "missing key for existing secrets"
             );
             let mut key = [0; 32];
@@ -105,6 +115,13 @@ impl SecretVault {
         builder.mode(0o700);
         builder.create(&dir)?;
         let dir = fs::canonicalize(dir)?;
+        for name in [".secrets.lock", DATABASE, credentials::DATABASE] {
+            match fs::symlink_metadata(dir.join(name)) {
+                Ok(m) => ensure!(m.is_file(), "unexpected secret storage file"),
+                Err(e) if e.kind() == ErrorKind::NotFound => (),
+                Err(e) => return Err(e.into()),
+            }
+        }
         let _lock = writer_lock(&dir)?;
         let key = Sha256::new()
             .chain_update(b"bandito/secrets/chacha20poly1305/v1")
@@ -114,6 +131,22 @@ impl SecretVault {
             dir,
             cipher: ChaCha20Poly1305::new(&key),
         })
+    }
+
+    /// Both desktop and MCP must use the store belonging to the selected memory vault.
+    pub fn for_vault(root: &Path) -> Result<Self> {
+        let metadata = root.join(".bandito");
+        ensure!(
+            fs::symlink_metadata(&metadata)?.is_dir(),
+            "invalid vault metadata"
+        );
+        let path = metadata.join("secrets");
+        match fs::symlink_metadata(&path) {
+            Ok(m) => ensure!(m.is_dir(), "invalid secrets directory"),
+            Err(e) if e.kind() == ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+        }
+        Self::open(path)
     }
 
     pub fn dir(&self) -> &Path {
@@ -148,44 +181,49 @@ impl SecretVault {
                 .as_millis()
                 .to_string(),
         };
-        let mut nonce = [0; 12];
-        OsRng.try_fill_bytes(&mut nonce)?;
-        let ciphertext = self
-            .cipher
-            .encrypt(
-                (&nonce).into(),
-                Payload {
-                    msg: value.as_bytes(),
-                    aad: &serde_json::to_vec(&meta)?,
-                },
-            )
-            .map_err(|_| anyhow!("secret encryption failed"))?;
-        let entry = Entry {
-            meta,
-            nonce_b64: STANDARD.encode(nonce),
-            ciphertext_b64: STANDARD.encode(ciphertext),
-        };
+        let entry = self.encrypt(meta, value.as_bytes())?;
         entries.retain(|e| e.meta.name != name);
         entries.push(entry);
         self.save(&entries)
     }
 
+    fn encrypt(&self, meta: SecretMeta, bytes: &[u8]) -> Result<Entry> {
+        let sealed = self.seal(bytes, &serde_json::to_vec(&meta)?)?;
+        Ok(Entry { meta, sealed })
+    }
+
+    fn seal(&self, bytes: &[u8], aad: &[u8]) -> Result<Sealed> {
+        let mut nonce = [0; 12];
+        OsRng.try_fill_bytes(&mut nonce)?;
+        let ciphertext = self
+            .cipher
+            .encrypt((&nonce).into(), Payload { msg: bytes, aad })
+            .map_err(|_| anyhow!("secret encryption failed"))?;
+        Ok(Sealed {
+            nonce_b64: STANDARD.encode(nonce),
+            ciphertext_b64: STANDARD.encode(ciphertext),
+        })
+    }
+
     fn decrypt(&self, entry: &Entry) -> Result<String> {
+        let bytes = self.unseal(&entry.sealed, &serde_json::to_vec(&entry.meta)?)?;
+        Ok(String::from_utf8(bytes)?)
+    }
+
+    fn unseal(&self, sealed: &Sealed, aad: &[u8]) -> Result<Vec<u8>> {
         let nonce: [u8; 12] = STANDARD
-            .decode(&entry.nonce_b64)?
+            .decode(&sealed.nonce_b64)?
             .try_into()
             .map_err(|_| anyhow!("invalid nonce length"))?;
-        let bytes = self
-            .cipher
+        self.cipher
             .decrypt(
                 Nonce::from_slice(&nonce),
                 Payload {
-                    msg: &STANDARD.decode(&entry.ciphertext_b64)?,
-                    aad: &serde_json::to_vec(&entry.meta)?,
+                    msg: &STANDARD.decode(&sealed.ciphertext_b64)?,
+                    aad,
                 },
             )
-            .map_err(|_| anyhow!("secret authentication failed"))?;
-        Ok(String::from_utf8(bytes)?)
+            .map_err(|_| anyhow!("secret authentication failed"))
     }
 
     pub fn get(&self, name: &str) -> Result<Option<String>> {

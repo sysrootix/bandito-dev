@@ -3,6 +3,7 @@ import { Search as Glass, FileText, ArrowUpRight } from "lucide-react";
 import { backend } from "../lib/backend";
 import type { SearchHit, Topic } from "../lib/model";
 import { errorMessage, Modal, TopicIcon } from "./shared";
+import { plainSnippet } from "./MarkdownView";
 
 export function Search({
   topics,
@@ -47,7 +48,7 @@ export function Search({
           topic_title: t.title,
           note_id: n.id,
           title: n.title,
-          snippet: n.body.slice(0, 100),
+          snippet: plainSnippet(n.body, 110),
         })),
       );
   const pick = (id: string, note?: string) => {
@@ -100,7 +101,7 @@ export function Search({
             <span>
               {h.title}
               <small>
-                {h.topic_title} · {h.snippet}
+                {h.topic_title} · {plainSnippet(h.snippet, 110)}
               </small>
             </span>
             <ArrowUpRight size={15} />

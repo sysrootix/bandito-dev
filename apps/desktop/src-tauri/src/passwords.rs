@@ -1,0 +1,371 @@
+use super::{authenticate, with_services, Result, Services, Shared};
+use bandito_secrets::{PasswordDetails, PasswordSummary, SavePasswordInput, SecretVault};
+use serde::Serialize;
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+};
+use tauri::State;
+use tauri_plugin_clipboard_manager::ClipboardExt;
+
+mod import;
+
+fn authorize(s: &Services, verify: fn() -> Result<()>) -> Result<()> {
+    if s.vault
+        .load_settings()
+        .map_err(|_| "Не удалось прочитать настройки Touch ID.")?
+        .touch_id_secrets
+    {
+        verify()?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(super) async fn list_passwords(state: State<'_, Shared>) -> Result<Vec<PasswordSummary>> {
+    with_services(state, |s| {
+        s.secrets()?
+            .list_passwords()
+            .map_err(|_| "Не удалось прочитать список паролей.".into())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn save_password(
+    state: State<'_, Shared>,
+    input: SavePasswordInput,
+) -> Result<PasswordSummary> {
+    with_services(state, move |s| {
+        authorize(s, authenticate)?;
+        s.secrets()?
+            .save_password(input)
+            .map_err(|_| "Не удалось сохранить запись. Проверьте название, сайт и пароль.".into())
+    })
+    .await
+}
+
+fn reveal(s: &Services, id: &str, verify: fn() -> Result<()>) -> Result<PasswordDetails> {
+    authorize(s, verify)?;
+    s.secrets()?
+        .reveal_password(id)
+        .map_err(|_| "Не удалось открыть запись.".into())
+}
+
+#[tauri::command]
+pub(super) async fn reveal_password(
+    state: State<'_, Shared>,
+    id: String,
+) -> Result<PasswordDetails> {
+    with_services(state, move |s| reveal(s, &id, authenticate)).await
+}
+
+#[tauri::command]
+pub(super) async fn copy_password(
+    app: tauri::AppHandle,
+    state: State<'_, Shared>,
+    id: String,
+) -> Result<()> {
+    with_services(state, move |s| {
+        app.clipboard()
+            .write_text(reveal(s, &id, authenticate)?.password)
+            .map_err(|_| "Не удалось скопировать пароль.".into())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn delete_password(state: State<'_, Shared>, id: String) -> Result<()> {
+    with_services(state, move |s| {
+        authorize(s, authenticate)?;
+        s.secrets()?
+            .delete_password(&id)
+            .map_err(|_| "Не удалось удалить запись.".into())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn set_password_agent_access(
+    state: State<'_, Shared>,
+    id: String,
+    allow_agents: bool,
+) -> Result<()> {
+    with_services(state, move |s| {
+        if allow_agents {
+            authorize(s, authenticate)?;
+        }
+        s.secrets()?
+            .set_password_agent_access(&id, allow_agents)
+            .map_err(|_| "Не удалось изменить доступ.".into())
+    })
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ImportReport {
+    format_detected: &'static str,
+    imported_count: usize,
+    skipped_duplicates: usize,
+    failed_rows: usize,
+}
+
+fn read_export(path: &Path, hint: &str) -> Result<import::Parsed> {
+    const LIMIT: u64 = 64 * 1024 * 1024;
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options
+        .open(path)
+        .map_err(|_| "Не удалось открыть файл экспорта.")?;
+    let metadata = file.metadata().map_err(|_| "Не удалось проверить файл.")?;
+    if !metadata.is_file() || metadata.len() > LIMIT {
+        return Err("Выберите файл размером до 64 МБ.".into());
+    }
+    let mut text = String::new();
+    file.take(LIMIT + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| "Выберите экспорт CSV или JSON в кодировке UTF-8.")?;
+    if text.len() as u64 > LIMIT {
+        return Err("Файл превышает 64 МБ.".into());
+    }
+    import::parse(&text, hint)
+}
+
+fn import_parsed(
+    store: &SecretVault,
+    parsed: import::Parsed,
+    preview: bool,
+) -> Result<ImportReport> {
+    let (imported_count, skipped_duplicates) = store
+        .import_passwords(parsed.inputs, preview)
+        .map_err(|_| "Не удалось обработать записи в сейфе.")?;
+    Ok(ImportReport {
+        format_detected: parsed.format,
+        imported_count,
+        skipped_duplicates,
+        failed_rows: parsed.failed,
+    })
+}
+
+#[tauri::command]
+pub(super) async fn preview_password_import(
+    state: State<'_, Shared>,
+    path: String,
+) -> Result<ImportReport> {
+    process_export(state, path.into(), String::new(), true).await
+}
+
+#[tauri::command]
+pub(super) async fn pick_and_import_passwords(
+    state: State<'_, Shared>,
+    source_hint: String,
+) -> Result<Option<ImportReport>> {
+    let file = rfd::AsyncFileDialog::new()
+        .set_title("Импортировать пароли")
+        .add_filter("CSV / JSON", &["csv", "json"])
+        .pick_file()
+        .await;
+    let Some(file) = file else { return Ok(None) };
+    process_export(state, file.path().to_owned(), source_hint, false)
+        .await
+        .map(Some)
+}
+
+async fn process_export(
+    state: State<'_, Shared>,
+    path: PathBuf,
+    hint: String,
+    preview: bool,
+) -> Result<ImportReport> {
+    let parsed = tauri::async_runtime::spawn_blocking(move || read_export(&path, &hint))
+        .await
+        .map_err(|_| "Не удалось обработать файл экспорта.")??;
+    with_services(state, move |s| {
+        if !preview {
+            authorize(s, authenticate)?;
+        }
+        import_parsed(&s.secrets()?, parsed, preview)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn open_apple_passwords_app() -> Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        tauri::async_runtime::spawn_blocking(|| {
+            use std::process::{Command, Stdio};
+            let open = |args: &[&str]| {
+                Command::new("/usr/bin/open")
+                    .args(args)
+                    .stderr(Stdio::null())
+                    .status()
+                    .is_ok_and(|status| status.success())
+            };
+            if open(&["-a", "Passwords"])
+                || open(&["x-apple.systempreferences:com.apple.Passwords"])
+            {
+                Ok(())
+            } else {
+                Err("Не удалось открыть «Пароли» Apple.".into())
+            }
+        })
+        .await
+        .map_err(|_| "Не удалось открыть «Пароли» Apple.")?
+    }
+    #[cfg(not(target_os = "macos"))]
+    Err("Приложение «Пароли» Apple доступно на macOS.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reveal_checks_current_settings_before_opening_private_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = bandito_core::Vault::open(dir.path()).unwrap();
+        let s = Services {
+            vault,
+            sync: bandito_sync::SyncEngine::new(dir.path()),
+        };
+        let input = serde_json::from_value(
+            json!({"title":"Fixture","category":"api","password":"example"}),
+        )
+        .unwrap();
+        let id = s.secrets().unwrap().save_password(input).unwrap().id;
+        let mut settings = s.vault.load_settings().unwrap();
+        settings.touch_id_secrets = true;
+        s.vault.save_settings(&settings).unwrap();
+        assert_eq!(
+            reveal(&s, &id, || Err("denied".into())).err().unwrap(),
+            "denied"
+        );
+        assert_eq!(reveal(&s, &id, || Ok(())).unwrap().password, "example");
+        settings.touch_id_secrets = false;
+        s.vault.save_settings(&settings).unwrap();
+        assert_eq!(
+            reveal(&s, &id, || panic!("unexpected prompt"))
+                .unwrap()
+                .password,
+            "example"
+        );
+    }
+
+    #[test]
+    fn generic_items_can_use_login_as_a_username() {
+        let parsed = import::parse(
+            r#"{"items":[{"title":"Demo","login":"user","password":"fixture"}]}"#,
+            "",
+        )
+        .unwrap();
+        assert_eq!(parsed.format, "JSON");
+        assert_eq!(parsed.inputs[0].username, "user");
+    }
+
+    #[test]
+    fn supported_csv_exports_preserve_quoted_passwords_and_multiline_notes() {
+        for (headers, row, format) in [
+            ("Title,URL,Username,Password,Notes,OTPAuth", "Site,https://example.invalid,login,{pw},{notes},otp-fixture", "Apple Passwords CSV"),
+            ("folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp", ",0,login,Site,{notes},,0,https://example.invalid,login,{pw},otp-fixture", "Bitwarden CSV"),
+            ("Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes", "Site,https://example.invalid,login,{pw},,false,false,,{notes}", "1Password CSV"),
+            ("Title,Website,Username,Password,Notes", "Site,https://example.invalid,login,{pw},{notes}", "1Password CSV"),
+            ("name,url,username,password,note", "Site,https://example.invalid,login,{pw},{notes}", "Chrome / Edge / Brave CSV"),
+            ("url,username,password,httpRealm,formActionOrigin,guid,timeCreated,timeLastUsed,timePasswordChanged", "https://example.invalid,login,{pw},,,,,,", "Firefox CSV"),
+            ("Service;URI;Login;Pass;Comment", "Site;https://example.invalid;login;{pw};{notes}", "CSV"),
+        ] {
+            let row = row.replace("{pw}", "\"x,\"\"y\"\" \"").replace("{notes}", "\"a, b\nline 2\"");
+            let export = format!("\u{feff}{headers}\r\n{row}\r\n");
+            let parsed = import::parse(&export, "").unwrap();
+            assert_eq!(parsed.format, format);
+            assert_eq!((parsed.failed,parsed.inputs.len()),(0,1));
+            let imported = &parsed.inputs[0];
+            assert_eq!(imported.service_url, "https://example.invalid");
+            assert_eq!(imported.username, "login");
+            assert_eq!(imported.password, "x,\"y\" ");
+            assert!(!imported.allow_agents);
+            if format != "Firefox CSV" { assert!(imported.notes.starts_with("a, b\nline 2")); }
+            if row.ends_with("otp-fixture") { assert!(imported.notes.ends_with("OTP: otp-fixture")); }
+        }
+    }
+
+    #[test]
+    fn bitwarden_json_skips_other_item_types_and_counts_bad_logins() {
+        let export = json!({"encrypted":false,"items":[
+            {"type":1,"name":"One","notes":"first,\nsecond","login":{
+                "uris":[{"uri":"https://one.invalid"},{"uri":"https://two.invalid"}],
+                "username":"sample","password":" p,\"q\" ","totp":"sample-code"}},
+            {"type":2,"name":"Non-login"}, {"type":1,"login":{}}
+        ]});
+        let parsed = import::parse(&export.to_string(), "").unwrap();
+        assert_eq!(parsed.format, "Bitwarden JSON");
+        assert_eq!((parsed.failed, parsed.inputs.len()), (1, 1));
+        let first = &parsed.inputs[0];
+        assert_eq!(
+            (
+                &*first.title,
+                &*first.service_url,
+                &*first.username,
+                &*first.password,
+                &*first.notes
+            ),
+            (
+                "One",
+                "https://one.invalid",
+                "sample",
+                " p,\"q\" ",
+                "first,\nsecond\n\nOTP: sample-code"
+            )
+        );
+        assert!(import::parse(r#"{"encrypted":true,"items":[]}"#, "").is_err());
+    }
+
+    #[test]
+    fn import_preview_and_retry_never_share_or_disclose_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SecretVault::open(dir.path().join("storage")).unwrap();
+        let path = dir.path().join("export.json");
+        let entry = json!({"name":"Demo","url":"https://demo.invalid","username":"tester",
+            "password":"private fixture value","notes":"private fixture memo","allowAgents":true});
+        std::fs::write(&path, json!([entry, entry, {}]).to_string()).unwrap();
+        let run =
+            |preview| import_parsed(&store, read_export(&path, "").unwrap(), preview).unwrap();
+        let report = run(true);
+        assert_eq!(
+            serde_json::to_value(report).unwrap(),
+            json!({"formatDetected":"JSON",
+            "importedCount":1,"skippedDuplicates":1,"failedRows":1})
+        );
+        assert!(store.list_passwords().unwrap().is_empty());
+        assert_eq!(run(false).imported_count, 1);
+        assert_eq!(run(false).skipped_duplicates, 2);
+        let summaries = store.list_passwords().unwrap();
+        assert_eq!(summaries.len(), 1);
+        let id = &summaries[0].id;
+        assert!(!summaries[0].allow_agents);
+        assert!(store.list_allowed_passwords().unwrap().is_empty());
+        assert!(store.allowed_password(id).unwrap().is_none());
+        assert!(store.allowed_password("Demo").unwrap().is_none());
+        assert_eq!(
+            store.reveal_password(id).unwrap().password,
+            "private fixture value"
+        );
+        let listing = serde_json::to_string(&summaries).unwrap();
+        let private_data =
+            std::fs::read_to_string(store.dir().join("credentials.enc.json")).unwrap();
+        for secret in ["private fixture value", "private fixture memo"] {
+            assert!(!listing.contains(secret) && !private_data.contains(secret));
+        }
+        store.delete_password(id).unwrap();
+        assert!(store.reveal_password(id).is_err());
+        assert!(store.list_passwords().unwrap().is_empty());
+    }
+}

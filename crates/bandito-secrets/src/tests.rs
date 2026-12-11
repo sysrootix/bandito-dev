@@ -16,9 +16,12 @@ fn encrypted_roundtrip_permissions_and_delete() -> Result<()> {
     assert!(!raw.contains("fictional credential"));
     let second: Vec<Entry> = serde_json::from_str(&raw)?;
     assert_eq!(second.len(), 1);
-    assert_ne!(first[0].nonce_b64, second[0].nonce_b64);
-    assert_eq!(STANDARD.decode(&second[0].nonce_b64)?.len(), 12);
-    assert_ne!(first[0].ciphertext_b64, second[0].ciphertext_b64);
+    assert_ne!(first[0].sealed.nonce_b64, second[0].sealed.nonce_b64);
+    assert_eq!(STANDARD.decode(&second[0].sealed.nonce_b64)?.len(), 12);
+    assert_ne!(
+        first[0].sealed.ciphertext_b64,
+        second[0].sealed.ciphertext_b64
+    );
     #[cfg(unix)]
     for path in [&db, &dir.path().join("master.key")] {
         assert_eq!(fs::metadata(path)?.permissions().mode() & 0o777, 0o600);
@@ -50,7 +53,7 @@ fn metadata_is_visible_but_tampering_fails_authentication() -> Result<()> {
     vault.save(&entries)?;
     assert_eq!(vault.list_meta()?[0].name, "two");
     assert!(vault.get("two").is_err());
-    entries[0].nonce_b64 = STANDARD.encode([0]);
+    entries[0].sealed.nonce_b64 = STANDARD.encode([0]);
     vault.save(&entries)?;
     assert!(vault.get("two").is_err());
     fs::remove_file(dir.path().join("master.key"))?;
@@ -156,5 +159,43 @@ fn child_output_fails_closed_if_a_marker_contains_a_secret() -> Result<()> {
         result.unwrap_err().to_string(),
         "command output could not be safely redacted"
     );
+    Ok(())
+}
+
+#[test]
+fn credential_grants_are_authenticated_and_stale_edits_cannot_restore_access() -> Result<()> {
+    use serde_json::{json, Value};
+    let dir = tempdir()?;
+    let store = SecretVault::open(dir.path())?;
+    let mut input =
+        json!({"title":"Fixture","category":"api","password":"fake-fixture","allowAgents":true});
+    let original = store.save_password(serde_json::from_value(input.clone())?)?;
+    assert!(store.get(&format!("cred:{}", original.id))?.is_none());
+    assert!(store.list_meta()?.is_empty());
+    store.set_password_agent_access(&original.id, false)?;
+    input["id"] = json!(original.id);
+    assert!(store
+        .save_password(serde_json::from_value(input.clone())?)
+        .is_err());
+    input["expectedUpdatedAt"] = json!(original.updated_at);
+    assert!(store
+        .save_password(serde_json::from_value(input.clone())?)
+        .is_err());
+    let fresh = store.list_passwords()?.pop().unwrap();
+    input["expectedUpdatedAt"] = json!(fresh.updated_at);
+    input["allowAgents"] = json!(false);
+    input["password"] = json!("updated-fixture");
+    store.save_password(serde_json::from_value(input)?)?;
+    assert_eq!(
+        store.reveal_password(&original.id)?.password,
+        "updated-fixture"
+    );
+
+    let path = dir.path().join(credentials::DATABASE);
+    let mut db: Value = serde_json::from_reader(File::open(&path)?)?;
+    db[0]["index"]["allowAgents"] = json!(true);
+    fs::write(path, serde_json::to_vec(&db)?)?;
+    assert!(store.list_allowed_passwords().is_err());
+    assert!(store.allowed_password(&original.id).is_err());
     Ok(())
 }

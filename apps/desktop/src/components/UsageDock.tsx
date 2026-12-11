@@ -1,7 +1,15 @@
-import { useEffect, useId, useState, type CSSProperties } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { ArrowRight, Gauge } from "lucide-react";
 import { BrandIcon } from "./BrandIcons";
 import {
+  activeQuotaWindows,
   fetchQuotaDock,
   getQuotaCountdown,
   listenQuotaDock,
@@ -36,8 +44,8 @@ function reading(
       detail: loading || agent?.pending ? "Загрузка статистики…" : "Нет данных",
       reset: "",
     };
-  const quota = agent.quota;
-  if (quota && !(Date.parse(quota.resetsAtIso ?? "") <= now)) {
+  const [quota, additional] = activeQuotaWindows(agent, now);
+  if (quota) {
     const remaining = clamp(quota.remainingPercent);
     return {
       value: remaining,
@@ -45,6 +53,7 @@ function reading(
       label: quota.windowLabel,
       detail: `Осталось ${percent(remaining)}`,
       reset: getQuotaCountdown(quota, now),
+      additional,
     };
   }
   if (plan && plan > 0) {
@@ -69,34 +78,40 @@ function reading(
 export function useDockSnapshot() {
   const [agents, setAgents] = useState<AgentUsageSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  const revision = useRef(0);
+  const receive = useCallback((snapshot: AgentUsageSummary[]) => {
+    revision.current++;
+    setAgents(snapshot);
+    setLoading(false);
+  }, []);
   useEffect(() => {
     let active = true;
     let fetching = false;
-    let revision = 0;
     let unlisten: (() => void) | undefined;
-    let interval: number | undefined;
-    function receive(snapshot: AgentUsageSummary[]) {
-      if (!active) return;
-      revision++;
-      setAgents(snapshot);
-      setLoading(false);
-    }
+    let timer: number | undefined;
     async function refresh() {
       if (fetching || !active) return;
-      const before = revision;
+      const before = revision.current;
       fetching = true;
       try {
         const snapshot = await fetchQuotaDock();
-        if (before === revision) receive(snapshot);
+        if (active && before === revision.current) receive(snapshot);
       } catch {
         if (active) setLoading(false);
       } finally {
         fetching = false;
       }
     }
+    async function poll() {
+      await refresh();
+      // Start the next poll after the backend has filled its 90-second cache.
+      if (active) timer = window.setTimeout(poll, 90_000);
+    }
     async function start() {
       try {
-        unlisten = await listenQuotaDock(receive);
+        unlisten = await listenQuotaDock((snapshot) => {
+          if (active) receive(snapshot);
+        });
       } catch {
         // Polling also works if native event delivery is unavailable.
       }
@@ -104,19 +119,18 @@ export function useDockSnapshot() {
         unlisten?.();
         return;
       }
-      void refresh();
+      void poll();
       window.addEventListener("focus", refresh);
-      interval = window.setInterval(refresh, 60_000);
     }
     void start();
     return () => {
       active = false;
       unlisten?.();
-      window.clearInterval(interval);
+      window.clearTimeout(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, []);
-  return { agents, loading };
+  }, [receive]);
+  return { agents, loading, receive };
 }
 
 export function UsageDock({
@@ -248,6 +262,12 @@ export function UsageDock({
                   <div className="usage-dock-detail">{row.detail}</div>
                   {row.reset && (
                     <div className="usage-dock-reset">{row.reset}</div>
+                  )}
+                  {row.additional && (
+                    <div className="usage-dock-reset">
+                      {row.additional.windowLabel} · осталось{" "}
+                      {percent(row.additional.remainingPercent)}
+                    </div>
                   )}
                 </div>
                 <button

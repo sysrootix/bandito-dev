@@ -266,6 +266,13 @@ export interface CalendarEventItem {
   allDay: boolean;
 }
 
+export interface AppleNotesImportReport {
+  foldersCount: number;
+  importedNotes: number;
+  skippedDuplicates: number;
+  skippedLocked: number;
+}
+
 export interface FolderImportResult {
   cancelled: boolean;
   folderPath?: string;

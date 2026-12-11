@@ -1,4 +1,5 @@
 mod ai;
+mod apple_notes;
 mod calendar;
 mod cloud;
 mod discovery;
@@ -8,6 +9,7 @@ mod github_repo;
 mod google_oauth;
 mod harvest;
 mod mail;
+mod passwords;
 mod speech;
 mod usage;
 
@@ -35,8 +37,7 @@ impl Services {
     fn secrets(&self) -> Result<SecretVault> {
         let root = self.vault.root();
         bandito_core::prepare_metadata(root)
-            .and_then(|()| cloud::storage::safe_path(root, Path::new(".bandito/secrets")))
-            .and_then(SecretVault::open)
+            .and_then(|()| SecretVault::for_vault(root))
             .map_err(|_| "Не удалось открыть секреты. Проверьте доступ к папке и ключу.".into())
     }
 }
@@ -439,6 +440,7 @@ pub fn run() {
         sync: SyncEngine::new(&root),
     };
     tauri::Builder::default()
+        .plugin(tauri_plugin_clipboard_manager::init())
         .manage(Arc::new(Mutex::new(services)))
         .setup(|app| {
             usage::setup(app);
@@ -489,6 +491,7 @@ pub fn run() {
             github_repo::connect_github_repo,
             github_repo::sync_linked_repo,
             github_repo::disconnect_linked_repo,
+            apple_notes::import_apple_notes_now,
             folder::pick_folder_and_import,
             folder::pick_brain_folder_and_import,
             save_settings,
@@ -503,6 +506,15 @@ pub fn run() {
             cloud::cloud_login,
             cloud::cloud_logout,
             cloud::cloud_sync_now,
+            passwords::list_passwords,
+            passwords::save_password,
+            passwords::reveal_password,
+            passwords::copy_password,
+            passwords::delete_password,
+            passwords::set_password_agent_access,
+            passwords::preview_password_import,
+            passwords::pick_and_import_passwords,
+            passwords::open_apple_passwords_app,
             list_secrets,
             set_secret
         ])

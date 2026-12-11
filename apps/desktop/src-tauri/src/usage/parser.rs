@@ -291,7 +291,11 @@ pub(super) fn parse_codex<R: BufRead>(reader: R) -> io::Result<ParsedSession> {
             if message {
                 result.message(day, p.role.unwrap_or_default());
             } else if token_event {
-                if let Some(limits) = p.rate_limits {
+                if let Some(limits) = p.rate_limits.filter(|limits| {
+                    // Older logs omit the ID. Newer logs also report model-specific buckets.
+                    let id = limits.get("limit_id").or_else(|| limits.get("limitId"));
+                    id.is_none_or(|v| v.is_null() || v.as_str() == Some("codex"))
+                }) {
                     result.record_quota(quota_windows(&limits, time.timestamp_millis()));
                 }
                 if let Some(total) = p.info.and_then(|info| info.total_token_usage) {
@@ -906,6 +910,24 @@ mod tests {
         );
         assert!(quota.secondary.is_none());
         assert!(parsed.buckets.is_empty());
+    }
+
+    #[test]
+    fn codex_model_bucket_does_not_replace_the_account_quota() {
+        let event = |id, time, percent| {
+            json!({"type":"event_msg", "timestamp":time, "payload":{"type":"token_count",
+                "rate_limits":{"limit_id":id, "primary":{"used_percent":percent,"window_minutes":10080}}}})
+        };
+        for id in [None, Some("codex")] {
+            let parsed = parse_codex(reader(vec![
+                event(id, T1, 25),
+                event(Some("codex_spark"), T2, 87),
+            ]))
+            .unwrap();
+            assert_eq!(parsed.quota.unwrap().primary.unwrap().used_percent, 25.);
+        }
+        let model_only = parse_codex(reader(vec![event(Some("codex_spark"), T2, 87)])).unwrap();
+        assert!(model_only.quota.is_none());
     }
 
     #[test]

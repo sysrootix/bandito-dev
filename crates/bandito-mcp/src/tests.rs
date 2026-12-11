@@ -50,7 +50,9 @@ fn initialization_tools_and_ping() {
             "search_memory",
             "add_note",
             "add_task",
-            "toggle_task"
+            "toggle_task",
+            "list_allowed_secrets",
+            "get_allowed_secret"
         ]
     );
     for t in tools {
@@ -246,4 +248,45 @@ fn invalid_utf8_does_not_break_stdio_framing() {
     assert_eq!(replies.len(), 2);
     assert_eq!(replies[0]["error"]["code"], -32700);
     assert_eq!(replies[1]["result"], json!({}));
+}
+
+#[test]
+fn credentials_require_an_explicit_grant_by_id_and_title_and_revocation_is_immediate() {
+    let (_dir, server) = server(None);
+    let secrets = bandito_secrets::SecretVault::for_vault(server.vault().root()).unwrap();
+    let create = |title: &str, allow| {
+        secrets.save_password(serde_json::from_value(json!({
+            "title":title, "serviceUrl":"https://example.invalid", "username":"user",
+            "category":"website", "allowAgents":allow, "password":"mock-credential", "notes":"private detail"
+        })).unwrap()).unwrap().id
+    };
+    let hidden = create("personal", false);
+    let visible = create("shared", true);
+    let list = || content(call(&server, "list_allowed_secrets", json!({})));
+    let get = |key: &str| call(&server, "get_allowed_secret", json!({"id_or_title":key}));
+    assert_eq!(
+        list(),
+        json!([{"id":visible,"title":"shared","category":"website",
+        "service_url":"https://example.invalid","username":"user"}])
+    );
+    for key in [hidden.as_str(), "personal", "nonexistent"] {
+        assert_eq!(
+            get(key)["error"],
+            json!({"code":-32001,"message":"Permission denied for this credential"})
+        );
+    }
+    for key in [&visible, "shared"] {
+        assert_eq!(
+            content(get(key)),
+            json!({"title":"shared","service_url":"https://example.invalid",
+            "username":"user","password":"mock-credential","notes":"private detail"})
+        );
+    }
+    let same_title = create("shared", true);
+    assert_eq!(get("shared")["error"]["code"], -32001);
+    secrets.delete_password(&same_title).unwrap();
+    secrets.set_password_agent_access(&visible, false).unwrap();
+    assert_eq!(list(), json!([]));
+    assert_eq!(get(&visible)["error"]["code"], -32001);
+    assert_eq!(get("shared")["error"]["code"], -32001);
 }

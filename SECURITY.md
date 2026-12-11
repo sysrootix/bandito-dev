@@ -4,7 +4,7 @@ Bandito handles personal notes, local sync, and encrypted secrets. Security is a
 
 ## Core Security Guarantees
 - Bandito stores notes locally as plain Markdown. When you sync to Bandito Cloud, it sends a snapshot of your topics, notes and portable settings. Cloud sign-in credentials, calendar subscriptions and the local secret store stay on the device.
-- Secrets stored in `bandito-secrets` are encrypted at rest and redacted from process stdout/stderr before any output reaches an LLM.
+- The command runner redacts its encrypted environment secrets from stdout and stderr. The separate password manager stores a searchable metadata index locally. Passwords and notes are encrypted. Turning on agent access for a record permits connected MCP clients to retrieve its plaintext password and notes until access is revoked.
 - AI tool access via `bandito-mcp` is scoped per topic; private topics are excluded by default.
 
 ## Reporting a Vulnerability

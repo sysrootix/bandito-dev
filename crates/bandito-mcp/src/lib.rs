@@ -41,6 +41,11 @@ impl McpServer {
         self.allowed_topics.as_deref()
     }
 
+    fn secrets(&self) -> std::result::Result<bandito_secrets::SecretVault, RpcError> {
+        bandito_secrets::SecretVault::for_vault(self.vault.root())
+            .map_err(|_| RpcError(-32603, "Could not open the credential vault".into()))
+    }
+
     fn visible(&self, topic: &Topic) -> bool {
         match self.allowed_topics() {
             Some(allowed) => allowed.contains(&topic.id),

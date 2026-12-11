@@ -2,6 +2,7 @@ import {
   BarChart3,
   BookOpen,
   CalendarDays,
+  KeyRound,
   Layers3,
   ListChecks,
   Mail,
@@ -18,6 +19,7 @@ export const sections = [
   { id: "calendar", title: "Календарь", icon: CalendarDays },
   { id: "links", title: "Связи", icon: Workflow },
   { id: "usage", title: "Использование", icon: BarChart3 },
+  { id: "passwords", title: "Пароли", icon: KeyRound },
   { id: "protection", title: "Защита", icon: ShieldCheck },
   { id: "tasks", title: "Задачи", icon: ListChecks },
 ] as const;

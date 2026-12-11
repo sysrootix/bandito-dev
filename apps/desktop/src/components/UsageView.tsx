@@ -9,6 +9,8 @@ import {
   RefreshCw,
 } from "lucide-react";
 import {
+  activeQuotaWindows,
+  getQuotaCountdown,
   fetchUsageReport,
   setUsagePlan,
   USAGE_PLAN_OPTIONS,
@@ -594,17 +596,21 @@ function About({ report }: { report: UsageReport }) {
 export function UsageView({
   initialAgent,
   onAgentChange,
-  dockAgents = [],
+  dockAgents,
+  onQuotaSnapshot,
 }: {
   initialAgent?: string;
   onAgentChange?: (id: string | undefined) => void;
   dockAgents?: AgentUsageSummary[];
+  onQuotaSnapshot?: (snapshot: AgentUsageSummary[]) => void;
 } = {}) {
   const [agent, setAgent] = useState(initialAgent);
   useEffect(() => setAgent(initialAgent), [initialAgent]);
   const availableAgents = [
     ...agents,
-    ...dockAgents.filter((item) => !agents.some(({ id }) => id === item.id)),
+    ...(dockAgents ?? []).filter(
+      (item) => !agents.some(({ id }) => id === item.id),
+    ),
   ];
   const agentOptions = [
     { value: "all", label: "Все агенты", icon: <Layers size={15} /> },
@@ -625,6 +631,10 @@ export function UsageView({
   const [loading, setLoading] = useState(true);
   const key = String(agent) + "/" + days;
   const report = result?.key === key ? result.report : null;
+  const codex = (dockAgents ?? report?.monthlyAgents)?.find(
+    (a) => a.id === "codex",
+  );
+  const quotas = !agent || agent === "codex" ? activeQuotaWindows(codex) : [];
   useEffect(() => {
     let current = true;
     setLoading(true);
@@ -632,7 +642,10 @@ export function UsageView({
     fetchUsageReport(days, agent ?? null)
       .then(
         (report) => {
-          if (current) setResult({ key, report });
+          if (current) {
+            setResult({ key, report });
+            onQuotaSnapshot?.(report.monthlyAgents);
+          }
         },
         () => {
           if (current) setFailure("Не удалось прочитать локальную статистику.");
@@ -644,7 +657,7 @@ export function UsageView({
     return () => {
       current = false;
     };
-  }, [agent, days, key, revision]);
+  }, [agent, days, key, revision, onQuotaSnapshot]);
   return (
     <div className="page usage-page">
       <header className="usage-header">
@@ -703,6 +716,20 @@ export function UsageView({
           </button>
         </div>
       </header>
+      {quotas.length > 0 && (
+        <section className="usage-quotas usage-panel" aria-label="Квота Codex">
+          <h2>
+            <BrandIcon id="codex" size={18} /> Квота Codex
+          </h2>
+          {quotas.map((quota, index) => (
+            <div key={index}>
+              <span>{quota.windowLabel}</span>
+              <strong>Осталось {percent(quota.remainingPercent)}</strong>
+              {quota.resetsAtIso && <small>{getQuotaCountdown(quota)}</small>}
+            </div>
+          ))}
+        </section>
+      )}
       <Plans report={report} />
       {failure && (
         <div className="usage-message" role="alert">

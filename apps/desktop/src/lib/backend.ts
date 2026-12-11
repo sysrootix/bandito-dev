@@ -15,6 +15,7 @@ import {
   demoCalendarEvents,
   demoConnectCalendar,
   demoDisconnectCalendar,
+  demoImportAppleNotes,
   demoImportFolder,
   demoImportFolderTree,
   demoApplyBrainStructure,
@@ -37,6 +38,7 @@ import {
 } from "./demo";
 import type {
   AppleCalendarInfo,
+  AppleNotesImportReport,
   ApprovedHarvestItem,
   HarvestApplyResult,
   HarvestExtractResult,
@@ -235,6 +237,10 @@ export const backend = {
   getCalendarEvents: (args: { startDate: string; endDate: string }) =>
     call<CalendarEventItem[]>("get_calendar_events", args, () =>
       demoCalendarEvents(args),
+    ),
+  importAppleNotes: () =>
+    call<AppleNotesImportReport>("import_apple_notes_now", {}, () =>
+      demoImportAppleNotes(demo!),
     ),
   pickFolderAndImport: (args: { targetTopicId?: string } = {}) =>
     call<FolderImportResult>("pick_folder_and_import", args, () =>
