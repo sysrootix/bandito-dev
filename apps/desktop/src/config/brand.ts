@@ -1,5 +1,5 @@
 export const APP_NAME = "Bandito";
-export const APP_VERSION = "1.0.2";
+export const APP_VERSION = "1.0.3";
 export const APP_DOMAIN = "bandito.dev";
 export const BUNDLE_ID = "dev.bandito.desktop";
 export const DEFAULT_VAULT_DIR = "BanditoVault";
