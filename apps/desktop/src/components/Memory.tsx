@@ -1,50 +1,79 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import {
   ArrowUp,
-  ArrowUpRight,
-  CheckCheck,
-  ChevronDown,
-  Compass,
-  Workflow,
-  CornerDownLeft,
-  FileText,
-  History,
-  Eraser,
-  ListChecks,
+  BookOpen,
+  Folder,
+  Layers3,
   MessageCircle,
-  MessagesSquare,
   Mic,
   NotebookPen,
   Paperclip,
-  Plus,
   Sparkles,
-  SquarePen,
   X,
 } from "lucide-react";
 import { backend, isDesktop } from "../lib/backend";
 import { APP_NAME } from "../config/brand";
-import type { ChatProvider, MemoryAnswer, Note, Topic } from "../lib/model";
-import { errorMessage, IconButton, Mark, TopicIcon, when } from "./shared";
-import { BrandIcon } from "./BrandIcons";
+import type { ChatProvider, MemoryAnswer, Topic } from "../lib/model";
+import { errorMessage, IconButton } from "./shared";
 import { SelectDropdown } from "./SelectDropdown";
 import { MemoryHarvester } from "./MemoryHarvester";
-import relief from "../assets/memory-relief.png";
+import { MemoryOverview } from "./MemoryOverview";
+import { MemoryNotes, NoteRow, type MemoryMutation } from "./MemoryNotes";
+import {
+  MemoryChat,
+  type Conversation,
+  type Exchange,
+  type Pending,
+} from "./MemoryChat";
+import "./memory-hub.css";
 
-interface Exchange {
-  question: string;
-  answer: string;
-  sources: MemoryAnswer["sources"];
-  author: string;
-  step: string;
+export type MemoryTab = "overview" | "notes" | "chat";
+const tabs = [
+  { id: "overview", label: "Обзор", icon: Layers3 },
+  { id: "notes", label: "Все заметки", icon: BookOpen },
+  { id: "chat", label: "Диалог", icon: MessageCircle },
+] as const;
+
+interface MemoryProps {
+  topics: Topic[];
+  provider: { id: ChatProvider; name: string; allowedTopics: string[] };
+  active: boolean;
+  askMemory: (question: string, topicId?: string) => Promise<MemoryAnswer>;
+  prep: { question: string } | null;
+  open: (id: string, note?: string) => void;
+  reload: () => Promise<void>;
+  report: (message: string) => void;
+  showSearch: () => void;
+  showGuide: () => void;
+  showConnections: () => void;
+  connectGithub: () => void;
+  clearSamples: () => Promise<boolean>;
+  vaultBusy: boolean;
+  tab: MemoryTab;
+  onTabChange: (tab: MemoryTab) => void;
+  focusNote: string;
+  selectedTopicId: string;
+  conversation?: { scope: string; id: string };
+  onActiveConversation: (scope: string, id: string) => void;
+  onConversationChange: (scope: string, id: string, previousId: string) => void;
+  onSelectNote: (
+    topicId: string,
+    noteId: string,
+    conversation?: { scope: string; id: string },
+  ) => void;
+  showTasks: () => void;
+  showCalendar: () => void;
+  newRequest: number;
+  calendarRevision: number;
 }
-const taskPrompt = "Какие задачи открыты?";
-const recentPrompt = "Что нового в записях?";
-const dateLabel = () =>
-  new Intl.DateTimeFormat("ru-RU", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-  }).format(new Date());
+
 export function Memory({
   topics,
   provider,
@@ -60,51 +89,63 @@ export function Memory({
   connectGithub,
   clearSamples,
   vaultBusy,
-}: {
-  topics: Topic[];
-  provider: { id: ChatProvider; name: string; allowedTopics: string[] };
-  active: boolean;
-  askMemory: (question: string) => Promise<MemoryAnswer>;
-  prep: { question: string } | null;
-  open: (id: string, note?: string) => void;
-  reload: () => Promise<void>;
-  report: (message: string) => void;
-  showSearch: () => void;
-  showGuide: () => void;
-  showConnections: () => void;
-  connectGithub: () => void;
-  clearSamples: () => Promise<boolean>;
-  vaultBusy: boolean;
-}) {
-  const [threads, setThreads] = useState<Record<string, Exchange[]>>({});
-  const [harvestOpen, setHarvestOpen] = useState(false);
-  const freshVault =
-    topics.reduce((count, topic) => count + topic.notes.length, 0) < 5;
-  const harvestShortcut = (
-    <button disabled={vaultBusy} onClick={() => setHarvestOpen(true)}>
-      <MessagesSquare />
-      <span>Собрать из чатов</span>
-      <ArrowUpRight />
-    </button>
+  tab,
+  onTabChange,
+  focusNote,
+  selectedTopicId,
+  onSelectNote,
+  conversation,
+  onConversationChange,
+  onActiveConversation,
+  showTasks,
+  showCalendar,
+  newRequest,
+  calendarRevision,
+}: MemoryProps) {
+  const entries = useMemo(
+    () =>
+      topics
+        .flatMap((topic) => topic.notes.map((note) => ({ topic, note })))
+        .sort((a, b) => b.note.updated_at.localeCompare(a.note.updated_at)),
+    [topics],
   );
+  const [threads, setThreads] = useState<Record<string, Conversation[]>>({});
+  const [currentIds, setCurrentIds] = useState<Record<string, string>>({});
+  const [harvestOpen, setHarvestOpen] = useState(false);
   const scopeKey = JSON.stringify([provider.id, provider.allowedTopics]);
-  const messages = threads[scopeKey] ?? [];
+  const currentId =
+    conversation?.scope === scopeKey
+      ? conversation.id
+      : (currentIds[scopeKey] ?? "first");
+  useEffect(() => {
+    if (active && tab === "chat" && conversation?.scope !== scopeKey)
+      onActiveConversation(scopeKey, currentId);
+    if (conversation?.scope === scopeKey)
+      setCurrentIds((ids) =>
+        ids[scopeKey] === currentId ? ids : { ...ids, [scopeKey]: currentId },
+      );
+  }, [active, tab, conversation, scopeKey, currentId, onActiveConversation]);
+  const conversations = threads[scopeKey] ?? [];
   const [draft, setDraft] = useState("");
   const [mode, setMode] = useState<"ask" | "save">("ask");
   const [selectedTarget, setTarget] = useState("");
   const target = topics.some((topic) => topic.id === selectedTarget)
     ? selectedTarget
-    : topics[0]?.id || "";
+    : (topics[0]?.id ?? "");
+  const [scope, setScope] = useState("");
+  const allowedTopics = topics.filter((topic) =>
+    provider.allowedTopics.includes(topic.id),
+  );
+  const askScope = allowedTopics.some((topic) => topic.id === scope)
+    ? scope
+    : "";
   const [attachment, setAttachment] = useState<{
     name: string;
     text: string;
   } | null>(null);
   const [busy, setBusy] = useState(false),
-    [pending, setPending] = useState<{
-      scope: string;
-      question: string;
-      label: string;
-    } | null>(null);
+    [pending, setPending] = useState<Pending | null>(null);
+  const [working, setWorking] = useState(false);
   const [voice, setVoice] = useState<
     "idle" | "starting" | "listening" | "stopping"
   >("idle");
@@ -114,22 +155,88 @@ export function Memory({
     setVoice(next);
   };
   const visible = useRef(active);
+  const dictationDraft = useRef(0);
+  const previousContext = useRef({ scopeKey, currentId });
   const voiceGeneration = useRef(0);
   const mounted = useRef(true);
-  const end = useRef<HTMLDivElement>(null),
-    input = useRef<HTMLTextAreaElement>(null),
+  const input = useRef<HTMLTextAreaElement>(null),
     file = useRef<HTMLInputElement>(null);
-  const sending = useRef(false);
-  const thinking = pending?.scope === scopeKey ? pending : null;
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: "nearest" });
-  }, [messages.length, thinking]);
-  useEffect(() => {
-    if (!prep) return;
-    setDraft(prep.question);
+  const sending = useRef(false),
+    mutating = useRef(false);
+  const seenRequest = useRef(newRequest);
+  const draftGeneration = useRef(0);
+  const [dismissed, setDismissed] = useState(false);
+  const thinking =
+    pending?.scope === scopeKey && pending.id === currentId ? pending : null;
+  const locked = vaultBusy || working || busy;
+  const mutate: MemoryMutation = async (action) => {
+    if (mutating.current || sending.current || vaultBusy) return false;
+    mutating.current = true;
+    setWorking(true);
+    try {
+      await action();
+      await reload();
+      return true;
+    } catch (cause) {
+      report(errorMessage(cause));
+      return false;
+    } finally {
+      mutating.current = false;
+      setWorking(false);
+    }
+  };
+
+  function invalidateDraft() {
+    ++draftGeneration.current;
+    ++voiceGeneration.current;
+    if (voiceState.current === "listening") void finishDictation();
+  }
+  useLayoutEffect(() => {
+    const previous = previousContext.current;
+    if (previous.scopeKey === scopeKey && previous.currentId === currentId)
+      return;
+    previousContext.current = { scopeKey, currentId };
+    invalidateDraft();
+    setDraft("");
     setMode("ask");
     setAttachment(null);
-    input.current?.focus();
+    if (previous.scopeKey !== scopeKey) setScope("");
+  }, [scopeKey, currentId]);
+  function changeConversation(id: string) {
+    invalidateDraft();
+    setCurrentIds((ids) => ({ ...ids, [scopeKey]: id }));
+    setDraft("");
+    setAttachment(null);
+    setMode("ask");
+    onConversationChange(scopeKey, id, currentId);
+    requestAnimationFrame(() => input.current?.focus());
+  }
+  function startConversation() {
+    const hasMessages = conversations.some(
+      (thread) => thread.id === currentId && thread.messages.length,
+    );
+    changeConversation(
+      hasMessages || thinking || sending.current
+        ? crypto.randomUUID()
+        : currentId,
+    );
+  }
+  useEffect(() => {
+    if (seenRequest.current === newRequest) return;
+    seenRequest.current = newRequest;
+    startConversation();
+  }, [newRequest]);
+  function prepare(question: string) {
+    invalidateDraft();
+    setDraft(question);
+    setMode("ask");
+    setAttachment(null);
+    setDismissed(true);
+    if (tab !== "chat") onTabChange("chat");
+    requestAnimationFrame(() => input.current?.focus());
+  }
+  useEffect(() => {
+    if (prep) prepare(prep.question);
   }, [prep]);
   useEffect(() => {
     mounted.current = true;
@@ -138,31 +245,41 @@ export function Memory({
     };
   }, []);
   useEffect(() => {
-    visible.current = active;
+    visible.current = active && tab !== "notes";
     return () => {
       visible.current = false;
       ++voiceGeneration.current;
-      // Leaving Memory also turns off the microphone and retains captured text.
       if (voiceState.current === "listening") void finishDictation();
     };
-  }, [active]);
-  const recent = topics
-    .flatMap((topic) => topic.notes.map((note) => ({ topic, note })))
-    .sort((a, b) => b.note.updated_at.localeCompare(a.note.updated_at))
-    .slice(0, 3);
-  const ask = async (query = draft) => {
-    const question = query.trim();
+  }, [active, tab]);
+  const ask = async (meetingQuestion?: string) => {
+    const question = (meetingQuestion ?? draft).trim();
+    const saving = meetingQuestion === undefined && mode === "save";
     if (
       sending.current ||
+      mutating.current ||
+      vaultBusy ||
       voiceState.current !== "idle" ||
-      (!question && !attachment)
+      (!question && !attachment) ||
+      (saving && !target)
     )
       return;
     sending.current = true;
     setBusy(true);
+    const generation = draftGeneration.current;
+    const label = {
+      codex: "Codex ищет в памяти и думает…",
+      claude: "Claude думает…",
+      gemini: "Gemini думает…",
+      local: "Ищу в вашей памяти…",
+    }[provider.id];
+    if (!saving) {
+      setPending({ scope: scopeKey, id: currentId, question, label });
+      if (tab !== "chat") onTabChange("chat");
+    }
     try {
-      let reply: Omit<Exchange, "question">;
-      if (mode === "save" || attachment) {
+      let exchange: Exchange;
+      if (saving) {
         const title = question.split("\n")[0].slice(0, 80) || attachment!.name;
         const body = [question, attachment?.text].filter(Boolean).join("\n\n");
         const note = await backend.createNote(
@@ -171,44 +288,58 @@ export function Memory({
           body,
           attachment?.name || "Вручную",
         );
-        await reload();
-        reply = {
-          answer:
-            "Запись сохранена в теме «" +
-            (topics.find((t) => t.id === target)?.title || "") +
-            "».",
+        const answer =
+          "Запись сохранена в теме «" +
+          (topics.find((t) => t.id === target)?.title || "") +
+          "».";
+        // Saving succeeded even if refreshing the local snapshot fails.
+        await reload().catch((cause) => report(errorMessage(cause)));
+        exchange = {
+          question: question || attachment!.name,
+          answer,
           sources: [{ id: target, title: note.title, note: note.id }],
           author: APP_NAME,
           step: "Добавил заметку в выбранную тему.",
         };
+        if (tab === "overview") report(answer);
       } else {
-        const label = {
-          codex: "Codex ищет в памяти и думает…",
-          claude: "Claude думает…",
-          gemini: "Gemini думает…",
-          local: "Ищу в вашей памяти…",
-        }[provider.id];
-        setPending({ scope: scopeKey, question, label });
-        const result = await askMemory(question);
-        reply = {
+        const result = await askMemory(question, askScope || undefined);
+        exchange = {
+          question,
           answer: result.answer,
           sources: result.sources,
           author: result.providerLabel,
           step: result.usedAi
-            ? `Ответ подготовил ${result.providerLabel} по доступным темам.`
+            ? "Ответ подготовил " +
+              result.providerLabel +
+              " по доступным темам."
             : "Ответ получен с помощью локального поиска.",
         };
       }
-      const exchange = { question: question || attachment!.name, ...reply };
-      setThreads((previous) => ({
-        ...previous,
-        [scopeKey]: [...(previous[scopeKey] ?? []), exchange],
-      }));
-      setDraft((current) => (current === query ? "" : current));
-      setAttachment((current) => (current === attachment ? null : current));
-      if (mode === "save") setMode("ask");
-    } catch (e) {
-      report(errorMessage(e));
+      setThreads((previous) => {
+        const list = previous[scopeKey] ?? [];
+        const thread = list.find((thread) => thread.id === currentId);
+        const updated = {
+          id: currentId,
+          messages: [...(thread?.messages ?? []), exchange],
+        };
+        return {
+          ...previous,
+          [scopeKey]: thread
+            ? list.map((item) => (item.id === currentId ? updated : item))
+            : [...list, updated],
+        };
+      });
+      if (
+        meetingQuestion === undefined &&
+        generation === draftGeneration.current
+      ) {
+        setDraft((value) => (value === draft ? "" : value));
+        setAttachment((value) => (value === attachment ? null : value));
+        if (saving) setMode("ask");
+      }
+    } catch (cause) {
+      report(errorMessage(cause));
     } finally {
       setPending(null);
       sending.current = false;
@@ -229,7 +360,11 @@ export function Memory({
     changeVoice("stopping");
     try {
       const result = await backend.stopDictation();
-      if (!mounted.current) return;
+      if (
+        !mounted.current ||
+        dictationDraft.current !== draftGeneration.current
+      )
+        return;
       const text = result.text.trim();
       if (text)
         setDraft((old) => [old.trimEnd(), text].filter(Boolean).join(" "));
@@ -237,7 +372,8 @@ export function Memory({
       else if (!text && visible.current)
         report("Речь не распознана. Попробуйте продиктовать ещё раз.");
     } catch (error) {
-      if (mounted.current) report(voiceError(error));
+      if (mounted.current && dictationDraft.current === draftGeneration.current)
+        report(voiceError(error));
     } finally {
       if (mounted.current) changeVoice("idle");
     }
@@ -246,6 +382,7 @@ export function Memory({
     if (voiceState.current === "listening") return finishDictation();
     if (voiceState.current !== "idle" || sending.current) return;
     const generation = voiceGeneration.current;
+    dictationDraft.current = draftGeneration.current;
     changeVoice("starting");
     try {
       const result = await backend.startDictation();
@@ -261,403 +398,348 @@ export function Memory({
       if (mounted.current)
         report(voiceError(result.message || "Не удалось включить микрофон."));
     } catch (error) {
-      if (mounted.current) report(voiceError(error));
+      if (mounted.current && dictationDraft.current === draftGeneration.current)
+        report(voiceError(error));
     }
     if (mounted.current) changeVoice("idle");
   }
-  return (
-    <div className="memory">
-      <div className="memory-scroll">
-        <div className="memory-content">
-          {!messages.length && !thinking ? (
-            <>
-              <div className="hero">
-                <img src={relief} alt="" className="relief" />
-                <div className="hero-text">
-                  <div className="date">
-                    <span />
-                    {dateLabel()}
-                  </div>
-                  <h1>
-                    Что у вас
-                    <br />
-                    <em>на уме?</em>
-                  </h1>
-                  <p>
-                    Спросите о своих записях
-                    <br />
-                    или сохраните новую мысль.
-                  </p>
-                </div>
-              </div>
-              {freshVault && (
-                <section className="harvest-intro">
-                  <div className="harvest-intro-icon">
-                    <MessagesSquare size={22} />
-                  </div>
-                  <div className="harvest-intro-copy">
-                    <h2>Наполнить память из ваших чатов</h2>
-                    <p>
-                      {APP_NAME} аккуратно просмотрит чаты Codex, Claude и Gemini на
-                      этом Mac, выделит проекты, факты и задачи — а вы сами
-                      выберете, что сохранить.
-                    </p>
-                    <div className="harvest-actions">
-                      <button
-                        className="primary harvest-intro-action"
-                        disabled={vaultBusy}
-                        onClick={() => setHarvestOpen(true)}
-                      >
-                        <Sparkles size={15} /> Собрать память с Mac
-                      </button>
-                      <button
-                        className="links-action secondary"
-                        disabled={vaultBusy}
-                        onClick={connectGithub}
-                      >
-                        <BrandIcon id="github" size={15} /> Подключить GitHub
-                        (Brain)
-                      </button>
-                    </div>
-                  </div>
-                </section>
-              )}
-              <div className="starters harvest-starters">
-                <button
-                  onClick={() => {
-                    setMode("ask");
-                    setAttachment(null);
-                    setDraft(taskPrompt);
-                    input.current?.focus();
-                  }}
-                >
-                  <ListChecks />
-                  <span>Мои задачи</span>
-                  <ArrowUpRight />
-                </button>
-                <button
-                  onClick={() => {
-                    setMode("ask");
-                    setAttachment(null);
-                    setDraft(recentPrompt);
-                    input.current?.focus();
-                  }}
-                >
-                  <History />
-                  <span>Что нового?</span>
-                  <ArrowUpRight />
-                </button>
-                <button
-                  onClick={() => {
-                    setMode("save");
-                    input.current?.focus();
-                  }}
-                >
-                  <SquarePen />
-                  <span>Записать мысль</span>
-                  <ArrowUpRight />
-                </button>
-                {harvestShortcut}
-              </div>
-              {!recent.length ? (
-                <section
-                  className="first-memory"
-                  aria-labelledby="first-memory-title"
-                >
-                  <h2 id="first-memory-title">С чего хотите начать?</h2>
-                  <div className="first-actions">
-                    <button
-                      onClick={() => {
-                        setMode("save");
-                        setTarget("today");
-                        input.current?.focus();
-                      }}
-                    >
-                      <SquarePen />
-                      <span>Написать первую мысль</span>
-                      <ArrowUpRight />
-                    </button>
-                    <button onClick={showConnections}>
-                      <Workflow />
-                      <span>Подключить нейросети и Granola</span>
-                      <ArrowUpRight />
-                    </button>
-                    <button onClick={showGuide}>
-                      <Compass />
-                      <span>Пройти интерактивный гид</span>
-                      <ArrowUpRight />
-                    </button>
-                  </div>
-                </section>
-              ) : (
-                <section className="recent">
-                  <div className="section-line">
-                    <h2>Недавние записи</h2>
-                    {topics.some((topic) =>
-                      topic.notes.some((note) => note.source === "Пример"),
-                    ) && (
-                      <button
-                        className="pill clear-samples"
-                        disabled={vaultBusy || busy}
-                        onClick={async () => {
-                          if (await clearSamples()) report("Примеры очищены");
-                        }}
-                      >
-                        <Eraser size={12} /> Очистить примеры
-                      </button>
-                    )}
-                    <button className="subtle" onClick={showSearch}>
-                      Все записи <ArrowUpRight size={13} />
-                    </button>
-                  </div>
-                  {recent.map(
-                    ({ topic, note }: { topic: Topic; note: Note }) => (
-                      <button
-                        className="recent-row"
-                        key={topic.id + note.id}
-                        onClick={() => open(topic.id, note.id)}
-                      >
-                        <TopicIcon topic={topic} />
-                        <span className="row-copy">
-                          <strong>{note.title}</strong>
-                          <small>
-                            {topic.title}
-                            <b>·</b>
-                            {note.source}
-                          </small>
-                        </span>
-                        <time>{when(note.updated_at)}</time>
-                        <ArrowUpRight size={14} />
-                      </button>
-                    ),
-                  )}
-                </section>
-              )}
-            </>
-          ) : (
-            <div className="thread">
-              <div className="section-line">
-                <h2>Разговор с памятью</h2>
-                <button
-                  className="subtle"
-                  disabled={vaultBusy}
-                  onClick={() => setHarvestOpen(true)}
-                >
-                  <MessagesSquare size={14} /> Собрать из чатов
-                </button>
-                <button
-                  className="subtle"
-                  disabled={busy}
-                  onClick={() =>
-                    setThreads((previous) => ({ ...previous, [scopeKey]: [] }))
-                  }
-                >
-                  <Plus size={14} />
-                  Новый разговор
-                </button>
-              </div>
-              {messages.map((m, i) => (
-                <article className="exchange" key={i}>
-                  <div className="question">{m.question}</div>
-                  <div className="answer-name">
-                    <Mark size={18} />
-                    {m.author}
-                  </div>
-                  <p className="selectable-text">{m.answer}</p>
-                  <div className="chips">
-                    {m.sources.map((s) => (
-                      <button
-                        className="pill"
-                        key={s.id + (s.note || "")}
-                        onClick={() => open(s.id, s.note ?? undefined)}
-                      >
-                        <FileText size={12} />
-                        {s.title}
-                      </button>
-                    ))}
-                  </div>
-                  <details>
-                    <summary>
-                      <CheckCheck size={14} />
-                      Что сделал {APP_NAME}
-                      <ChevronDown size={12} />
-                    </summary>
-                    <small>{m.step}</small>
-                  </details>
-                </article>
-              ))}
-              {thinking && (
-                <article className="exchange">
-                  <div className="question">{thinking.question}</div>
-                  <div className="memory-thinking" role="status">
-                    <span />
-                    {thinking.label}
-                  </div>
-                </article>
-              )}
-              <div ref={end} />
-            </div>
-          )}
-        </div>
-      </div>
-      <div className="composer-wrap">
-        <div className="composer" data-tour="memory-composer">
-          {mode === "save" && (
-            <div className="destination">
-              <NotebookPen size={14} />
-              Сохранить в{" "}
-              <SelectDropdown
-                label="Тема для записи"
-                value={target}
-                onChange={setTarget}
-                options={topics.map((topic) => ({
-                  value: topic.id,
-                  label: topic.title,
-                  icon: <TopicIcon topic={topic} />,
-                }))}
-                disabled={!topics.length}
-                placeholder="Нет тем"
-              />
-              <IconButton
-                label="Вернуться к вопросу"
-                onClick={() => {
-                  setMode("ask");
-                  setAttachment(null);
-                }}
-              >
-                <X size={14} />
-              </IconButton>
-            </div>
-          )}
-          {attachment && (
-            <div className="attachment">
-              <Paperclip size={13} />
-              {attachment.name}
-              <IconButton
-                label="Убрать файл"
-                onClick={() => setAttachment(null)}
-              >
-                <X size={12} />
-              </IconButton>
-            </div>
-          )}
-          {voice !== "idle" && (
+  const needle = draft.trim().toLocaleLowerCase("ru");
+  const liveResults = useMemo(() => {
+    if (tab !== "overview" || mode !== "ask" || dismissed || needle.length < 2)
+      return [];
+    return entries
+      .filter(
+        ({ topic, note }) =>
+          (!askScope || topic.id === askScope) &&
+          [note.title, note.body, topic.title].some((text) =>
+            text.toLocaleLowerCase("ru").includes(needle),
+          ),
+      )
+      .slice(0, 5);
+  }, [entries, needle, tab, mode, dismissed, askScope]);
+  function write() {
+    setMode("save");
+    setDismissed(true);
+    setAttachment(null);
+    input.current?.focus();
+  }
+  function navigateTabs(
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) {
+    const next =
+      event.key === "ArrowLeft"
+        ? (index + 2) % 3
+        : event.key === "ArrowRight"
+          ? (index + 1) % 3
+          : event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? 2
+              : -1;
+    if (next < 0) return;
+    event.preventDefault();
+    onTabChange(tabs[next].id);
+    document.getElementById("mh-tab-" + tabs[next].id)?.focus();
+  }
+  const composer = (
+    <div className="mh-composer-wrap">
+      <div className="composer mh-composer" data-tour="memory-composer">
+        {attachment && (
+          <div className="attachment">
+            <Paperclip size={13} />
+            {attachment.name}
+            <IconButton label="Убрать файл" onClick={() => setAttachment(null)}>
+              <X size={12} />
+            </IconButton>
+          </div>
+        )}
+        {voice !== "idle" && (
+          <button
+            type="button"
+            className="voice-listening"
+            disabled={voice !== "listening"}
+            onClick={() => void dictate()}
+          >
+            <Mic size={14} />
+            <span role="status">
+              {voice === "starting"
+                ? "Включаю микрофон…"
+                : voice === "stopping"
+                  ? "Распознаю речь…"
+                  : "Слушаю… нажмите ещё раз, чтобы остановить"}
+            </span>
+          </button>
+        )}
+        <textarea
+          ref={input}
+          rows={2}
+          aria-label={mode === "ask" ? "Вопрос к памяти" : "Новая мысль"}
+          placeholder={
+            mode === "save"
+              ? "Что хотите запомнить?"
+              : tab === "overview"
+                ? "Спросите у памяти, найдите заметку или запишите мысль…"
+                : "Спросите у памяти…"
+          }
+          value={draft}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            setDismissed(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setDismissed(true);
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing
+            ) {
+              event.preventDefault();
+              void ask();
+            }
+          }}
+        />
+        <div className="composer-tools">
+          <div className="mh-modes" role="group" aria-label="Действие">
             <button
               type="button"
-              className="voice-listening"
-              disabled={voice !== "listening"}
-              onClick={() => void dictate()}
-            >
-              <Mic size={14} />
-              <span role="status">
-                {voice === "starting"
-                  ? "Включаю микрофон…"
-                  : voice === "stopping"
-                    ? "Распознаю речь…"
-                    : "Слушаю… нажмите ещё раз, чтобы остановить"}
-              </span>
-            </button>
-          )}
-          <textarea
-            ref={input}
-            rows={2}
-            aria-label={mode === "ask" ? "Вопрос к памяти" : "Новая мысль"}
-            placeholder={
-              mode === "ask" ? "Спросите у памяти…" : "Что хотите запомнить?"
-            }
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (
-                e.key === "Enter" &&
-                !e.shiftKey &&
-                !e.nativeEvent.isComposing
-              ) {
-                e.preventDefault();
-                if (mode === "ask" || target) void ask();
-              }
-            }}
-          />
-          <div className="composer-tools">
-            <IconButton
-              label="Прикрепить текстовый файл"
-              onClick={() => file.current?.click()}
-            >
-              <Paperclip size={17} />
-            </IconButton>
-            <IconButton
-              label={
-                voice === "listening" ? "Остановить диктовку" : "Диктовать"
-              }
-              active={voice === "listening"}
-              disabled={busy || voice === "starting" || voice === "stopping"}
-              onClick={dictate}
-            >
-              <Mic size={17} />
-            </IconButton>
-            <input
-              type="file"
-              ref={file}
-              hidden
-              accept=".txt,.md,.csv,text/plain,text/markdown,text/csv"
-              onChange={async (e) => {
-                const f = e.target.files?.[0];
-                e.target.value = "";
-                if (!f) return;
-                if (!/\.(txt|md|csv)$/i.test(f.name) || f.size > 1024 * 1024) {
-                  report("Выберите текстовый файл до 1 МБ (.txt, .md, .csv).");
-                  return;
-                }
-                try {
-                  setAttachment({ name: f.name, text: await f.text() });
-                  setMode("save");
-                  input.current?.focus();
-                } catch {
-                  report("Не удалось прочитать файл.");
-                }
-              }}
-            />
-            <span className="divider" />
-            <button
-              className="mode-button"
+              aria-pressed={mode === "ask"}
               onClick={() => {
-                setMode(mode === "ask" ? "save" : "ask");
+                setMode("ask");
                 setAttachment(null);
                 input.current?.focus();
               }}
             >
-              {mode === "ask" ? (
-                <MessageCircle size={14} />
-              ) : (
-                <NotebookPen size={14} />
-              )}{" "}
-              {mode === "ask" ? "Вопрос" : "Запись"}
-              <ChevronDown size={12} />
+              <MessageCircle size={13} />
+              Вопрос
             </button>
             <button
-              className="send"
-              aria-label="Отправить"
-              disabled={
-                busy ||
-                voice !== "idle" ||
-                (!draft.trim() && !attachment) ||
-                (mode === "save" && !target)
-              }
-              onClick={() => ask()}
+              type="button"
+              aria-pressed={mode === "save"}
+              onClick={() => {
+                setMode("save");
+                input.current?.focus();
+              }}
             >
-              <ArrowUp size={18} />
+              <NotebookPen size={13} />
+              Записать мысль
             </button>
           </div>
+          <SelectDropdown
+            label={mode === "ask" ? "Область вопроса" : "Тема для записи"}
+            value={mode === "ask" ? askScope : target}
+            className="mh-scope"
+            onChange={mode === "ask" ? setScope : setTarget}
+            options={
+              mode === "ask"
+                ? [
+                    {
+                      value: "",
+                      label: "Вся память",
+                      icon: <Layers3 size={13} />,
+                    },
+                    ...allowedTopics.map((topic) => ({
+                      value: topic.id,
+                      label: topic.title,
+                      icon: <Folder size={13} />,
+                    })),
+                  ]
+                : topics.map((topic) => ({
+                    value: topic.id,
+                    label: topic.title,
+                    icon: <Folder size={13} />,
+                  }))
+            }
+            disabled={mode === "save" && !topics.length}
+            placeholder="Нет тем"
+          />
+          <span className="mh-tool-spacer" />
+          <IconButton
+            label="Прикрепить текстовый файл"
+            disabled={locked}
+            onClick={() => file.current?.click()}
+          >
+            <Paperclip size={16} />
+          </IconButton>
+          <IconButton
+            label={voice === "listening" ? "Остановить диктовку" : "Диктовать"}
+            active={voice === "listening"}
+            disabled={locked || voice === "starting" || voice === "stopping"}
+            onClick={dictate}
+          >
+            <Mic size={16} />
+          </IconButton>
+          <input
+            type="file"
+            ref={file}
+            hidden
+            accept=".txt,.md,.csv,text/plain,text/markdown,text/csv"
+            onChange={async (event) => {
+              const item = event.target.files?.[0];
+              event.target.value = "";
+              if (!item) return;
+              if (
+                !/\.(txt|md|csv)$/i.test(item.name) ||
+                item.size > 1024 * 1024
+              ) {
+                report("Выберите текстовый файл до 1 МБ (.txt, .md, .csv).");
+                return;
+              }
+              const generation = draftGeneration.current;
+              try {
+                const text = await item.text();
+                if (generation !== draftGeneration.current || !mounted.current)
+                  return;
+                setAttachment({ name: item.name, text });
+                setMode("save");
+                input.current?.focus();
+              } catch {
+                report("Не удалось прочитать файл.");
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="send"
+            aria-label="Отправить"
+            title="Отправить · Enter"
+            disabled={
+              locked ||
+              voice !== "idle" ||
+              (!draft.trim() && !attachment) ||
+              (mode === "save" && !target)
+            }
+            onClick={() => void ask()}
+          >
+            <ArrowUp size={18} />
+          </button>
         </div>
-        <div className="composer-hint">
-          <span>
-            <Sparkles size={11} />{" "}
-            {mode === "save" ? "Запись в память" : provider.name}
-          </span>
-          <span>
-            <CornerDownLeft size={11} /> Отправить
-          </span>
-        </div>
+      </div>
+      {tab === "overview" &&
+        mode === "ask" &&
+        !dismissed &&
+        needle.length >= 2 && (
+          <section className="mh-live" aria-label="Живой поиск">
+            <div className="mh-panel-head">
+              <h3>Найдено в памяти</h3>
+              <IconButton
+                label="Закрыть результаты"
+                onClick={() => setDismissed(true)}
+              >
+                <X size={13} />
+              </IconButton>
+            </div>
+            {liveResults.map((entry) => (
+              <NoteRow
+                key={entry.topic.id + "/" + entry.note.id}
+                entry={entry}
+                choose={() => {
+                  setDismissed(true);
+                  onSelectNote(entry.topic.id, entry.note.id);
+                }}
+              />
+            ))}
+            {!liveResults.length && (
+              <p className="mh-status">
+                Совпадений нет. Нажмите Enter, чтобы задать вопрос.
+              </p>
+            )}
+          </section>
+        )}
+      {tab === "chat" && (
+        <small className="mh-composer-hint">
+          <Sparkles size={11} />
+          {mode === "ask" ? provider.name : "Запись в память"}
+        </small>
+      )}
+    </div>
+  );
+  return (
+    <div className="memory mh-hub">
+      <nav role="tablist" aria-label="Память" className="mh-tabs">
+        {tabs.map(({ id, label, icon: Icon }, index) => (
+          <button
+            key={id}
+            type="button"
+            id={"mh-tab-" + id}
+            role="tab"
+            aria-selected={tab === id}
+            aria-controls={"mh-panel-" + id}
+            tabIndex={tab === id ? 0 : -1}
+            onKeyDown={(event) => navigateTabs(event, index)}
+            onClick={() => {
+              if (tab !== id) onTabChange(id);
+            }}
+          >
+            <Icon size={15} />
+            {label}
+          </button>
+        ))}
+      </nav>
+      <div
+        role="tabpanel"
+        id={"mh-panel-" + tab}
+        aria-labelledby={"mh-tab-" + tab}
+        className={"mh-body mh-body-" + tab}
+      >
+        {tab === "overview" && (
+          <MemoryOverview
+            topics={topics}
+            entries={entries}
+            active={active}
+            revision={calendarRevision}
+            canPrepare={!locked && voice === "idle"}
+            select={onSelectNote}
+            showNotes={() => onTabChange("notes")}
+            showTasks={showTasks}
+            showCalendar={showCalendar}
+            prepare={(question) => void ask(question)}
+            harvest={() => setHarvestOpen(true)}
+            github={connectGithub}
+            clearSamples={async () => {
+              if (await clearSamples()) report("Примеры очищены");
+            }}
+            showConnections={showConnections}
+            showGuide={showGuide}
+            showSearch={showSearch}
+            write={write}
+            busy={locked}
+            mutate={mutate}
+            composer={composer}
+          />
+        )}
+        {tab === "notes" && (
+          <MemoryNotes
+            topics={topics}
+            entries={entries}
+            selectedTopicId={selectedTopicId}
+            focusNote={focusNote}
+            select={onSelectNote}
+            open={open}
+            mutate={mutate}
+            busy={locked}
+          />
+        )}
+        {tab === "chat" && (
+          <MemoryChat
+            topics={topics}
+            conversations={conversations}
+            currentId={currentId}
+            pending={thinking}
+            changeConversation={changeConversation}
+            start={startConversation}
+            select={(topicId, noteId) =>
+              onSelectNote(topicId, noteId, { scope: scopeKey, id: currentId })
+            }
+            selectedTopicId={selectedTopicId}
+            focusNote={focusNote}
+            open={open}
+            prompt={prepare}
+            mutate={mutate}
+            busy={locked}
+            composer={composer}
+          />
+        )}
       </div>
       {harvestOpen && active && (
         <MemoryHarvester

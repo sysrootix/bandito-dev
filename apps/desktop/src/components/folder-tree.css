@@ -36,11 +36,13 @@
 }
 .folder-toggle,
 .folder-add,
+.folder-action,
 .folder-spacer {
   flex: 0 0 20px;
 }
 .folder-toggle,
-.folder-add {
+.folder-add,
+.folder-action {
   height: 27px;
   padding: 0;
   display: grid;
@@ -49,7 +51,8 @@
   color: var(--muted);
 }
 .folder-toggle:hover,
-.folder-add:hover {
+.folder-add:hover,
+.folder-action:hover {
   background: var(--active);
   color: var(--text);
 }
@@ -62,12 +65,28 @@
 .folder-add {
   margin: 0 2px;
 }
+.folder-delete-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.folder-delete-actions span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.folder-confirm,
+.folder-confirm:hover {
+  color: #f2b2a8;
+}
 @media (hover: hover) {
-  .folder-add {
+  .folder-add,
+  .folder-reveal {
     opacity: 0;
   }
   .folder-row:hover .folder-add,
-  .folder-row:focus-within .folder-add {
+  .folder-row:focus-within .folder-add,
+  .folder-row:hover .folder-reveal,
+  .folder-row:focus-within .folder-reveal {
     opacity: 1;
   }
 }

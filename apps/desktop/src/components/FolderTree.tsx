@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronRight, LockKeyhole, Plus } from "lucide-react";
-import type { Topic } from "../lib/model";
+import {
+  Check,
+  ChevronRight,
+  LockKeyhole,
+  Plus,
+  Trash2,
+  X,
+} from "lucide-react";
+import { reservedTopicIds, type Topic } from "../lib/model";
 import type { FolderHierarchy } from "./folderHierarchy";
 import { TopicIcon } from "./shared";
 import "./folder-tree.css";
@@ -12,6 +19,7 @@ interface Props {
   busy: boolean;
   open: (id: string) => void;
   create: (parentId: string) => void;
+  onDeleteTopic: (id: string) => void;
 }
 
 function storedFolders(key: string): Set<string> {
@@ -33,8 +41,15 @@ export function FolderTree({
   busy,
   open,
   create,
+  onDeleteTopic,
 }: Props) {
   const [expanded, setExpanded] = useState(() => storedFolders(storageKey));
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const confirmLabel = useRef<HTMLSpanElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (confirmId) confirmLabel.current?.focus();
+  }, [confirmId]);
   const lastSelection = useRef<string | undefined>(undefined);
   useEffect(() => {
     // Reading a topic refreshes the vault. Reveal its ancestors only on navigation.
@@ -70,6 +85,8 @@ export function FolderTree({
     const isOpen = expanded.has(topic.id);
     const label = (isOpen ? "Свернуть " : "Раскрыть ") + topic.title;
     const addLabel = "Создать тему внутри «" + topic.title + "»";
+    const confirming = confirmId === topic.id;
+    const deleteLabel = `Удалить тему «${topic.title}»`;
     return (
       <li key={topic.id}>
         <div
@@ -116,6 +133,75 @@ export function FolderTree({
           >
             <Plus size={14} aria-hidden="true" />
           </button>
+          {!reservedTopicIds.includes(topic.id) && (
+            <div
+              className="folder-delete-actions"
+              onMouseDown={(event) => {
+                // WebKit blurs the prompt before a button click unless focus is set explicitly.
+                const button = (event.target as Element).closest("button");
+                if (confirming && event.button === 0 && button) {
+                  event.preventDefault();
+                  button.focus();
+                }
+              }}
+              onBlur={(event) => {
+                if (
+                  confirming &&
+                  !event.currentTarget.contains(event.relatedTarget)
+                )
+                  setConfirmId(null);
+              }}
+              onKeyDown={(event) => {
+                if (confirming && event.key === "Escape") {
+                  event.stopPropagation();
+                  cancelButton.current?.focus();
+                  setConfirmId(null);
+                }
+              }}
+            >
+              {confirming && (
+                <>
+                  <span
+                    ref={confirmLabel}
+                    tabIndex={-1}
+                    aria-label={deleteLabel + "?"}
+                  >
+                    Удалить?
+                  </span>
+                  <button
+                    type="button"
+                    className="folder-action folder-confirm"
+                    aria-label={`Подтвердить удаление темы «${topic.title}»`}
+                    title="Подтвердить удаление"
+                    disabled={busy}
+                    onClick={() => {
+                      setConfirmId(null);
+                      onDeleteTopic(topic.id);
+                    }}
+                  >
+                    <Check size={14} aria-hidden="true" />
+                  </button>
+                </>
+              )}
+              <button
+                ref={confirming ? cancelButton : undefined}
+                type="button"
+                className={
+                  "folder-action" + (confirming ? "" : " folder-reveal")
+                }
+                aria-label={confirming ? "Отменить удаление" : deleteLabel}
+                title={confirming ? "Отменить удаление" : deleteLabel}
+                disabled={busy}
+                onClick={() => setConfirmId(confirming ? null : topic.id)}
+              >
+                {confirming ? (
+                  <X size={14} aria-hidden="true" />
+                ) : (
+                  <Trash2 size={14} aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          )}
         </div>
         {children && isOpen && (
           <ul className="folder-children">{children.map(branch)}</ul>

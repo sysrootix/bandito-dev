@@ -468,7 +468,7 @@ export function Connections({
     run("brain-preset", async () => {
       await backend.applyBrainStructure();
       await reload();
-      report("Структура Brain готова. Папки появились в списке тем.");
+      report("Папки появились в списке тем.");
     });
   const importFolder = () =>
     run("folder", async () => {
@@ -733,8 +733,19 @@ export function Connections({
             <SourceCard
               brand="local"
               title="Структура Brain"
-              description={brainFolders.map(([, title]) => title).join(" · ")}
+              description="Шесть папок для ваших дел и записей."
             >
+              <details className="brain-folder-guide">
+                <summary>Что в них хранить?</summary>
+                <dl>
+                  {brainFolders.map(([id, title, , example]) => (
+                    <div key={id}>
+                      <dt>{title}</dt>
+                      <dd>{example}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
               <button
                 className="links-action secondary"
                 disabled={disabled}

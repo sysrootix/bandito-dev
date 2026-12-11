@@ -1,24 +1,27 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  BarChart3,
-  BookOpen,
-  CalendarDays,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
+import {
+  ChevronLeft,
   ChevronRight,
   Command,
   Compass,
   Layers3,
-  Menu,
   PanelLeft,
   Plus,
   Search as Glass,
   Settings,
-  ShieldCheck,
-  Workflow,
   X,
 } from "lucide-react";
 import { APP_NAME } from "./config/brand";
 import { backend, isDesktop } from "./lib/backend";
-import { listenForInterfaceSounds } from "./lib/sound";
+import { listenForInterfaceSounds, playSound } from "./lib/sound";
 import { AccountButton, AuthScreen } from "./components/AuthScreen";
 import { BrandIcon } from "./components/BrandIcons";
 import { Guide, showWelcome } from "./components/Guide";
@@ -33,7 +36,17 @@ import type {
 import { FolderTree } from "./components/FolderTree";
 import { folderHierarchy } from "./components/folderHierarchy";
 import { CreateTopic } from "./components/CreateTopic";
-import { Memory } from "./components/Memory";
+import { OpenTasks } from "./components/OpenTasks";
+import {
+  home,
+  initialNavigation,
+  listenForHistorySwipe,
+  navigate,
+  sections,
+  type Section,
+  type ConversationRef,
+} from "./lib/navigation";
+import { Memory, type MemoryTab } from "./components/Memory";
 import { CalendarView } from "./components/CalendarView";
 import { CalendarPicker } from "./components/CalendarPicker";
 import { GitHubRepoModal } from "./components/GitHubRepoModal";
@@ -47,15 +60,6 @@ import { UsageView } from "./components/UsageView";
 import { SettingsModal } from "./components/SettingsModal";
 import { TopicView } from "./components/TopicView";
 import { errorMessage, IconButton, Mark } from "./components/shared";
-const sections = [
-  { id: "memory", title: "Память", icon: Layers3 },
-  { id: "topics", title: "Темы", icon: BookOpen },
-  { id: "calendar", title: "Календарь", icon: CalendarDays },
-  { id: "links", title: "Связи", icon: Workflow },
-  { id: "usage", title: "Использование", icon: BarChart3 },
-  { id: "protection", title: "Защита", icon: ShieldCheck },
-] as const;
-type Section = (typeof sections)[number]["id"];
 export default function App() {
   useEffect(listenForInterfaceSounds, []);
   const [newAccount, setNewAccount] = useState(false);
@@ -162,9 +166,40 @@ function Workspace({
   const [discovery, setDiscovery] = useState<DiscoveryReport | null>(null);
   const [snapshot, setSnapshot] = useState<VaultSnapshot | null>(null),
     [loadError, setLoadError] = useState("");
-  const [view, setView] = useState<Section>("memory"),
-    [topicId, setTopicId] = useState(""),
-    [focusNote, setFocusNote] = useState("");
+  const [navigation, dispatch] = useReducer(navigate, initialNavigation);
+  const { view, topicId, focusNote, memoryTab } = navigation.current;
+  const lastTopic = useRef("");
+  const [newNote, setNewNote] = useState(0);
+  const [newConversation, setNewConversation] = useState(0);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem("bandito.sidebar.collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [narrow, setNarrow] = useState(
+    () => matchMedia("(max-width: 760px)").matches,
+  );
+  useEffect(() => {
+    const media = matchMedia("(max-width: 760px)");
+    const resize = () => {
+      setNarrow(media.matches);
+      setDrawer(false);
+    };
+    media.addEventListener("change", resize);
+    return () => media.removeEventListener("change", resize);
+  }, []);
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        "bandito.sidebar.collapsed",
+        sidebarCollapsed ? "1" : "0",
+      );
+    } catch {
+      /* The preference still applies to this window. */
+    }
+  }, [sidebarCollapsed]);
   const [search, setSearch] = useState(false),
     [drawer, setDrawer] = useState(false),
     [providerId, setProviderId] = useState("");
@@ -198,6 +233,7 @@ function Workspace({
     const latest = await backend.snapshot();
     if (revision === generation.current) {
       setSnapshot(latest);
+      dispatch({ type: "refresh", topics: latest.topics });
       setLoadError("");
     }
   }, []);
@@ -212,26 +248,6 @@ function Workspace({
       if (toastTimer.current) clearTimeout(toastTimer.current);
     };
   }, [reload]);
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (guide || (document.querySelector("dialog[open]") && !search)) return;
-      if ((e.metaKey || e.ctrlKey) && e.key === ",") {
-        e.preventDefault();
-        setSearch(false);
-        setDrawer(false);
-        setSettingsOpen(true);
-        return;
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setSearch((value) => !value);
-        setDrawer(false);
-      }
-      if (e.key === "Escape") setDrawer(false);
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [guide, search]);
   const act = async (job: () => Promise<unknown>) => {
     if (saving.current) return false;
     saving.current = true;
@@ -255,25 +271,133 @@ function Workspace({
     () => folderHierarchy(snapshot?.topics ?? []),
     [snapshot?.topics],
   );
-  const current = topics.find((t) => t.id === topicId) || topics[0];
-  const openTopic = (id: string, note = "") => {
-    setTopicId(id);
-    setFocusNote(note);
-    setView("topics");
+  const current =
+    topics.find((t) => t.id === (topicId || lastTopic.current)) || topics[0];
+  const openTopic = useCallback((id: string, note = "") => {
+    dispatch({
+      type: "visit",
+      at: { ...home, view: "topics", topicId: id, focusNote: note },
+    });
     setDrawer(false);
+  }, []);
+  useEffect(() => {
+    if (view !== "topics" || !topicId) return;
+    lastTopic.current = topicId;
     void backend
-      .markRead(id)
+      .markRead(topicId)
       .then(reload)
       .catch((e) => report(errorMessage(e)));
+  }, [view, topicId, reload, report]);
+  const go = useCallback(
+    (section: Section, agentId?: string) => {
+      if (section === "usage") setInitialUsageAgent(agentId);
+      if (section === "topics" && current) openTopic(current.id);
+      else {
+        dispatch({ type: "visit", at: { ...home, view: section } });
+        setDrawer(false);
+      }
+    },
+    [current, openTopic],
+  );
+  const changeTab = useCallback((tab: MemoryTab) => {
+    dispatch({ type: "visit", at: { ...home, memoryTab: tab } });
+  }, []);
+  const identifyConversation = useCallback((scope: string, id: string) => {
+    dispatch({ type: "identify-chat", conversation: { scope, id } });
+  }, []);
+  const changeConversation = (
+    scope: string,
+    id: string,
+    previousId: string,
+  ) => {
+    dispatch({
+      type: "visit",
+      at: { ...home, memoryTab: "chat", conversation: { scope, id } },
+      fromConversation: { scope, id: previousId },
+    });
+    setDrawer(false);
   };
-  const go = (section: Section, agentId?: string) => {
-    if (section === "usage") setInitialUsageAgent(agentId);
-    if (section === "topics" && current) openTopic(current.id);
-    else {
-      setView(section);
+  const selectNote = (
+    id: string,
+    note: string,
+    conversation?: ConversationRef,
+  ) => {
+    dispatch({
+      type: "visit",
+      at: {
+        ...home,
+        memoryTab: memoryTab === "chat" ? "chat" : "notes",
+        conversation,
+        topicId: id,
+        focusNote: note,
+      },
+      fromConversation: conversation,
+    });
+  };
+  const toggleSidebar = useCallback(() => {
+    if (narrow) setDrawer((value) => !value);
+    else setSidebarCollapsed((value) => !value);
+  }, [narrow]);
+  const canBack = navigation.backStack.length > 0;
+  const canForward = navigation.forwardStack.length > 0;
+  const move = useCallback(
+    (forward: boolean) => {
+      if (forward ? !canForward : !canBack) return false;
+      dispatch({ type: forward ? "forward" : "back" });
       setDrawer(false);
-    }
-  };
+      return true;
+    },
+    [canBack, canForward],
+  );
+  const swipeMove = useRef(move);
+  useLayoutEffect(() => {
+    swipeMove.current = move;
+  }, [move]);
+  useEffect(
+    () =>
+      listenForHistorySwipe((forward) => {
+        if (!swipeMove.current(forward)) return false;
+        playSound("nav");
+        return true;
+      }),
+    [],
+  );
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || guide) return;
+      if (event.key === "Escape") setDrawer(false);
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey)
+        return;
+      const matches = (key: string, code: string) =>
+        event.key.toLowerCase() === key || event.code === code;
+      const modal = document.querySelector("dialog[open]");
+      if (modal && !search) return;
+      if (matches("k", "KeyK")) {
+        setSearch((value) => !value);
+        setDrawer(false);
+      } else if (matches(",", "Comma")) {
+        setSearch(false);
+        setDrawer(false);
+        setSettingsOpen(true);
+      } else if (modal) return;
+      else if (matches("[", "BracketLeft")) move(false);
+      else if (matches("]", "BracketRight")) move(true);
+      else if (matches("\\", "Backslash")) toggleSidebar();
+      else if (matches("n", "KeyN")) {
+        if (!snapshot) return;
+        if (view === "topics" && current) setNewNote((value) => value + 1);
+        else setNewConversation((value) => value + 1);
+      } else {
+        const section =
+          /^[1-7]$/.test(event.key) && sections[Number(event.key) - 1];
+        if (!section) return;
+        go(section.id);
+      }
+      event.preventDefault();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [guide, search, snapshot, current, view, move, go, toggleSidebar]);
   const providers = (
     [
       ["codex", "Codex (ChatGPT)", "codex", "chatgpt"],
@@ -311,7 +435,10 @@ function Workspace({
     if (connected) setProviderId(id);
     else if (provider.id === id) setProviderId("");
   };
-  async function askMemory(question: string): Promise<MemoryAnswer> {
+  async function askMemory(
+    question: string,
+    topicId?: string,
+  ): Promise<MemoryAnswer> {
     // Older installations granted terminal access independently of the chat setting.
     // Activate chat on the user's first question, retaining the existing topic grant.
     const chat = snapshot?.settings.ai_connections.find(
@@ -355,7 +482,7 @@ function Workspace({
           "Не удалось включить помощника. Проверьте его доступ в разделе «Связи».",
         );
     }
-    return backend.askAiMemory({ provider: provider.id, question });
+    return backend.askAiMemory({ provider: provider.id, question, topicId });
   }
   const active = sections.find((s) => s.id === view)!;
   useEffect(() => {
@@ -363,10 +490,11 @@ function Workspace({
   }, [active]);
   const navigateTour = useCallback(
     (section: "links" | "memory" | "protection", showTopics = false) => {
-      setView(section);
-      setDrawer(showTopics);
+      dispatch({ type: "visit", at: { ...home, view: section } });
+      if (showTopics && !narrow) setSidebarCollapsed(false);
+      setDrawer(showTopics && narrow);
     },
-    [],
+    [narrow],
   );
   function saveAvatar(dataUrl: string | null) {
     return act(async () => {
@@ -386,7 +514,13 @@ function Workspace({
     );
   }
   return (
-    <main className={"shell" + (isDesktop ? " native" : "")}>
+    <main
+      className={
+        "shell" +
+        (isDesktop ? " native" : "") +
+        (sidebarCollapsed ? " sidebar-collapsed" : "")
+      }
+    >
       {isDesktop && <div className="mac-title" data-tauri-drag-region />}
       <nav aria-label="Разделы" className="rail">
         <button
@@ -456,7 +590,11 @@ function Workspace({
           onClick={() => setDrawer(false)}
         />
       )}
-      <aside className={"sidebar" + (drawer ? " open" : "")}>
+      <aside
+        id="topics-sidebar"
+        inert={narrow ? !drawer : sidebarCollapsed}
+        className={"sidebar" + (drawer ? " open" : "")}
+      >
         <div className="brand-name" data-tauri-drag-region>
           {APP_NAME}
           <span> / </span>
@@ -496,6 +634,7 @@ function Workspace({
               busy={busy}
               open={openTopic}
               create={setCreateParent}
+              onDeleteTopic={(id) => void act(() => backend.deleteTopic(id))}
             />
           )}
         </div>
@@ -510,16 +649,45 @@ function Workspace({
       </aside>
       <div className="workspace">
         <header className="topbar" data-tauri-drag-region>
-          <button
-            className="mobile-topics icon-button"
-            aria-label="Открыть список тем"
-            onClick={() => setDrawer(true)}
-          >
-            <Menu size={18} />
-          </button>
           <div className="crumb">
-            <PanelLeft size={15} />
-            <span>Пространство</span>
+            <button
+              type="button"
+              className="icon-button"
+              aria-controls="topics-sidebar"
+              aria-expanded={narrow ? drawer : !sidebarCollapsed}
+              aria-label={
+                (narrow ? drawer : !sidebarCollapsed)
+                  ? "Свернуть список тем"
+                  : "Открыть список тем"
+              }
+              title={"Показать или скрыть темы (⌘\\)"}
+              onClick={toggleSidebar}
+            >
+              <PanelLeft size={16} />
+            </button>
+            <div className="history-buttons">
+              <IconButton
+                label="Назад (⌘[)"
+                disabled={!canBack}
+                onClick={() => move(false)}
+              >
+                <ChevronLeft size={17} />
+              </IconButton>
+              <IconButton
+                label="Вперёд (⌘])"
+                disabled={!canForward}
+                onClick={() => move(true)}
+              >
+                <ChevronRight size={17} />
+              </IconButton>
+            </div>
+            <button
+              className="space-home"
+              title="Пространство — на главную"
+              onClick={() => go("memory")}
+            >
+              Пространство
+            </button>
             <span className="slash">/</span>
             <strong>{active.title}</strong>
           </div>
@@ -563,6 +731,18 @@ function Workspace({
           <>
             <div className="memory-slot" hidden={view !== "memory"}>
               <Memory
+                tab={memoryTab}
+                onTabChange={changeTab}
+                focusNote={view === "memory" ? focusNote : ""}
+                selectedTopicId={view === "memory" ? topicId : ""}
+                conversation={navigation.current.conversation}
+                onActiveConversation={identifyConversation}
+                onConversationChange={changeConversation}
+                onSelectNote={selectNote}
+                showCalendar={() => go("calendar")}
+                showTasks={() => go("tasks")}
+                newRequest={newConversation}
+                calendarRevision={calendarRevision}
                 topics={topics}
                 showConnections={() => go("links")}
                 connectGithub={() => openGithub("connect")}
@@ -579,13 +759,21 @@ function Workspace({
                 showSearch={() => setSearch(true)}
               />
             </div>
+            {view === "tasks" && (
+              <OpenTasks
+                topics={topics}
+                open={openTopic}
+                act={act}
+                busy={busy}
+              />
+            )}
             {view === "topics" && (
               <TopicView
+                newRequest={newNote}
                 key={current?.id}
                 topic={current}
                 hierarchy={hierarchy}
                 open={openTopic}
-                onDeleted={() => go("memory")}
                 focusNote={focusNote}
                 act={act}
                 busy={busy}
@@ -601,7 +789,7 @@ function Workspace({
                 report={report}
                 ask={(question) => {
                   setPrep({ question });
-                  go("memory");
+                  changeTab("chat");
                 }}
               />
             )}
