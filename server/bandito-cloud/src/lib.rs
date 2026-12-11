@@ -10,7 +10,9 @@ mod sync;
 pub mod client;
 
 use axum::{
-    extract::{rejection::JsonRejection, DefaultBodyLimit, FromRequest, RawQuery, Request, State},
+    extract::{
+        rejection::JsonRejection, DefaultBodyLimit, FromRequest, Query, RawQuery, Request, State,
+    },
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{from_fn_with_state, Next},
     response::{Html, IntoResponse, Response},
@@ -32,15 +34,36 @@ pub const MAX_PAYLOAD_BYTES: usize = 256 * 1024 * 1024;
 // Allow generous JSON-escape headroom for large UTF-8 snapshots.
 const MAX_PUSH_BODY: usize = 2 * MAX_PAYLOAD_BYTES + 4 * 1024 * 1024;
 const GITHUB_RELEASES_API: &str =
-    "https://api.github.com/repos/sysrootix/bandito-dev/releases?per_page=5";
-const FALLBACK_RELEASES_URL: &str = "https://github.com/sysrootix/bandito-dev/releases";
+    "https://api.github.com/repos/sysrootix/bandito-dev/releases?per_page=10";
+const FALLBACK_RELEASES_URL: &str = "https://github.com/sysrootix/bandito-dev/releases/latest";
 const RELEASE_CACHE_TTL: Duration = Duration::from_secs(300);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PlatformAsset {
+    pub url: String,
+    pub filename: String,
+    pub size_bytes: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct PlatformDownloads {
+    pub macos_arm64: Option<PlatformAsset>,
+    pub windows_exe: Option<PlatformAsset>,
+    pub windows_msi: Option<PlatformAsset>,
+    pub linux_appimage: Option<PlatformAsset>,
+    pub linux_deb: Option<PlatformAsset>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct LatestRelease {
     pub version: Option<String>,
+    pub tag: Option<String>,
+    pub published_at: Option<String>,
     pub download_url: String,
     pub release_url: String,
+    pub filename: Option<String>,
+    pub size_bytes: Option<u64>,
+    pub downloads: PlatformDownloads,
 }
 
 #[derive(Clone)]
@@ -55,6 +78,8 @@ struct GithubRelease {
     draft: bool,
     html_url: String,
     #[serde(default)]
+    published_at: Option<String>,
+    #[serde(default)]
     assets: Vec<GithubAsset>,
 }
 
@@ -62,6 +87,14 @@ struct GithubRelease {
 struct GithubAsset {
     name: String,
     browser_download_url: String,
+    #[serde(default)]
+    size: Option<u64>,
+}
+
+#[derive(Deserialize, Default)]
+struct DownloadQuery {
+    os: Option<String>,
+    format: Option<String>,
 }
 
 #[derive(Clone)]
@@ -301,41 +334,158 @@ fn router_with_options(
 fn fallback_release() -> LatestRelease {
     LatestRelease {
         version: None,
+        tag: None,
+        published_at: None,
         download_url: FALLBACK_RELEASES_URL.to_owned(),
         release_url: FALLBACK_RELEASES_URL.to_owned(),
+        filename: None,
+        size_bytes: None,
+        downloads: PlatformDownloads::default(),
     }
 }
 
-fn select_latest_release(releases: &[GithubRelease]) -> Option<LatestRelease> {
-    let release = releases.iter().find(|r| !r.draft)?;
-    let dmg_asset = release
-        .assets
+fn to_platform_asset(asset: &GithubAsset) -> PlatformAsset {
+    PlatformAsset {
+        url: asset.browser_download_url.clone(),
+        filename: asset.name.clone(),
+        size_bytes: asset.size,
+    }
+}
+
+fn match_platform_downloads(assets: &[GithubAsset]) -> PlatformDownloads {
+    let macos_arm64 = assets
         .iter()
         .find(|a| {
             let lower = a.name.to_ascii_lowercase();
             lower.ends_with(".dmg") && (lower.contains("aarch64") || lower.contains("arm64"))
         })
         .or_else(|| {
-            release
-                .assets
+            assets
                 .iter()
                 .find(|a| a.name.to_ascii_lowercase().ends_with(".dmg"))
-        });
+        })
+        .map(to_platform_asset);
+
+    let windows_exe = assets
+        .iter()
+        .find(|a| a.name.to_ascii_lowercase().ends_with("-setup.exe"))
+        .or_else(|| {
+            assets
+                .iter()
+                .find(|a| a.name.to_ascii_lowercase().ends_with(".exe"))
+        })
+        .map(to_platform_asset);
+
+    let windows_msi = assets
+        .iter()
+        .find(|a| a.name.to_ascii_lowercase().ends_with(".msi"))
+        .map(to_platform_asset);
+
+    let linux_appimage = assets
+        .iter()
+        .find(|a| a.name.to_ascii_lowercase().ends_with(".appimage"))
+        .map(to_platform_asset);
+
+    let linux_deb = assets
+        .iter()
+        .find(|a| a.name.to_ascii_lowercase().ends_with(".deb"))
+        .map(to_platform_asset);
+
+    PlatformDownloads {
+        macos_arm64,
+        windows_exe,
+        windows_msi,
+        linux_appimage,
+        linux_deb,
+    }
+}
+
+fn select_latest_release(releases: &[GithubRelease]) -> Option<LatestRelease> {
+    let release = releases
+        .iter()
+        .find(|r| !r.draft && !r.assets.is_empty())
+        .or_else(|| releases.iter().find(|r| !r.draft))?;
+    let downloads = match_platform_downloads(&release.assets);
 
     let release_url = if release.html_url.trim().is_empty() {
         FALLBACK_RELEASES_URL.to_owned()
     } else {
         release.html_url.clone()
     };
-    let download_url = dmg_asset
-        .map(|a| a.browser_download_url.clone())
+    let primary = downloads.macos_arm64.as_ref();
+    let download_url = primary
+        .map(|a| a.url.clone())
         .unwrap_or_else(|| release_url.clone());
+    let filename = primary.map(|a| a.filename.clone());
+    let size_bytes = primary.and_then(|a| a.size_bytes);
+    let tag = release.tag_name.clone();
+    let version = tag.strip_prefix('v').unwrap_or(&tag).to_owned();
 
     Some(LatestRelease {
-        version: Some(release.tag_name.clone()),
+        version: Some(version),
+        tag: Some(tag),
+        published_at: release.published_at.clone(),
         download_url,
         release_url,
+        filename,
+        size_bytes,
+        downloads,
     })
+}
+
+fn resolve_download_os(query_os: Option<&str>, user_agent: Option<&str>) -> &'static str {
+    if let Some(raw) = query_os.map(str::trim).filter(|s| !s.is_empty()) {
+        match raw.to_ascii_lowercase().as_str() {
+            "windows" | "win" | "win64" | "win32" => return "windows",
+            "linux" | "ubuntu" | "debian" => return "linux",
+            "macos" | "mac" | "darwin" | "osx" => return "macos",
+            _ => {}
+        }
+    }
+    if let Some(ua) = user_agent {
+        let lower = ua.to_ascii_lowercase();
+        if lower.contains("windows") || lower.contains("win64") || lower.contains("win32") {
+            return "windows";
+        }
+        if (lower.contains("linux")
+            || lower.contains("ubuntu")
+            || lower.contains("fedora")
+            || lower.contains("x11"))
+            && !lower.contains("android")
+        {
+            return "linux";
+        }
+    }
+    "macos"
+}
+
+fn resolve_download_url(release: &LatestRelease, os: &str, format: Option<&str>) -> String {
+    let fmt = format.map(|s| s.trim().to_ascii_lowercase());
+    let asset = match os {
+        "windows" => match fmt.as_deref() {
+            Some("msi") => release.downloads.windows_msi.as_ref(),
+            Some("exe") => release.downloads.windows_exe.as_ref(),
+            _ => release
+                .downloads
+                .windows_exe
+                .as_ref()
+                .or(release.downloads.windows_msi.as_ref()),
+        },
+        "linux" => match fmt.as_deref() {
+            Some("deb") => release.downloads.linux_deb.as_ref(),
+            Some("appimage") => release.downloads.linux_appimage.as_ref(),
+            _ => release
+                .downloads
+                .linux_appimage
+                .as_ref()
+                .or(release.downloads.linux_deb.as_ref()),
+        },
+        _ => release.downloads.macos_arm64.as_ref(),
+    };
+
+    asset
+        .map(|a| a.url.clone())
+        .unwrap_or_else(|| FALLBACK_RELEASES_URL.to_owned())
 }
 
 async fn resolve_latest_release(app: &App) -> LatestRelease {
@@ -382,19 +532,27 @@ async fn resolve_latest_release(app: &App) -> LatestRelease {
     }
 }
 
-async fn download_latest(State(app): State<App>, headers: HeaderMap) -> impl IntoResponse {
+async fn download_latest(
+    State(app): State<App>,
+    Query(query): Query<DownloadQuery>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
     let release = resolve_latest_release(&app).await;
-    let version = release.version.clone();
+    let ua_raw = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok());
+    let platform = resolve_download_os(query.os.as_deref(), ua_raw);
+    let target_url = resolve_download_url(&release, platform, query.format.as_deref());
+    let version = release.tag.clone().or_else(|| release.version.clone());
     let referer = admin::normalize_referer(headers.get(header::REFERER).and_then(|v| v.to_str().ok()));
-    let user_agent =
-        admin::truncate_user_agent(headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()));
+    let user_agent = admin::truncate_user_agent(ua_raw);
     let created_at = now();
     if let Err(err) = app
         .db
         .write(move |conn| {
             conn.execute(
-                "INSERT INTO downloads(version, referer, user_agent, created_at) VALUES(?1, ?2, ?3, ?4)",
-                rusqlite::params![version, referer, user_agent, created_at],
+                "INSERT INTO downloads(version, referer, user_agent, platform, created_at) VALUES(?1, ?2, ?3, ?4, ?5)",
+                rusqlite::params![version, referer, user_agent, platform, created_at],
             )?;
             Ok(())
         })
@@ -402,10 +560,7 @@ async fn download_latest(State(app): State<App>, headers: HeaderMap) -> impl Int
     {
         tracing::warn!(error = %err, "failed to record download event");
     }
-    (
-        StatusCode::FOUND,
-        [(header::LOCATION, release.download_url)],
-    )
+    (StatusCode::FOUND, [(header::LOCATION, target_url)])
 }
 
 async fn latest_release(State(app): State<App>) -> Json<LatestRelease> {
@@ -423,46 +578,129 @@ mod release_tests {
     use tokio::net::TcpListener;
 
     #[test]
-    fn selects_non_draft_aarch64_dmg_and_falls_back_to_generic_dmg() {
+    fn selects_non_draft_release_with_all_platform_assets() {
         let releases = vec![
             GithubRelease {
                 tag_name: "v1.3.0-draft".into(),
                 draft: true,
                 html_url: "https://github.com/sysrootix/bandito-dev/releases/tag/v1.3.0-draft"
                     .into(),
+                published_at: None,
                 assets: vec![GithubAsset {
                     name: "Bandito-1.3.0-aarch64.dmg".into(),
                     browser_download_url: "https://example.invalid/draft.dmg".into(),
+                    size: Some(10_000_000),
                 }],
             },
             GithubRelease {
-                tag_name: "v1.2.0".into(),
+                tag_name: "v1.2.3-empty".into(),
                 draft: false,
-                html_url: "https://github.com/sysrootix/bandito-dev/releases/tag/v1.2.0".into(),
+                html_url: "https://github.com/sysrootix/bandito-dev/releases/tag/v1.2.3-empty"
+                    .into(),
+                published_at: Some("2026-12-12T00:00:00Z".into()),
+                assets: vec![],
+            },
+            GithubRelease {
+                tag_name: "v1.2.2".into(),
+                draft: false,
+                html_url: "https://github.com/sysrootix/bandito-dev/releases/tag/v1.2.2".into(),
+                published_at: Some("2026-12-11T12:00:00Z".into()),
                 assets: vec![
                     GithubAsset {
-                        name: "Bandito-1.2.0-x86_64.dmg".into(),
+                        name: "Bandito-1.2.2-x86_64.dmg".into(),
                         browser_download_url: "https://example.invalid/intel.dmg".into(),
+                        size: Some(14_000_000),
                     },
                     GithubAsset {
-                        name: "Bandito-1.2.0-arm64.dmg".into(),
+                        name: "Bandito-1.2.2-arm64.dmg".into(),
                         browser_download_url: "https://example.invalid/arm64.dmg".into(),
+                        size: Some(15_000_000),
+                    },
+                    GithubAsset {
+                        name: "Bandito_1.2.2_x64-setup.exe".into(),
+                        browser_download_url: "https://example.invalid/setup.exe".into(),
+                        size: Some(12_500_000),
+                    },
+                    GithubAsset {
+                        name: "Bandito_1.2.2_x64_en-US.msi".into(),
+                        browser_download_url: "https://example.invalid/setup.msi".into(),
+                        size: Some(13_100_000),
+                    },
+                    GithubAsset {
+                        name: "Bandito_1.2.2_amd64.AppImage".into(),
+                        browser_download_url: "https://example.invalid/bandito.AppImage".into(),
+                        size: Some(16_200_000),
+                    },
+                    GithubAsset {
+                        name: "Bandito_1.2.2_amd64.deb".into(),
+                        browser_download_url: "https://example.invalid/bandito.deb".into(),
+                        size: Some(11_800_000),
                     },
                 ],
             },
         ];
 
         let selected = select_latest_release(&releases).unwrap();
-        assert_eq!(selected.version.as_deref(), Some("v1.2.0"));
+        assert_eq!(selected.version.as_deref(), Some("1.2.2"));
+        assert_eq!(selected.tag.as_deref(), Some("v1.2.2"));
+        assert_eq!(
+            selected.published_at.as_deref(),
+            Some("2026-12-11T12:00:00Z")
+        );
         assert_eq!(selected.download_url, "https://example.invalid/arm64.dmg");
         assert_eq!(
+            selected.filename.as_deref(),
+            Some("Bandito-1.2.2-arm64.dmg")
+        );
+        assert_eq!(selected.size_bytes, Some(15_000_000));
+        assert_eq!(
             selected.release_url,
-            "https://github.com/sysrootix/bandito-dev/releases/tag/v1.2.0"
+            "https://github.com/sysrootix/bandito-dev/releases/tag/v1.2.2"
+        );
+        assert_eq!(
+            selected.downloads.macos_arm64.as_ref().unwrap().url,
+            "https://example.invalid/arm64.dmg"
+        );
+        assert_eq!(
+            selected.downloads.windows_exe.as_ref().unwrap().url,
+            "https://example.invalid/setup.exe"
+        );
+        assert_eq!(
+            selected.downloads.windows_msi.as_ref().unwrap().url,
+            "https://example.invalid/setup.msi"
+        );
+        assert_eq!(
+            selected.downloads.linux_appimage.as_ref().unwrap().url,
+            "https://example.invalid/bandito.AppImage"
+        );
+        assert_eq!(
+            selected.downloads.linux_deb.as_ref().unwrap().url,
+            "https://example.invalid/bandito.deb"
         );
     }
 
+    #[test]
+    fn resolves_os_from_query_or_user_agent() {
+        assert_eq!(resolve_download_os(Some("windows"), None), "windows");
+        assert_eq!(resolve_download_os(Some("LINUX"), None), "linux");
+        assert_eq!(resolve_download_os(Some("macos"), Some("Windows NT 10.0")), "macos");
+        assert_eq!(
+            resolve_download_os(None, Some("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")),
+            "windows"
+        );
+        assert_eq!(
+            resolve_download_os(None, Some("Mozilla/5.0 (X11; Ubuntu; Linux x86_64)")),
+            "linux"
+        );
+        assert_eq!(
+            resolve_download_os(None, Some("Mozilla/5.0 (Linux; Android 14; Pixel 8)")),
+            "macos"
+        );
+        assert_eq!(resolve_download_os(None, None), "macos");
+    }
+
     #[tokio::test]
-    async fn download_and_latest_release_cache_github_response_and_redirect() {
+    async fn download_and_latest_release_cache_github_response_and_route_by_platform() {
         let hits = Arc::new(AtomicUsize::new(0));
         let mock_hits = hits.clone();
         let mock_github = Router::new().route(
@@ -473,18 +711,198 @@ mod release_tests {
                     hits.fetch_add(1, Ordering::SeqCst);
                     Json(json!([
                         {
-                            "tag_name": "v1.2.0",
+                            "tag_name": "v1.2.2",
                             "draft": false,
-                            "html_url": "https://github.com/sysrootix/bandito-dev/releases/tag/v1.2.0",
+                            "published_at": "2026-12-11T18:00:00Z",
+                            "html_url": "https://github.com/sysrootix/bandito-dev/releases/tag/v1.2.2",
                             "assets": [
                                 {
-                                    "name": "Bandito_1.2.0_aarch64.dmg",
-                                    "browser_download_url": "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.0/Bandito_1.2.0_aarch64.dmg"
+                                    "name": "Bandito_1.2.2_aarch64.dmg",
+                                    "browser_download_url": "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.2/Bandito_1.2.2_aarch64.dmg",
+                                    "size": 15000000
+                                },
+                                {
+                                    "name": "Bandito_1.2.2_x64-setup.exe",
+                                    "browser_download_url": "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.2/Bandito_1.2.2_x64-setup.exe",
+                                    "size": 12400000
+                                },
+                                {
+                                    "name": "Bandito_1.2.2_x64_en-US.msi",
+                                    "browser_download_url": "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.2/Bandito_1.2.2_x64_en-US.msi",
+                                    "size": 13100000
+                                },
+                                {
+                                    "name": "Bandito_1.2.2_amd64.AppImage",
+                                    "browser_download_url": "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.2/Bandito_1.2.2_amd64.AppImage",
+                                    "size": 16200000
+                                },
+                                {
+                                    "name": "Bandito_1.2.2_amd64.deb",
+                                    "browser_download_url": "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.2/Bandito_1.2.2_amd64.deb",
+                                    "size": 11800000
                                 }
                             ]
                         }
                     ]))
                 }
+            }),
+        );
+        let gh_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let gh_addr = gh_listener.local_addr().unwrap();
+        let gh_task = tokio::spawn(async move { axum::serve(gh_listener, mock_github).await.unwrap() });
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let app = router_with_options(
+            dir.path(),
+            None,
+            Some(Arc::new("test-admin-token-123456".into())),
+            &format!("http://{gh_addr}/releases"),
+        )
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let app_task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let no_redirect = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+
+        // Explicit OS & format query params
+        for (path, expected) in [
+            (
+                "/download?os=macos",
+                "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.2/Bandito_1.2.2_aarch64.dmg",
+            ),
+            (
+                "/download?os=windows",
+                "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.2/Bandito_1.2.2_x64-setup.exe",
+            ),
+            (
+                "/download?os=windows&format=msi",
+                "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.2/Bandito_1.2.2_x64_en-US.msi",
+            ),
+            (
+                "/download?os=linux",
+                "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.2/Bandito_1.2.2_amd64.AppImage",
+            ),
+            (
+                "/download?os=linux&format=deb",
+                "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.2/Bandito_1.2.2_amd64.deb",
+            ),
+        ] {
+            let dl = no_redirect
+                .get(format!("{origin}{path}"))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(dl.status(), StatusCode::FOUND, "{path}");
+            assert_eq!(dl.headers()[header::LOCATION], expected, "{path}");
+        }
+
+        // Auto-detect from User-Agent when ?os is omitted
+        let win_ua = no_redirect
+            .get(format!("{origin}/download"))
+            .header(
+                header::USER_AGENT,
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            )
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(win_ua.status(), StatusCode::FOUND);
+        assert_eq!(
+            win_ua.headers()[header::LOCATION],
+            "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.2/Bandito_1.2.2_x64-setup.exe"
+        );
+
+        let linux_ua = no_redirect
+            .get(format!("{origin}/download"))
+            .header(
+                header::USER_AGENT,
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
+            )
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(linux_ua.status(), StatusCode::FOUND);
+        assert_eq!(
+            linux_ua.headers()[header::LOCATION],
+            "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.2/Bandito_1.2.2_amd64.AppImage"
+        );
+
+        let meta: serde_json::Value = no_redirect
+            .get(format!("{origin}/api/v1/latest-release"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(meta["version"], "1.2.2");
+        assert_eq!(meta["tag"], "v1.2.2");
+        assert_eq!(meta["published_at"], "2026-12-11T18:00:00Z");
+        assert_eq!(meta["filename"], "Bandito_1.2.2_aarch64.dmg");
+        assert_eq!(meta["size_bytes"], 15000000);
+        assert_eq!(
+            meta["download_url"],
+            "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.2/Bandito_1.2.2_aarch64.dmg"
+        );
+        assert_eq!(
+            meta["downloads"]["windows_exe"]["filename"],
+            "Bandito_1.2.2_x64-setup.exe"
+        );
+        assert_eq!(
+            meta["downloads"]["linux_deb"]["size_bytes"],
+            11800000
+        );
+        // All calls hit the 5-minute in-memory cache.
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        // Admin stats include download_platforms breakdown
+        let stats: serde_json::Value = no_redirect
+            .get(format!("{origin}/api/v1/admin/stats"))
+            .header(header::AUTHORIZATION, "Bearer test-admin-token-123456")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let platforms = stats["download_platforms"].as_array().unwrap();
+        assert!(platforms
+            .iter()
+            .any(|p| p["platform"] == "windows" && p["count"] == 3));
+        assert!(platforms
+            .iter()
+            .any(|p| p["platform"] == "linux" && p["count"] == 3));
+        assert!(platforms
+            .iter()
+            .any(|p| p["platform"] == "macos" && p["count"] == 1));
+
+        app_task.abort();
+        gh_task.abort();
+    }
+
+    #[tokio::test]
+    async fn download_redirects_to_releases_latest_when_requested_platform_missing() {
+        let mock_github = Router::new().route(
+            "/releases",
+            get(|| async {
+                Json(json!([
+                    {
+                        "tag_name": "v1.2.1",
+                        "draft": false,
+                        "html_url": "https://github.com/sysrootix/bandito-dev/releases/tag/v1.2.1",
+                        "assets": [
+                            {
+                                "name": "Bandito_1.2.1_aarch64.dmg",
+                                "browser_download_url": "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.1/Bandito_1.2.1_aarch64.dmg",
+                                "size": 15000000
+                            }
+                        ]
+                    }
+                ]))
             }),
         );
         let gh_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -508,16 +926,21 @@ mod release_tests {
             .build()
             .unwrap();
 
-        let dl = no_redirect
-            .get(format!("{origin}/download"))
+        let win_dl = no_redirect
+            .get(format!("{origin}/download?os=windows"))
             .send()
             .await
             .unwrap();
-        assert_eq!(dl.status(), StatusCode::FOUND);
-        assert_eq!(
-            dl.headers()[header::LOCATION],
-            "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.0/Bandito_1.2.0_aarch64.dmg"
-        );
+        assert_eq!(win_dl.status(), StatusCode::FOUND);
+        assert_eq!(win_dl.headers()[header::LOCATION], FALLBACK_RELEASES_URL);
+
+        let linux_dl = no_redirect
+            .get(format!("{origin}/download?os=linux"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(linux_dl.status(), StatusCode::FOUND);
+        assert_eq!(linux_dl.headers()[header::LOCATION], FALLBACK_RELEASES_URL);
 
         let meta: serde_json::Value = no_redirect
             .get(format!("{origin}/api/v1/latest-release"))
@@ -527,17 +950,11 @@ mod release_tests {
             .json()
             .await
             .unwrap();
-        assert_eq!(meta["version"], "v1.2.0");
-        assert_eq!(
-            meta["download_url"],
-            "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.0/Bandito_1.2.0_aarch64.dmg"
-        );
-        assert_eq!(
-            meta["release_url"],
-            "https://github.com/sysrootix/bandito-dev/releases/tag/v1.2.0"
-        );
-        // Second call hit the 5-minute in-memory cache.
-        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert!(meta["downloads"]["macos_arm64"].is_object());
+        assert!(meta["downloads"]["windows_exe"].is_null());
+        assert!(meta["downloads"]["windows_msi"].is_null());
+        assert!(meta["downloads"]["linux_appimage"].is_null());
+        assert!(meta["downloads"]["linux_deb"].is_null());
 
         app_task.abort();
         gh_task.abort();

@@ -550,6 +550,12 @@ pub(crate) struct OsStat {
 }
 
 #[derive(Serialize)]
+pub(crate) struct PlatformStat {
+    platform: String,
+    count: i64,
+}
+
+#[derive(Serialize)]
 pub(crate) struct LangStat {
     lang: String,
     count: i64,
@@ -594,6 +600,7 @@ pub(crate) struct AdminStatsResponse {
     traffic_sources: Vec<ReferrerStat>,
     top_pages: Vec<PageStat>,
     os_breakdown: Vec<OsStat>,
+    download_platforms: Vec<PlatformStat>,
     lang_breakdown: Vec<LangStat>,
     ai_bots: Vec<BotStat>,
     users: Vec<AdminUserRow>,
@@ -854,6 +861,23 @@ pub(crate) async fn stats(
                 rows
             };
 
+            let download_platforms = {
+                let mut stmt = conn.prepare(
+                    "SELECT COALESCE(NULLIF(platform, ''), 'unknown') AS platform, COUNT(*) AS cnt \
+                     FROM downloads \
+                     GROUP BY platform ORDER BY cnt DESC, platform ASC LIMIT 10",
+                )?;
+                let rows = stmt
+                    .query_map([], |r| {
+                        Ok(PlatformStat {
+                            platform: r.get(0)?,
+                            count: r.get(1)?,
+                        })
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                rows
+            };
+
             let lang_breakdown = {
                 let mut stmt = conn.prepare(
                     "SELECT lang, COUNT(*) AS cnt \
@@ -970,6 +994,7 @@ pub(crate) async fn stats(
                 traffic_sources,
                 top_pages,
                 os_breakdown,
+                download_platforms,
                 lang_breakdown,
                 ai_bots,
                 users,

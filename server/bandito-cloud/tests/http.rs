@@ -274,6 +274,10 @@ async fn website_pages_are_public_html() {
             "/",
             &[
                 "href=\"/download\"",
+                "href=\"/download?os=macos\"",
+                "href=\"/download?os=windows",
+                "href=\"/download?os=linux",
+                "macOS 13+, Windows 10/11, Linux",
                 "/api/v1/latest-release",
                 "bandito.web.lang",
                 "Windsurf",
@@ -538,17 +542,26 @@ async fn download_redirects_and_latest_release_returns_json() {
         .build()
         .unwrap();
 
-    let download = no_redirect
-        .get(format!("{}/download", server.origin))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(download.status(), StatusCode::FOUND);
-    let location = download.headers()["location"].to_str().unwrap();
-    assert!(
-        location.starts_with("https://github.com/sysrootix/bandito-dev/releases"),
-        "unexpected redirect location: {location}"
-    );
+    for path in [
+        "/download",
+        "/download?os=macos",
+        "/download?os=windows",
+        "/download?os=windows&format=msi",
+        "/download?os=linux",
+        "/download?os=linux&format=deb",
+    ] {
+        let download = no_redirect
+            .get(format!("{}{path}", server.origin))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(download.status(), StatusCode::FOUND, "{path}");
+        let location = download.headers()["location"].to_str().unwrap();
+        assert!(
+            location.starts_with("https://github.com/sysrootix/bandito-dev/releases"),
+            "unexpected redirect location for {path}: {location}"
+        );
+    }
 
     let meta = check(
         server.api(Method::GET, "latest-release"),
@@ -564,6 +577,20 @@ async fn download_redirects_and_latest_release_returns_json() {
         .unwrap()
         .starts_with("https://github.com/sysrootix/bandito-dev/releases"));
     assert!(meta.get("version").is_some());
+    assert!(meta.get("tag").is_some());
+    assert!(meta.get("downloads").and_then(|d| d.as_object()).is_some());
+    for key in [
+        "macos_arm64",
+        "windows_exe",
+        "windows_msi",
+        "linux_appimage",
+        "linux_deb",
+    ] {
+        assert!(
+            meta["downloads"].as_object().unwrap().contains_key(key),
+            "missing downloads.{key}"
+        );
+    }
 
     server.task.abort();
 }

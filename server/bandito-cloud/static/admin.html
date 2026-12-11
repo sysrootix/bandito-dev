@@ -1060,8 +1060,12 @@
           <div class="panel">
             <div class="panel-head">
               <div>
-                <h2 class="panel-title">ОС посетителей</h2>
-                <div class="panel-sub">macOS vs Windows / iOS / Android / Linux</div>
+                <h2 class="panel-title">ОС и платформы</h2>
+                <div class="panel-sub">macOS vs Windows / Linux / iOS / Android</div>
+              </div>
+              <div id="os-tabs" class="pills" role="tablist">
+                <button class="pill-btn active" type="button" data-os-tab="visits">Визиты</button>
+                <button class="pill-btn" type="button" data-os-tab="downloads">Скачивания</button>
               </div>
             </div>
             <div id="os-list" class="ref-list"></div>
@@ -1151,6 +1155,7 @@
           data: null,
           feedbackFilter: "all",
           sourceTab: "visits",
+          osTab: "visits",
         };
 
         const els = {
@@ -1181,6 +1186,7 @@
           chartTooltip: document.getElementById("chart-tooltip"),
           sourceTabs: document.getElementById("source-tabs"),
           referrersList: document.getElementById("referrers-list"),
+          osTabs: document.getElementById("os-tabs"),
           osList: document.getElementById("os-list"),
           langList: document.getElementById("lang-list"),
           pagesList: document.getElementById("pages-list"),
@@ -1549,11 +1555,29 @@
           }
         }
 
-        function renderBreakdowns(data) {
-          renderBarList(els.osList, data.os_breakdown, {
-            labelKey: "os",
-            emptyText: "Пока нет данных об ОС",
+        function renderOsBreakdown() {
+          els.osTabs.querySelectorAll(".pill-btn").forEach((btn) => {
+            btn.classList.toggle("active", btn.dataset.osTab === state.osTab);
           });
+          if (!state.data) return;
+          if (state.osTab === "downloads") {
+            const labels = { macos: "macOS", windows: "Windows", linux: "Linux", unknown: "Другие" };
+            renderBarList(els.osList, state.data.download_platforms, {
+              labelKey: "platform",
+              formatLabel: (v) => labels[String(v || "unknown").toLowerCase()] || String(v),
+              emptyText: "Пока нет данных о платформах скачиваний",
+              fillClass: "fill-amber",
+            });
+          } else {
+            renderBarList(els.osList, state.data.os_breakdown, {
+              labelKey: "os",
+              emptyText: "Пока нет данных об ОС",
+            });
+          }
+        }
+
+        function renderBreakdowns(data) {
+          renderOsBreakdown();
           renderBarList(els.langList, data.lang_breakdown, {
             labelKey: "lang",
             formatLabel: (v) => String(v || "other").toUpperCase(),
@@ -1844,6 +1868,13 @@
           if (!btn) return;
           state.sourceTab = btn.dataset.sourceTab;
           renderSources();
+        });
+
+        els.osTabs.addEventListener("click", (e) => {
+          const btn = e.target.closest(".pill-btn");
+          if (!btn) return;
+          state.osTab = btn.dataset.osTab;
+          renderOsBreakdown();
         });
 
         els.feedbackFilters.addEventListener("click", (e) => {
