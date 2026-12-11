@@ -4,6 +4,8 @@ import {
   demoAsk,
   demoDictation,
   demoCalendarSources,
+  demoAppleCalendars,
+  demoOpenExternalUrl,
   demoCalendarEvents,
   demoConnectCalendar,
   demoDisconnectCalendar,
@@ -22,6 +24,7 @@ import {
   demoCloudSync,
 } from "./demo";
 import type {
+  AppleCalendarInfo,
   CalendarEventItem,
   CalendarSource,
   FolderImportResult,
@@ -65,6 +68,14 @@ export const backend = {
   }) => call<MemoryAnswer>("ask_ai_memory", args, () => demoAsk(demo!, args)),
   startDictation: () => call("start_dictation", {}, demoDictation.start),
   stopDictation: () => call("stop_dictation", {}, demoDictation.stop),
+  listAppleCalendars: () =>
+    call<AppleCalendarInfo[]>(
+      "list_apple_calendars",
+      {},
+      () => demoAppleCalendars,
+    ),
+  openExternalUrl: (url: string) =>
+    call<void>("open_external_url", { url }, () => demoOpenExternalUrl(url)),
   listCalendarSources: () =>
     call<CalendarSource[]>(
       "list_calendar_sources",

@@ -1,5 +1,6 @@
 import { dateKey } from "./calendarDate";
 import type {
+  AppleCalendarInfo,
   CalendarEventItem,
   CalendarSource,
   FolderImportResult,
@@ -491,6 +492,16 @@ export async function demoAsk(
 
 // The browser preview has no access to macOS accounts or private calendar feeds.
 export const demoCalendarSources: CalendarSource[] = [];
+export const demoAppleCalendars: AppleCalendarInfo[] = [];
+
+export function demoOpenExternalUrl(url: string) {
+  if (!/^https:\/\/[^/?#@\s\\]+(?:[/?#]|$)/.test(url) || /[\s\\]/.test(url)) {
+    throw new Error("Введите полную ссылку HTTPS.");
+  }
+  const target = new URL(url);
+  window.open(target.href, "_blank", "noopener,noreferrer");
+}
+
 const relativeDate = (offset: number) => {
   const day = new Date();
   day.setDate(day.getDate() + offset);

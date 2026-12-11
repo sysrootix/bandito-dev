@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import type { KeyboardEvent } from "react";
 import {
   Apple,
@@ -13,6 +14,7 @@ import {
   MapPin,
   MessageCircle,
   Plus,
+  RefreshCw,
   SquarePen,
   X,
 } from "lucide-react";
@@ -45,6 +47,15 @@ function localDay(key: string) {
 }
 function addDays(day: Date, delta: number) {
   return new Date(day.getFullYear(), day.getMonth(), day.getDate() + delta, 12);
+}
+function CalendarDot({ color }: { color?: string | null }) {
+  return (
+    <i
+      className="cal-dot cal-dot-event"
+      aria-hidden="true"
+      style={{ backgroundColor: color || undefined }}
+    />
+  );
 }
 function eventTime(event: CalendarEventItem) {
   if (event.allDay) return "Весь день";
@@ -80,6 +91,8 @@ export function CalendarView({
   const [composing, setComposing] = useState(false);
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
+  const refreshEvents = useRef<(manual?: boolean) => void>(() => {});
+  const [refreshing, setRefreshing] = useState(false);
   const [retry, setRetry] = useState(0);
   const [sourceState, setSourceState] = useState<{
     key: string;
@@ -99,17 +112,39 @@ export function CalendarView({
   const startDate = dateKey(monday);
   const endDate = dateKey(days[6]);
   const sourcesKey = revision + "/" + retry;
-  const eventsKey = sourcesKey + "/" + startDate;
   const inbox = topics.find((topic) => topic.id === "today") ?? topics[0];
   const noteTopic = topics.find((topic) => topic.id === "calls") ?? inbox;
 
   useEffect(() => {
-    const refresh = () => setToday(dateKey(new Date()));
-    const tick = window.setInterval(refresh, 60_000);
+    let active = true;
+    let debounceTimer: number | undefined;
+    let unlisten: (() => void) | undefined;
+    const refresh = () => {
+      setToday(dateKey(new Date()));
+      refreshEvents.current();
+    };
+    const poll = window.setInterval(refresh, 20_000);
     window.addEventListener("focus", refresh);
+    if (isDesktop) {
+      void listen("calendar-changed", () => {
+        if (!active) return;
+        window.clearTimeout(debounceTimer);
+        debounceTimer = window.setTimeout(refresh, 250);
+      })
+        .then((stop) => {
+          if (active) unlisten = stop;
+          else stop();
+        })
+        .catch(() => {
+          // Focus and polling still refresh when native notifications are unavailable.
+        });
+    }
     return () => {
-      window.clearInterval(tick);
+      active = false;
+      window.clearInterval(poll);
+      window.clearTimeout(debounceTimer);
       window.removeEventListener("focus", refresh);
+      unlisten?.();
     };
   }, []);
 
@@ -140,19 +175,52 @@ export function CalendarView({
 
   useEffect(() => {
     let active = true;
-    backend
-      .getCalendarEvents({ startDate, endDate })
-      .then((items) => {
-        if (active) setResult({ key: eventsKey, items, error: "" });
-      })
-      .catch((cause) => {
-        if (active)
-          setResult({ key: eventsKey, items: [], error: calendarError(cause) });
-      });
+    let fetching = false;
+    let requested = false;
+    let manualStart: number | undefined;
+    let spinnerTimer: number | undefined;
+    setRefreshing(false);
+    // Read one snapshot at a time and replay changes received while it was loading.
+    async function refresh(manual = false) {
+      if (manual) {
+        window.clearTimeout(spinnerTimer);
+        manualStart = performance.now();
+        setRefreshing(true);
+      }
+      if (fetching) {
+        requested = true;
+        return;
+      }
+      fetching = true;
+      do {
+        requested = false;
+        try {
+          const items = await backend.getCalendarEvents({ startDate, endDate });
+          if (active) setResult({ key: startDate, items, error: "" });
+        } catch (cause) {
+          if (active)
+            setResult((previous) => ({
+              key: startDate,
+              items: previous?.key === startDate ? previous.items : [],
+              error: calendarError(cause),
+            }));
+        }
+      } while (active && requested);
+      fetching = false;
+      if (active && manualStart !== undefined) {
+        const remaining = Math.max(0, 450 - (performance.now() - manualStart));
+        spinnerTimer = window.setTimeout(() => setRefreshing(false), remaining);
+        manualStart = undefined;
+      }
+    }
+    refreshEvents.current = refresh;
+    void refresh();
     return () => {
       active = false;
+      window.clearTimeout(spinnerTimer);
+      refreshEvents.current = () => {};
     };
-  }, [startDate, endDate, eventsKey]);
+  }, [startDate, endDate, sourcesKey]);
 
   useEffect(() => {
     if (moveFocus.current) {
@@ -163,8 +231,8 @@ export function CalendarView({
     }
   }, [selected]);
 
-  const events = result?.key === eventsKey ? result.items : [];
-  const loaded = result?.key === eventsKey;
+  const events = result?.key === startDate ? result.items : [];
+  const loaded = result?.key === startDate;
   const error =
     (loaded && result.error) ||
     (sourceState?.key === sourcesKey && sourceState.error);
@@ -188,7 +256,12 @@ export function CalendarView({
   const dayTasks = tasks.filter(
     ({ scheduled }) => (scheduled ?? today) === selected,
   );
-  const hasEvents = new Set(events.map((event) => event.date));
+  const dayColors = new Map<string, Set<string>>();
+  for (const event of events) {
+    const colors = dayColors.get(event.date) ?? new Set<string>();
+    colors.add(event.calendarColor || "var(--accent)");
+    dayColors.set(event.date, colors);
+  }
   const hasTasks = new Set(tasks.map(({ scheduled }) => scheduled ?? today));
   const appleAvailable =
     sourceState?.key === sourcesKey &&
@@ -270,14 +343,26 @@ export function CalendarView({
     <div className="page cal-page">
       <header className="cal-title">
         <h1>Календарь</h1>
-        <button
-          type="button"
-          className="cal-button cal-sources-button"
-          onClick={configure}
-        >
-          <CalendarPlus size={15} />
-          <span>Настроить календари</span>
-        </button>
+        <div className="cal-header-actions">
+          <IconButton
+            label="Обновить календарь"
+            disabled={refreshing}
+            onClick={() => refreshEvents.current(true)}
+          >
+            <RefreshCw
+              size={15}
+              className={refreshing ? "cal-refreshing" : undefined}
+            />
+          </IconButton>
+          <button
+            type="button"
+            className="cal-button cal-sources-button"
+            onClick={configure}
+          >
+            <CalendarPlus size={15} />
+            <span>Настроить календари</span>
+          </button>
+        </div>
       </header>
       <div className="cal-week-card">
         <div className="cal-week-toolbar">
@@ -315,7 +400,7 @@ export function CalendarView({
           {days.map((date) => {
             const key = dateKey(date);
             const marks = [
-              hasEvents.has(key) && "есть события",
+              dayColors.has(key) && "есть события",
               hasTasks.has(key) && "есть задачи",
             ].filter(Boolean);
             return (
@@ -332,9 +417,11 @@ export function CalendarView({
                 <span>{shortWeekday.format(date)}</span>
                 <strong>{date.getDate()}</strong>
                 <span className="cal-dots" aria-hidden="true">
-                  {hasEvents.has(key) && (
-                    <i className="cal-dot cal-dot-event" />
-                  )}
+                  {Array.from(dayColors.get(key) ?? [])
+                    .slice(0, 3)
+                    .map((color) => (
+                      <CalendarDot key={color} color={color} />
+                    ))}
                   {hasTasks.has(key) && <i className="cal-dot cal-dot-task" />}
                 </span>
               </button>
@@ -382,10 +469,16 @@ export function CalendarView({
                       }}
                     >
                       <span className="cal-event-time">{eventTime(event)}</span>
-                      <span className="cal-event-main">
+                      <span
+                        className="cal-event-main"
+                        style={{
+                          borderLeftColor:
+                            event.calendarColor || "var(--accent)",
+                        }}
+                      >
                         <strong>{event.title}</strong>
                         <span className="cal-badge">
-                          <i className="cal-dot cal-dot-event" />
+                          <CalendarDot color={event.calendarColor} />
                           {event.calendarName || "Календарь"}
                         </span>
                         {event.location && (
@@ -535,7 +628,7 @@ export function CalendarView({
             <div className="cal-detail">
               <h2>{detail.title}</h2>
               <span className="cal-badge">
-                <i className="cal-dot cal-dot-event" />
+                <CalendarDot color={detail.calendarColor} />
                 {detail.calendarName || "Календарь"}
               </span>
               <p>
@@ -553,9 +646,7 @@ export function CalendarView({
                 </p>
               )}
               {detail.notes && (
-                <div className="cal-detail-notes selectable-text">
-                  {detail.notes}
-                </div>
+                <div className="cal-detail-notes">{detail.notes}</div>
               )}
               <div className="cal-detail-actions">
                 <button
