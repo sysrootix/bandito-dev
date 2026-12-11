@@ -266,6 +266,11 @@ async fn website_pages_are_public_html() {
         (
             "/",
             &[
+                "href=\"/download\"",
+                "/api/v1/latest-release",
+                "bandito.web.lang",
+                "Windsurf",
+                "Antigravity",
                 "github.com/sysrootix/bandito-dev/releases",
                 "href=\"/policy\"",
                 "href=\"/service\"",
@@ -514,6 +519,44 @@ async fn feedback_stores_anonymous_and_authenticated_reports_and_validates_input
     assert_eq!(authed_row.0.as_deref(), Some("feedback@example.org"));
     assert_eq!(authed_row.1, "idea");
     assert_eq!(authed_row.2, "Добавить экспорт в PDF");
+
+    server.task.abort();
+}
+
+#[tokio::test]
+async fn download_redirects_and_latest_release_returns_json() {
+    let server = Server::new().await;
+    let no_redirect = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+
+    let download = no_redirect
+        .get(format!("{}/download", server.origin))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(download.status(), StatusCode::FOUND);
+    let location = download.headers()["location"].to_str().unwrap();
+    assert!(
+        location.starts_with("https://github.com/sysrootix/bandito-dev/releases"),
+        "unexpected redirect location: {location}"
+    );
+
+    let meta = check(
+        server.api(Method::GET, "latest-release"),
+        StatusCode::OK,
+    )
+    .await;
+    assert!(meta["download_url"]
+        .as_str()
+        .unwrap()
+        .starts_with("https://github.com/sysrootix/bandito-dev/releases"));
+    assert!(meta["release_url"]
+        .as_str()
+        .unwrap()
+        .starts_with("https://github.com/sysrootix/bandito-dev/releases"));
+    assert!(meta.get("version").is_some());
 
     server.task.abort();
 }
