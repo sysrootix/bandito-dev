@@ -13,6 +13,7 @@ const PRIVATE_PATHS: &[&str] = &[
     ".bandito/index.db*",
     ".bandito/cloud-session.json",
     ".bandito/calendars.json",
+    ".bandito/google-accounts.json",
     ".bandito/secrets",
     ".bandito/linked",
     ".bandito/linked-maps",

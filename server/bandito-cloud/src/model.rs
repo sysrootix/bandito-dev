@@ -78,3 +78,42 @@ pub struct Conflict {
     pub payload_json: Option<String>,
     pub updated_at: Option<String>,
 }
+
+#[derive(Serialize, Deserialize)]
+pub struct GoogleConfig {
+    pub enabled: bool,
+    pub client_id: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoogleExchange {
+    pub code: String,
+    pub code_verifier: String,
+    pub redirect_uri: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct GoogleAccountTokens {
+    pub access_token: String,
+    pub refresh_token: Option<String>,
+    pub expires_in: u64,
+    pub scope: String,
+    pub email: String,
+    pub name: Option<String>,
+    pub picture: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoogleRefresh {
+    pub refresh_token: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct GoogleAccessToken {
+    pub access_token: String,
+    pub expires_in: u64,
+    #[serde(default)]
+    pub scope: String,
+}

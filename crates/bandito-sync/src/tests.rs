@@ -38,6 +38,7 @@ fn init_ignores_keys_and_cache_and_preserves_user_patterns() -> Result<()> {
     }
     fs::write(dir.path().join("personal.txt"), "ignored")?;
     for path in [
+        ".bandito/google-accounts.json",
         ".bandito/index.db-undo",
         ".bandito/index.db-tmp-123",
         ".bandito/index.db-lock",
@@ -71,6 +72,7 @@ fn sync_refuses_private_files_already_in_the_index() -> Result<()> {
     let engine = SyncEngine::new(dir.path());
     engine.init_repo()?;
     for private in [
+        ".bandito/google-accounts.json",
         ".bandito/secrets/secrets.enc.json",
         ".kora/cloud-session.json",
     ] {

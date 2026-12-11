@@ -4,6 +4,7 @@ import {
   CalendarDays,
   Layers3,
   ListChecks,
+  Mail,
   ShieldCheck,
   Workflow,
 } from "lucide-react";
@@ -13,6 +14,7 @@ import type { Topic } from "./model";
 export const sections = [
   { id: "memory", title: "Память", icon: Layers3 },
   { id: "topics", title: "Темы", icon: BookOpen },
+  { id: "mail", title: "Почта", icon: Mail },
   { id: "calendar", title: "Календарь", icon: CalendarDays },
   { id: "links", title: "Связи", icon: Workflow },
   { id: "usage", title: "Использование", icon: BarChart3 },

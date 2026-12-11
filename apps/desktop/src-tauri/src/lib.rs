@@ -5,7 +5,9 @@ mod discovery;
 mod folder;
 mod gemini_logs;
 mod github_repo;
+mod google_oauth;
 mod harvest;
+mod mail;
 mod speech;
 mod usage;
 
@@ -473,6 +475,16 @@ pub fn run() {
             calendar::connect_calendar_source,
             calendar::disconnect_calendar_source,
             calendar::get_calendar_events,
+            calendar::list_google_calendars,
+            calendar::get_calendar_agenda,
+            google_oauth::connect_google_account,
+            google_oauth::list_google_accounts,
+            google_oauth::disconnect_google_account,
+            mail::list_mail_accounts,
+            mail::list_mail_messages,
+            mail::get_mail_message,
+            mail::send_mail_message,
+            mail::mark_mail_read,
             github_repo::list_linked_repos,
             github_repo::connect_github_repo,
             github_repo::sync_linked_repo,

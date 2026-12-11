@@ -224,6 +224,16 @@ export interface MemoryAnswer {
   usedAi: boolean;
 }
 
+export interface GoogleCalendar {
+  accessRole?: string;
+  id: string;
+  name: string;
+  backgroundColor?: string | null;
+  selected: boolean;
+  hidden: boolean;
+  primary: boolean;
+}
+
 export interface CalendarSource {
   id: string;
   kind: "apple" | "google_ics" | "custom_ics";

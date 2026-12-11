@@ -13,6 +13,7 @@ import {
   Command,
   Compass,
   Layers3,
+  Menu,
   PanelLeft,
   Plus,
   Search as Glass,
@@ -46,6 +47,7 @@ import {
   type Section,
   type ConversationRef,
 } from "./lib/navigation";
+import { MailView } from "./components/MailView";
 import { Memory, type MemoryTab } from "./components/Memory";
 import { CalendarView } from "./components/CalendarView";
 import { CalendarPicker } from "./components/CalendarPicker";
@@ -777,6 +779,31 @@ function Workspace({
                 focusNote={focusNote}
                 act={act}
                 busy={busy}
+              />
+            )}
+            {view === "mail" && (
+              <MailView
+                save={async (message, body) => {
+                  const target =
+                    topics.find((t) => t.id === "inbox") ??
+                    topics.find((t) => t.id === "today") ??
+                    topics[0];
+                  if (!target)
+                    throw new Error("Создайте тему для сохранения писем.");
+                  await backend.createNote(
+                    target.id,
+                    message.subject || "Письмо без темы",
+                    body,
+                    "Gmail",
+                  );
+                  report("Письмо сохранено в теме «" + target.title + "».");
+                  void reload().catch((e) => report(errorMessage(e)));
+                }}
+                ask={(question) => {
+                  setPrep({ question });
+                  go("memory");
+                }}
+                report={report}
               />
             )}
             {view === "calendar" && (

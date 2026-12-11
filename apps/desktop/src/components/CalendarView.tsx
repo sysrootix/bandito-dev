@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import type { KeyboardEvent } from "react";
 import {
-  Apple,
   ArrowUpRight,
   CalendarDays,
   CalendarPlus,
@@ -114,6 +113,7 @@ export function CalendarView({
   const startDate = dateKey(monday);
   const endDate = dateKey(days[6]);
   const sourcesKey = revision + "/" + retry;
+  const agendaKey = startDate + "/" + sourcesKey;
   const inbox = topics.find((topic) => topic.id === "today") ?? topics[0];
   const noteTopic = topics.find((topic) => topic.id === "calls") ?? inbox;
 
@@ -152,13 +152,12 @@ export function CalendarView({
 
   useEffect(() => {
     let active = true;
-    backend
-      .listCalendarSources()
-      .then((sources) => {
+    Promise.all([backend.listCalendarSources(), backend.listGoogleAccounts()])
+      .then(([sources, accounts]) => {
         if (active)
           setSourceState({
             key: sourcesKey,
-            connected: sources.some((s) => s.enabled),
+            connected: sources.some((s) => s.enabled) || accounts.length > 0,
             error: "",
           });
       })
@@ -197,13 +196,21 @@ export function CalendarView({
       do {
         requested = false;
         try {
-          const items = await backend.getCalendarEvents({ startDate, endDate });
-          if (active) setResult({ key: startDate, items, error: "" });
+          const agenda = await backend.getCalendarAgenda({
+            startDate,
+            endDate,
+          });
+          if (active)
+            setResult({
+              key: agendaKey,
+              items: agenda.events,
+              error: agenda.warnings.join(" · "),
+            });
         } catch (cause) {
           if (active)
             setResult((previous) => ({
-              key: startDate,
-              items: previous?.key === startDate ? previous.items : [],
+              key: agendaKey,
+              items: previous?.key === agendaKey ? previous.items : [],
               error: calendarError(cause),
             }));
         }
@@ -222,7 +229,7 @@ export function CalendarView({
       window.clearTimeout(spinnerTimer);
       refreshEvents.current = () => {};
     };
-  }, [startDate, endDate, sourcesKey]);
+  }, [startDate, endDate, agendaKey]);
 
   useEffect(() => {
     if (moveFocus.current) {
@@ -233,8 +240,8 @@ export function CalendarView({
     }
   }, [selected]);
 
-  const events = result?.key === startDate ? result.items : [];
-  const loaded = result?.key === startDate;
+  const events = result?.key === agendaKey ? result.items : [];
+  const loaded = result?.key === agendaKey;
   const error =
     (loaded && result.error) ||
     (sourceState?.key === sourcesKey && sourceState.error);
@@ -265,7 +272,7 @@ export function CalendarView({
     dayColors.set(event.date, colors);
   }
   const hasTasks = new Set(tasks.map(({ scheduled }) => scheduled ?? today));
-  const appleAvailable =
+  const showConnect =
     sourceState?.key === sourcesKey &&
     !sourceState.error &&
     !sourceState.connected;
@@ -299,22 +306,6 @@ export function CalendarView({
       locked.current = false;
       setBusy(false);
     }
-  }
-
-  function connectApple() {
-    void save(async () => {
-      await backend.connectCalendarSource({
-        kind: "apple",
-        name: "Календарь Apple",
-      });
-      setRetry((n) => n + 1);
-      await reload();
-      report(
-        isDesktop
-          ? "Календарь Apple подключён"
-          : "В предпросмотре показаны примеры событий",
-      );
-    });
   }
 
   function createNote(event: CalendarEventItem) {
@@ -503,15 +494,14 @@ export function CalendarView({
                 </span>
                 <div>
                   <h3>На этот день событий нет</h3>
-                  {appleAvailable && (
+                  {showConnect && (
                     <button
                       type="button"
                       className="cal-link"
                       disabled={busy}
-                      onClick={connectApple}
+                      onClick={configure}
                     >
-                      <Apple size={13} />
-                      Подключить Календарь Apple <ArrowUpRight size={13} />
+                      Подключить календарь <ArrowUpRight size={13} />
                     </button>
                   )}
                 </div>

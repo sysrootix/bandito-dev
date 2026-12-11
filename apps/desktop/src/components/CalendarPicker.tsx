@@ -8,37 +8,11 @@ import {
   Unplug,
 } from "lucide-react";
 import { BrandIcon } from "./BrandIcons";
-import { dateKey } from "../lib/calendarDate";
 import { backend, isDesktop } from "../lib/backend";
-import type { AppleCalendarInfo, CalendarSource } from "../lib/model";
+import type { CalendarSource, GoogleCalendar } from "../lib/model";
 import { errorMessage, IconButton, Modal } from "./shared";
 import "./calendar.css";
 
-const providers = [
-  {
-    kind: "apple",
-    name: "Календарь Apple",
-    detail: "Календари на этом Mac",
-    brand: "apple",
-  },
-  {
-    kind: "google_ics",
-    name: "Google Календарь",
-    detail: "Через этот Mac или по ссылке iCal",
-    brand: "google-calendar",
-  },
-  {
-    kind: "custom_ics",
-    name: "Яндекс / Другой календарь",
-    detail: "По ссылке на файл .ics",
-    brand: null,
-  },
-] as const;
-
-type SourceKind = (typeof providers)[number]["kind"];
-type FeedKind = Exclude<SourceKind, "apple">;
-
-// Calendar addresses can include access tokens. Keep them out of visible errors.
 export function calendarError(error: unknown) {
   return errorMessage(error).replace(
     /(?:https?|webcal):\/\/[^\s<>"']+/gi,
@@ -46,43 +20,110 @@ export function calendarError(error: unknown) {
   );
 }
 
+function groupId(value: string) {
+  return /^[A-Za-z0-9._+-]+@group\.calendar\.google\.com$/.test(value.trim());
+}
+
 function calendarAddress(value: string) {
+  const text = value.trim();
+  if (groupId(text))
+    return new URL(
+      text + "/public/basic.ics",
+      "https://calendar.google.com/calendar/ical/",
+    ).href;
   try {
-    const parsed = new URL(value.trim());
+    const parsed = new URL(text);
     return parsed.hostname &&
       ["http:", "https:", "webcal:"].includes(parsed.protocol)
-      ? parsed
+      ? parsed.href
       : null;
   } catch {
     return null;
   }
 }
 
-function googleAccountName(calendar: AppleCalendarInfo) {
-  const source = calendar.sourceTitle.trim();
-  if (!source || /^(?:google|gmail)$/i.test(source)) {
-    const email = calendar.title.match(
-      /[^\s<>(),;@]+@[^\s<>(),;@]+\.[^\s<>(),;@]+/,
-    );
-    if (email) return email[0];
-  }
-  return source || calendar.title;
-}
+type Account = Awaited<ReturnType<typeof backend.listGoogleAccounts>>[number];
 
-function isGoogleIcalUrl(url: URL | null) {
+function GoogleAccountRow({
+  account,
+  busy,
+  revision,
+  disconnect,
+}: {
+  account: Account;
+  busy: boolean;
+  revision: number;
+  disconnect: () => void;
+}) {
+  const [calendars, setCalendars] = useState<GoogleCalendar[] | null>(null);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setCalendars(null);
+    setError("");
+    backend
+      .listGoogleCalendars(account.id)
+      .then((rows) => {
+        if (active) setCalendars(rows);
+      })
+      .catch((cause) => {
+        if (active) setError(calendarError(cause));
+      });
+    return () => {
+      active = false;
+    };
+  }, [account.id, retry, revision]);
   return (
-    !!url &&
-    url.protocol === "https:" &&
-    !url.username &&
-    !url.password &&
-    ["calendar.google.com", "www.google.com"].includes(url.host) &&
-    /^\/calendar\/ical\/[^/]+\/(?:public|private-[^/]+)\/[^/]+\.ics$/i.test(
-      url.pathname,
-    )
+    <div className="cal-account">
+      <div className="cal-source-row">
+        <span>{account.email}</span>
+        <IconButton
+          label={"Отключить аккаунт " + account.email}
+          disabled={busy}
+          onClick={disconnect}
+        >
+          <Unplug size={15} />
+        </IconButton>
+      </div>
+      {calendars ? (
+        <details>
+          <summary>Календари · {calendars.length}</summary>
+          <ul>
+            {calendars.map((calendar) => (
+              <li key={calendar.id}>
+                <i
+                  className="cal-dot cal-dot-event"
+                  style={{
+                    backgroundColor: calendar.backgroundColor ?? undefined,
+                  }}
+                />
+                <span>{calendar.name}</span>
+                {(!calendar.selected || calendar.hidden) && (
+                  <small>Скрыт</small>
+                )}
+                {calendar.selected &&
+                  !calendar.hidden &&
+                  calendar.accessRole === "freeBusyReader" && (
+                    <small>Нет доступа к событиям</small>
+                  )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : error ? (
+        <p className="cal-error" role="alert">
+          {error}{" "}
+          <button type="button" onClick={() => setRetry((n) => n + 1)}>
+            Повторить
+          </button>
+        </p>
+      ) : (
+        <small role="status">Загрузка календарей…</small>
+      )}
+    </div>
   );
 }
-
-const googleSettings = "https://calendar.google.com/calendar/u/0/r/settings";
 
 export function CalendarPicker({
   close,
@@ -94,72 +135,50 @@ export function CalendarPicker({
   openCalendar: () => void;
 }) {
   const [sources, setSources] = useState<CalendarSource[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [retry, setRetry] = useState(0);
-  const [eventCount, setEventCount] = useState<number | null>(null);
-  const [connectedName, setConnectedName] = useState("");
-  const [readError, setReadError] = useState("");
   const [error, setError] = useState("");
-  const [feed, setFeed] = useState<FeedKind | null>(null);
-  const [googleAccounts, setGoogleAccounts] = useState<string[]>([]);
+  const [readError, setReadError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [feed, setFeed] = useState(false);
   const [url, setUrl] = useState("");
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
   const addressInput = useRef<HTMLInputElement>(null);
-  const feedHeading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
-    let cancelled = false;
+    let active = true;
     setLoading(true);
     setReadError("");
-    backend
-      .listCalendarSources()
-      .then((items) => {
-        if (!cancelled) setSources(items);
-      })
-      .catch((cause) => {
-        if (!cancelled) setReadError(calendarError(cause));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
+    const read = async () => {
+      const [feeds, google] = await Promise.allSettled([
+        backend.listCalendarSources(),
+        backend.listGoogleAccounts(),
+      ]);
+      if (!active) return;
+      if (feeds.status === "fulfilled") setSources(feeds.value);
+      if (google.status === "fulfilled") setAccounts(google.value);
+      const errors = [feeds, google].flatMap((result) =>
+        result.status === "rejected" ? [calendarError(result.reason)] : [],
+      );
+      setReadError(errors.join(" · "));
+      setLoading(false);
     };
-  }, [retry]);
-
-  useEffect(() => {
-    if (feed === "custom_ics") addressInput.current?.focus();
-    if (feed !== "google_ics") return;
-    feedHeading.current?.focus();
-    let active = true;
-    void backend
-      .listAppleCalendars()
-      .then((calendars) => {
-        if (active)
-          setGoogleAccounts(
-            Array.from(
-              new Set(
-                calendars
-                  .filter((calendar) => calendar.isGoogle)
-                  .map(googleAccountName),
-              ),
-            ),
-          );
-      })
-      .catch(() => {
-        // A Mac without calendar access can still connect directly by URL.
-      });
+    void read();
     return () => {
       active = false;
     };
+  }, [revision]);
+
+  useEffect(() => {
+    if (feed) addressInput.current?.focus();
   }, [feed]);
 
-  function selectFeed(kind: FeedKind | null) {
-    setConnectedName("");
-    setFeed(kind);
-    setGoogleAccounts([]);
+  function selectFeed(show: boolean) {
+    setNotice("");
+    setFeed(show);
     setName("");
     setUrl("");
     setError("");
@@ -170,8 +189,10 @@ export function CalendarPicker({
     locked.current = true;
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       await action();
+      onChanged();
     } catch (cause) {
       setError(calendarError(cause));
     } finally {
@@ -180,45 +201,23 @@ export function CalendarPicker({
     }
   }
 
-  function connect(kind: SourceKind) {
-    const provider = providers.find((item) => item.kind === kind)!;
-    let address: string | undefined;
-    if (kind !== "apple") {
-      if (!parsedUrl || (kind === "google_ics" && !validGoogleUrl)) {
-        setError(
-          kind === "google_ics"
-            ? addressHint
-            : "Введите полную ссылку на календарь, в формате https://, http:// или webcal://.",
-        );
-
-        addressInput.current?.focus();
-        return;
-      }
-      address = parsedUrl.href;
-    }
+  const address = calendarAddress(url);
+  function connect(kind: "apple" | "custom_ics") {
+    if (kind === "custom_ics" && !address) return;
     void change(async () => {
-      const sourceName = (kind !== "apple" && name.trim()) || provider.name;
-      const next = await backend.connectCalendarSource({
-        kind,
-        name: sourceName,
-        url: address,
-      });
-      setSources(next);
-      selectFeed(null);
-      setConnectedName(sourceName);
-      setEventCount(null);
-      onChanged();
-      const now = new Date();
-      const end = new Date(
-        now.getFullYear(),
-        now.getMonth(),
-        now.getDate() + 6,
+      const sourceName =
+        kind === "apple"
+          ? "Календарь Apple"
+          : name.trim() || "Календарь по ссылке";
+      setSources(
+        await backend.connectCalendarSource({
+          kind,
+          name: sourceName,
+          url: kind === "apple" ? undefined : (address ?? undefined),
+        }),
       );
-      const events = await backend.getCalendarEvents({
-        startDate: dateKey(now),
-        endDate: dateKey(end),
-      });
-      setEventCount(events.length);
+      selectFeed(false);
+      setNotice(sourceName + " подключён");
     });
   }
 
@@ -226,54 +225,21 @@ export function CalendarPicker({
     const input = addressInput.current;
     try {
       const text = await navigator.clipboard.readText();
-      if (
-        input !== addressInput.current ||
-        !input?.isConnected ||
-        locked.current
-      )
-        return;
+      if (!input?.isConnected || locked.current) return;
       if (text.trim()) {
         setUrl(text.trim());
         setError("");
       } else {
-        setError(
-          "В буфере обмена нет ссылки. Скопируйте адрес iCal и попробуйте ещё раз.",
-        );
+        setError("В буфере обмена нет ссылки.");
       }
     } catch {
-      if (input !== addressInput.current || !input?.isConnected) return;
-      setError("Вставьте ссылку вручную в поле «Ссылка на календарь».");
+      if (input?.isConnected) setError("Вставьте ссылку вручную.");
     }
     input?.focus();
   }
 
-  function disconnect(source: CalendarSource) {
-    void change(async () => {
-      const next = await backend.disconnectCalendarSource({ id: source.id });
-      setSources(next);
-      setConnectedName("");
-      onChanged();
-    });
-  }
-
   const active = sources.filter((source) => source.enabled);
-  const activeApple = active.some((source) => source.kind === "apple");
-
-  const parsedUrl = calendarAddress(url);
-  const validGoogleUrl = isGoogleIcalUrl(parsedUrl);
-  const looksLikeIcal =
-    feed === "google_ics"
-      ? validGoogleUrl
-      : parsedUrl &&
-        (/\.ics$/i.test(parsedUrl.pathname) ||
-          parsedUrl.protocol === "webcal:");
-  const addressHint = !url.trim()
-    ? ""
-    : looksLikeIcal
-      ? "Похоже на ссылку iCal."
-      : feed === "google_ics"
-        ? "Скопируйте «Секретный адрес в формате iCal» из настроек календаря."
-        : "Проверьте, что это ссылка для подписки на календарь.";
+  const apple = active.some((source) => source.kind === "apple");
 
   return (
     <Modal
@@ -283,231 +249,146 @@ export function CalendarPicker({
       }}
     >
       <div className="cal-picker">
-        {connectedName && (
-          <div className="cal-connected" role="status">
-            <Check size={16} />
-            <strong>{connectedName} подключён</strong>
-            {eventCount !== null && (
-              <small>
-                Событий на ближайшие 7 дней во всех календарях — {eventCount}
-              </small>
-            )}
-            <button type="button" disabled={busy} onClick={openCalendar}>
-              Открыть Календарь →
-            </button>
-          </div>
-        )}
         {feed ? (
           <form
             className="cal-feed-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              connect(feed);
+            onSubmit={(e) => {
+              e.preventDefault();
+              connect("custom_ics");
             }}
           >
             <button
               className="cal-back"
               type="button"
-              onClick={() => selectFeed(null)}
+              onClick={() => selectFeed(false)}
               disabled={busy}
             >
               <ArrowLeft size={14} /> Все календари
             </button>
-            <h3 ref={feedHeading} tabIndex={-1}>
-              {feed === "google_ics"
-                ? "Google Календарь"
-                : "Календарь по ссылке"}
-            </h3>
-            {feed === "google_ics" ? (
-              <>
-                {googleAccounts.length > 0 && (
-                  <section
-                    className="cal-mac-google"
-                    aria-label="Google Календарь на этом Mac"
-                  >
-                    <div className="cal-mac-heading">
-                      <BrandIcon id="apple" size={17} />
-                      <h4>
-                        Ваш Google Календарь уже синхронизирован на этом Mac
-                      </h4>
-                    </div>
-                    <p>{googleAccounts.join(" · ")}</p>
-                    {activeApple ? (
-                      <>
-                        <span className="cal-sync-badge">
-                          ✓ Уже подключён через Календарь Apple
-                        </span>
-                        <button
-                          type="button"
-                          className="cal-link"
-                          onClick={openCalendar}
-                          disabled={busy}
-                        >
-                          Открыть Календарь →
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        className="primary"
-                        disabled={busy || loading}
-                        onClick={() => connect("apple")}
-                      >
-                        Подключить в 1 клик через Календарь Apple
-                      </button>
-                    )}
-                  </section>
-                )}
-                <section
-                  className="cal-google-guide"
-                  aria-label="Подключение по ссылке Google"
-                >
-                  <h4>Подключить напрямую по ссылке Google</h4>
-                  <button
-                    type="button"
-                    className="primary"
-                    disabled={busy}
-                    onClick={() => {
-                      setError("");
-                      void backend
-                        .openExternalUrl(googleSettings)
-                        .catch((cause) => setError(calendarError(cause)));
-                    }}
-                  >
-                    Открыть настройки Google Календаря ↗
-                  </button>
-                  <ol role="list">
-                    <li>В открывшемся окне слева выберите ваш календарь</li>
-                    <li>
-                      Пролистайте вниз до блока{" "}
-                      <strong>«Интеграция календаря»</strong>
-                    </li>
-                    <li>
-                      Скопируйте{" "}
-                      <strong>«Секретный адрес в формате iCal»</strong> и
-                      вставьте ниже
-                    </li>
-                  </ol>
-                </section>
-              </>
-            ) : (
-              <p>
-                Скопируйте ссылку для подписки в настройках вашего календаря.
-                Она может называться iCal, ICS или WebCal.
-              </p>
-            )}
-            <div className="cal-address-field">
-              <label htmlFor="cal-feed-address">Ссылка на календарь</label>
-              <div className="cal-address-input">
-                <input
-                  id="cal-feed-address"
-                  ref={addressInput}
-                  type="password"
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder="https://…"
-                  value={url}
-                  required
-                  disabled={busy}
-                  aria-invalid={
-                    url.trim() && feed === "google_ics"
-                      ? !validGoogleUrl
-                      : undefined
-                  }
-                  aria-describedby={
-                    addressHint ? "cal-address-hint" : undefined
-                  }
-                  onChange={(event) => {
-                    setUrl(event.target.value);
-                    setError("");
-                  }}
-                />
-                <button
-                  type="button"
-                  className="cal-paste"
-                  disabled={busy}
-                  onClick={pasteAddress}
-                >
-                  <Clipboard size={13} aria-hidden="true" /> Вставить
-                </button>
-              </div>
-              <p
-                id="cal-address-hint"
-                role="status"
-                className={"cal-address-hint" + (looksLikeIcal ? " valid" : "")}
+            <h3>Календарь по ссылке</h3>
+            <label htmlFor="cal-feed-address">
+              Ссылка iCal или ID группового календаря Google
+            </label>
+            <div className="cal-address-input">
+              <input
+                id="cal-feed-address"
+                ref={addressInput}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="https://… или …@group.calendar.google.com"
+                value={url}
+                required
+                disabled={busy}
+                aria-invalid={!!url.trim() && !address}
+                aria-describedby="cal-address-hint"
+                onChange={(e) => {
+                  setUrl(e.target.value);
+                  setError("");
+                }}
+              />
+              <button
+                className="cal-paste"
+                type="button"
+                onClick={pasteAddress}
+                disabled={busy}
               >
-                {addressHint}
-              </p>
+                <Clipboard size={13} /> Вставить
+              </button>
             </div>
+            <p id="cal-address-hint" role="status">
+              {groupId(url)
+                ? "По ID доступен публичный календарь. Для закрытого войдите через Google или вставьте секретную ссылку iCal."
+                : url.trim() && !address
+                  ? "Проверьте ссылку или ID группового календаря."
+                  : "Ссылку для подписки можно скопировать в настройках календаря."}
+            </p>
             <label>
               Название <span>(необязательно)</span>
               <input
-                placeholder={
-                  feed === "google_ics"
-                    ? "Google Календарь"
-                    : "Рабочий календарь"
-                }
+                placeholder="Рабочий календарь"
                 value={name}
                 disabled={busy}
                 maxLength={100}
-                onChange={(event) => setName(event.target.value)}
+                onChange={(e) => setName(e.target.value)}
               />
             </label>
-            <button
-              className={
-                feed === "google_ics" && !validGoogleUrl
-                  ? "cal-button"
-                  : "primary"
-              }
-              disabled={
-                busy ||
-                !url.trim() ||
-                (feed === "google_ics" && !validGoogleUrl)
-              }
-            >
+            <button className="primary" disabled={busy || !address}>
               {busy ? "Подключение…" : "Подключить календарь"}
             </button>
           </form>
         ) : (
           <>
+            <section
+              className="cal-google-account-box"
+              aria-label="Google Календарь"
+            >
+              <h3>
+                <BrandIcon id="google-calendar" size={23} />
+                Google Календарь
+              </h3>
+              <p>Личные и командные календари из вашего аккаунта Google.</p>
+              {accounts.map((account) => (
+                <GoogleAccountRow
+                  key={account.id}
+                  account={account}
+                  busy={busy}
+                  revision={revision}
+                  disconnect={() => {
+                    void change(async () => {
+                      await backend.disconnectGoogleAccount(account.id);
+                      setRevision((n) => n + 1);
+                    });
+                  }}
+                />
+              ))}
+              <button
+                type="button"
+                className="cal-google-signin"
+                disabled={busy}
+                onClick={() => {
+                  void change(async () => {
+                    await backend.connectGoogleAccount();
+                    setRevision((n) => n + 1);
+                    setNotice("Аккаунт Google подключён");
+                  });
+                }}
+              >
+                Войти через Google
+              </button>
+            </section>
             <div className="cal-provider-list">
-              {providers.map(({ kind, name: title, detail, brand }) => {
-                const connected = kind === "apple" && activeApple;
-                return (
-                  <button
-                    className="cal-provider"
-                    key={kind}
-                    type="button"
-                    disabled={busy || loading || connected}
-                    onClick={() =>
-                      kind === "apple" ? connect(kind) : selectFeed(kind)
-                    }
-                  >
-                    <span className={"cal-provider-icon " + kind}>
-                      {brand ? (
-                        <BrandIcon id={brand} size={21} />
-                      ) : (
-                        <Link2 size={19} />
-                      )}
-                    </span>
-                    <span className="cal-provider-text">
-                      <strong>{title}</strong>
-                      <small>{connected ? "Подключён" : detail}</small>
-                    </span>
-                    {connected ? (
-                      <Check size={16} />
-                    ) : (
-                      <ChevronRight size={16} />
-                    )}
-                  </button>
-                );
-              })}
+              <button
+                className="cal-provider"
+                type="button"
+                disabled={busy || loading || apple}
+                onClick={() => connect("apple")}
+              >
+                <span className="cal-provider-icon apple">
+                  <BrandIcon id="apple" size={21} />
+                </span>
+                <span className="cal-provider-text">
+                  <strong>Календарь Apple</strong>
+                  <small>{apple ? "Подключён" : "Календари на этом Mac"}</small>
+                </span>
+                {apple ? <Check size={16} /> : <ChevronRight size={16} />}
+              </button>
+              <button
+                className="cal-provider"
+                type="button"
+                disabled={busy}
+                onClick={() => selectFeed(true)}
+              >
+                <span className="cal-provider-icon custom_ics">
+                  <Link2 size={19} />
+                </span>
+                <span className="cal-provider-text">
+                  <strong>По ссылке iCal</strong>
+                  <small>Google, Яндекс и другие календари</small>
+                </span>
+                <ChevronRight size={16} />
+              </button>
             </div>
-            {loading && (
-              <p role="status" className="cal-picker-status">
-                Загрузка источников…
-              </p>
-            )}
             {active.length > 0 && (
               <div className="cal-source-list">
                 <h3>Подключены</h3>
@@ -518,7 +399,15 @@ export function CalendarPicker({
                     <IconButton
                       label={"Отключить " + source.name}
                       disabled={busy || loading}
-                      onClick={() => disconnect(source)}
+                      onClick={() => {
+                        void change(async () => {
+                          setSources(
+                            await backend.disconnectCalendarSource({
+                              id: source.id,
+                            }),
+                          );
+                        });
+                      }}
                     >
                       <Unplug size={15} />
                     </IconButton>
@@ -528,16 +417,25 @@ export function CalendarPicker({
             )}
           </>
         )}
+        {notice && (
+          <div className="cal-connected" role="status">
+            <Check size={16} />
+            <strong>{notice}</strong>
+            <button type="button" disabled={busy} onClick={openCalendar}>
+              Открыть Календарь →
+            </button>
+          </div>
+        )}
         {!isDesktop && (
           <p className="cal-preview-note">
-            В предпросмотре показываем примеры событий. Приватная ссылка никуда
-            не отправляется.
+            В предпросмотре показаны примеры. Для подключения своего аккаунта
+            откройте приложение.
           </p>
         )}
         {readError && (
           <p className="cal-error" role="alert">
             {readError}{" "}
-            <button type="button" onClick={() => setRetry((n) => n + 1)}>
+            <button type="button" onClick={() => setRevision((n) => n + 1)}>
               Повторить
             </button>
           </p>
@@ -548,8 +446,8 @@ export function CalendarPicker({
           </p>
         )}
         {busy && !feed && (
-          <p className="cal-picker-status" role="status">
-            Обновляем календари…
+          <p role="status" className="cal-picker-status">
+            Подождите, обновляем подключение…
           </p>
         )}
       </div>

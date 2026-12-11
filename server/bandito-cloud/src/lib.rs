@@ -1,6 +1,7 @@
 mod auth;
 mod db;
 pub mod model;
+pub mod oauth;
 mod sync;
 
 #[cfg(feature = "client")]
@@ -27,6 +28,7 @@ const MAX_PUSH_BODY: usize = 6 * MAX_PAYLOAD_BYTES + 4096;
 #[derive(Clone)]
 struct App {
     db: db::Db,
+    google: Option<oauth::GoogleOAuth>,
     passwords: Arc<Semaphore>,
     dummy_hash: Arc<String>,
 }
@@ -99,7 +101,12 @@ async fn limit_uploads(
 }
 
 pub fn router(data_dir: &Path) -> Result<Router> {
+    router_with_google(data_dir, oauth::routes::from_env()?)
+}
+
+fn router_with_google(data_dir: &Path, google: Option<oauth::GoogleOAuth>) -> Result<Router> {
     let state = App {
+        google,
         db: db::Db::new(data_dir)?,
         passwords: Arc::new(Semaphore::new(2)),
         dummy_hash: Arc::new(auth::hash_password(&uuid::Uuid::new_v4().to_string())?),
@@ -109,6 +116,9 @@ pub fn router(data_dir: &Path) -> Result<Router> {
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me))
+        .route("/oauth/google/config", get(oauth::routes::config))
+        .route("/oauth/google/exchange", post(oauth::routes::exchange))
+        .route("/oauth/google/refresh", post(oauth::routes::refresh))
         .route("/sync/pull", get(sync::pull))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .route(

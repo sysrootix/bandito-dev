@@ -107,6 +107,23 @@ fn identifier(parts: &[&str]) -> String {
 
 fn feed_url(value: &str) -> Result<reqwest::Url> {
     let bad = "Введите ссылку на календарь в формате HTTP или HTTPS.";
+    let value = value.trim();
+    // A Google group ID identifies one public ICS feed. Private calendars require OAuth or a secret ICS URL.
+    if let Some(local) = value.strip_suffix("@group.calendar.google.com") {
+        if !local.is_empty()
+            && local
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+        {
+            let mut url =
+                reqwest::Url::parse("https://calendar.google.com/calendar/ical/").unwrap();
+            url.path_segments_mut()
+                .unwrap()
+                .pop_if_empty()
+                .extend([value, "public", "basic.ics"]);
+            return Ok(url);
+        }
+    }
     let mut url = reqwest::Url::parse(value.trim()).map_err(|_| bad)?;
     if url.scheme() == "webcal" {
         // URL cannot change between special and non-special schemes via set_scheme.
@@ -207,6 +224,7 @@ impl Range {
     }
 }
 
+mod google;
 mod recurrence;
 
 #[derive(Clone, Copy)]
@@ -638,32 +656,113 @@ fn apple_events(_: Range) -> Result<Vec<CalendarEventItem>> {
     Err("Apple Calendar доступен только в macOS.".into())
 }
 
-fn events(root: &Path, range: Range) -> Result<Vec<CalendarEventItem>> {
-    let mut result = Vec::new();
+#[derive(Serialize)]
+pub(super) struct CalendarAgenda {
+    events: Vec<CalendarEventItem>,
+    warnings: Vec<String>,
+}
+
+fn duplicate_key(event: &CalendarEventItem) -> (String, String, bool, String) {
+    let title = event
+        .title
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    (
+        event.date.clone(),
+        event.start_time.clone(),
+        event.all_day,
+        title,
+    )
+}
+
+fn merge_apple(
+    google: &[CalendarEventItem],
+    apple: Vec<CalendarEventItem>,
+) -> Vec<CalendarEventItem> {
+    let google_keys: std::collections::HashSet<_> = google.iter().map(duplicate_key).collect();
+    apple
+        .into_iter()
+        .filter(|item| !google_keys.contains(&duplicate_key(item)))
+        .collect()
+}
+
+fn agenda(root: &Path, range: Range) -> Result<CalendarAgenda> {
+    let mut warnings = Vec::new();
+    let mut result = google::events(root, range, &mut warnings);
+    let google_count = result.len();
     let mut counts = HashMap::new();
-    for source in sources(root)?.into_iter().filter(|s| s.enabled) {
+    let sources = match sources(root) {
+        Ok(sources) => sources,
+        Err(e) => {
+            warnings.push(e);
+            Vec::new()
+        }
+    };
+    for source in sources.into_iter().filter(|s| s.enabled) {
         let items = match source.kind.as_str() {
             "apple" => apple_events(range),
             "google_ics" | "custom_ics" => feed_events(&source, range),
             _ => Err("Неизвестный источник календаря.".into()),
+        };
+        match items {
+            Ok(events) => {
+                counts.insert(source.id, events.len());
+                if source.kind == "apple" {
+                    let unique = merge_apple(&result[..google_count], events);
+                    result.extend(unique);
+                } else {
+                    result.extend(events);
+                }
+            }
+            Err(e) => warnings.push(format!("{} — {e}", source.name)),
         }
-        .map_err(|e| format!("{} — {}", source.name, e))?;
-        counts.insert(source.id, items.len());
-        result.extend(items);
     }
     if !counts.is_empty() {
-        update_sources(root, |items| {
+        if let Err(e) = update_sources(root, |items| {
             for item in items {
                 if let Some(count) = counts.get(&item.id) {
                     item.event_count = *count;
                 }
             }
-        })?;
+        }) {
+            warnings.push(e);
+        }
     }
     result.sort_by(|a, b| {
         (&a.date, &a.start_time, &a.title, &a.id).cmp(&(&b.date, &b.start_time, &b.title, &b.id))
     });
-    Ok(result)
+    Ok(CalendarAgenda {
+        events: result,
+        warnings,
+    })
+}
+
+fn events(root: &Path, range: Range) -> Result<Vec<CalendarEventItem>> {
+    let agenda = agenda(root, range)?;
+    if agenda.events.is_empty() && !agenda.warnings.is_empty() {
+        return Err(agenda.warnings.join("\n"));
+    }
+    Ok(agenda.events)
+}
+
+#[tauri::command]
+pub(super) async fn list_google_calendars(
+    state: State<'_, Shared>,
+    account_id: String,
+) -> Result<Vec<google::GoogleCalendar>> {
+    on_vault(state, move |root| google::calendars(root, &account_id)).await
+}
+
+#[tauri::command]
+pub(super) async fn get_calendar_agenda(
+    state: State<'_, Shared>,
+    start_date: String,
+    end_date: String,
+) -> Result<CalendarAgenda> {
+    let range = Range::new(&start_date, &end_date)?;
+    on_vault(state, move |root| agenda(root, range)).await
 }
 
 #[tauri::command]
@@ -710,6 +809,41 @@ mod tests {
             url: None,
             event_count: 0,
         }
+    }
+
+    #[test]
+    fn accepts_public_google_group_ids_and_rejects_path_and_address_injection() {
+        let id = "team_1@group.calendar.google.com";
+        let url = feed_url(id).unwrap();
+        assert_eq!(
+            url.as_str(),
+            format!("https://calendar.google.com/calendar/ical/{id}/public/basic.ics")
+        );
+        for invalid in [
+            "team/../../other@group.calendar.google.com",
+            "team?secret@group.calendar.google.com",
+            "team%2Ftest@group.calendar.google.com",
+            "@group.calendar.google.com",
+            "me@example.test",
+        ] {
+            assert!(feed_url(invalid).is_err());
+        }
+        let secret = "https://calendar.google.com/calendar/ical/team/private-fixture/basic.ics";
+        assert_eq!(feed_url(secret).unwrap().as_str(), secret);
+    }
+
+    #[test]
+    fn deduplicates_apple_against_google_only_and_keeps_other_meetings() {
+        let range = Range::new("2026-12-11", "2026-12-11").unwrap();
+        let items = parse_feed(b"BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261211T123000\nSUMMARY:Weekly sync\nEND:VEVENT\nEND:VCALENDAR", &source(), range).unwrap();
+        let mut synced = items[0].clone();
+        synced.title = "  WEEKLY   Sync ".into();
+        let mut other = synced.clone();
+        other.start_time = "13:00".into();
+        let remaining = merge_apple(&items, vec![synced.clone(), other, synced.clone()]);
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].start_time, "13:00");
+        assert_eq!(merge_apple(&[], vec![synced.clone(), synced]).len(), 2);
     }
 
     #[test]
@@ -954,9 +1088,19 @@ mod tests {
             .unwrap();
         });
         connect(dir.path(), "google_ics".into(), "Google".into(), Some(url)).unwrap();
-        let items = events(dir.path(), Range::new("2026-12-11", "2026-12-11").unwrap()).unwrap();
+        update_sources(dir.path(), |items| {
+            let mut broken = items[0].clone();
+            broken.id = "broken".into();
+            broken.name = "Other feed".into();
+            broken.url = Some("bad-url".into());
+            items.push(broken);
+        })
+        .unwrap();
+        let result = agenda(dir.path(), Range::new("2026-12-11", "2026-12-11").unwrap()).unwrap();
         server.join().unwrap();
-        assert_eq!(items[0].title, "Встреча");
+        assert_eq!(result.events[0].title, "Встреча");
+        assert_eq!(result.warnings.len(), 1);
+        assert!(result.warnings[0].contains("Other feed"));
         assert_eq!(sources(dir.path()).unwrap()[0].event_count, 1);
     }
 }
