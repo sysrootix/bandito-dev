@@ -49,31 +49,23 @@ import {
   type CalendarChange,
 } from "../lib/calendarCache";
 import { backend, isDesktop } from "../lib/backend";
+import { formatLocaleTag, useI18n } from "../lib/i18n";
 import type { CalendarEventItem, Topic } from "../lib/model";
 import { calendarError } from "./CalendarPicker";
 import { IconButton, Modal } from "./shared";
 import "./calendar.css";
 import "./task-row.css";
 
-const fullDate = new Intl.DateTimeFormat("ru-RU", {
-  weekday: "long",
-  day: "numeric",
-  month: "long",
-  year: "numeric",
-});
-const headingDate = new Intl.DateTimeFormat("ru-RU", {
-  weekday: "long",
-  day: "numeric",
-  month: "long",
-});
-const monthName = new Intl.DateTimeFormat("ru-RU", { month: "long" });
-const shortWeekday = new Intl.DateTimeFormat("ru-RU", { weekday: "short" });
-const scheduledTask = /^Календарь · (\d{4}-\d{2}-\d{2})$/;
+const scheduledTask = /^(?:Календарь|Calendar) · (\d{4}-\d{2}-\d{2})$/;
 
-function eventTime(event: CalendarEventItem) {
-  if (event.allDay) return "Весь день";
+function eventTime(
+  event: CalendarEventItem,
+  tr: (ru: string, en: string) => string,
+) {
+  if (event.allDay) return tr("Весь день", "All day");
   return (
-    [event.startTime, event.endTime].filter(Boolean).join("–") || "Без времени"
+    [event.startTime, event.endTime].filter(Boolean).join("–") ||
+    tr("Без времени", "No time")
   );
 }
 
@@ -94,15 +86,8 @@ function eventDates(event: CalendarEventItem, format: Intl.DateTimeFormat) {
   return last > first ? format.formatRange(first, last) : format.format(first);
 }
 
-const weekdays = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
-const clock = new Intl.DateTimeFormat("ru-RU", {
-  hour: "2-digit",
-  minute: "2-digit",
-});
-const shortDate = new Intl.DateTimeFormat("ru-RU", {
-  day: "numeric",
-  month: "long",
-});
+const ruWeekdays = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+const enWeekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const palette = [
   "#eb9e59",
   "#83b8d4",
@@ -130,6 +115,7 @@ function eventStyle(event: CalendarEventItem) {
 }
 
 function CalendarBadge({ event }: { event: CalendarEventItem }) {
+  const { tr } = useI18n();
   const source = event.sourceTitle?.trim();
   const calendar = event.calendarName.trim();
   const provider =
@@ -143,7 +129,7 @@ function CalendarBadge({ event }: { event: CalendarEventItem }) {
   const label =
     [!includesProvider && provider, calendar].filter(Boolean).join(" · ") ||
     source ||
-    "Календарь";
+    tr("Календарь", "Calendar");
   return (
     <span
       className="cal-badge"
@@ -192,13 +178,16 @@ function meetingLink(event: CalendarEventItem) {
 }
 
 function LocationChip({ location }: { location: string }) {
+  const { tr } = useI18n();
   const video = videoText.test(location);
   const Icon = video ? Video : MapPin;
   return (
     <span className="cal-location" title={location}>
       <Icon size={12} />
       <span>
-        {video && /^https?:\/\//i.test(location) ? "Видеозвонок" : location}
+        {video && /^https?:\/\//i.test(location)
+          ? tr("Видеозвонок", "Video call")
+          : location}
       </span>
     </span>
   );
@@ -213,6 +202,7 @@ function EventRow({
   active: boolean;
   choose: (event: CalendarEventItem) => void;
 }) {
+  const { tr } = useI18n();
   return (
     <button
       type="button"
@@ -224,7 +214,9 @@ function EventRow({
     >
       <span className="cal-event-time">
         <strong>
-          {event.allDay ? "Весь день" : event.startTime || "Без времени"}
+          {event.allDay
+            ? tr("Весь день", "All day")
+            : event.startTime || tr("Без времени", "No time")}
         </strong>
         {!event.allDay && event.endTime && <small>{event.endTime}</small>}
       </span>
@@ -234,7 +226,7 @@ function EventRow({
           <CalendarBadge event={event} />
           {event.location && <LocationChip location={event.location} />}
           {event.conferenceUrl && !videoText.test(event.location ?? "") && (
-            <LocationChip location="Видеозвонок" />
+            <LocationChip location={tr("Видеозвонок", "Video call")} />
           )}
         </span>
       </span>
@@ -243,26 +235,50 @@ function EventRow({
   );
 }
 
-function formatDuration(minutes: number) {
+function formatDuration(
+  minutes: number,
+  tr: (ru: string, en: string) => string,
+) {
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
-  if (!hours) return rest + " мин";
-  return hours + " ч" + (rest ? " " + rest + " мин" : "");
+  if (!hours) return rest + tr(" мин", " min");
+  return hours + tr(" ч", "h") + (rest ? " " + rest + tr(" мин", "m") : "");
 }
 
-function countdown(minutes: number) {
+function countdown(minutes: number, tr: (ru: string, en: string) => string) {
   const days = Math.floor(minutes / 1440);
   return days
-    ? days + " д " + Math.floor((minutes % 1440) / 60) + " ч"
-    : formatDuration(minutes);
+    ? days +
+        tr(" д ", "d ") +
+        Math.floor((minutes % 1440) / 60) +
+        tr(" ч", "h")
+    : formatDuration(minutes, tr);
 }
 
-const changeKinds = {
-  added: { label: "Добавлено", color: "#a7daba", background: "#26392d" },
-  moved: { label: "Перенесено", color: "#accfe9", background: "#253442" },
-  updated: { label: "Изменено", color: "#d7c0e8", background: "#362c3e" },
-  removed: { label: "Удалено", color: "#efb5ad", background: "#412d30" },
-};
+function getChangeKinds(tr: (ru: string, en: string) => string) {
+  return {
+    added: {
+      label: tr("Добавлено", "Added"),
+      color: "#a7daba",
+      background: "#26392d",
+    },
+    moved: {
+      label: tr("Перенесено", "Rescheduled"),
+      color: "#accfe9",
+      background: "#253442",
+    },
+    updated: {
+      label: tr("Изменено", "Updated"),
+      color: "#d7c0e8",
+      background: "#362c3e",
+    },
+    removed: {
+      label: tr("Удалено", "Removed"),
+      color: "#efb5ad",
+      background: "#412d30",
+    },
+  };
+}
 
 function CalendarJournal({
   entries,
@@ -271,8 +287,10 @@ function CalendarJournal({
   entries: CalendarChange[];
   close: () => void;
 }) {
+  const { tr, locale } = useI18n();
+  const changeKinds = getChangeKinds(tr);
   return (
-    <Modal title="Журнал изменений" close={close}>
+    <Modal title={tr("Журнал изменений", "Changelog")} close={close}>
       {entries.length ? (
         <>
           <button
@@ -280,7 +298,7 @@ function CalendarJournal({
             className="cal-button"
             onClick={clearCalendarJournal}
           >
-            <Trash2 size={14} /> Очистить журнал
+            <Trash2 size={14} /> {tr("Очистить журнал", "Clear changelog")}
           </button>
           <ol style={{ listStyle: "none", padding: 0 }}>
             {entries.map((entry) => {
@@ -322,7 +340,7 @@ function CalendarJournal({
                     </span>
                     <small>
                       <time dateTime={stamped.toISOString()}>
-                        {stamped.toLocaleString("ru-RU", {
+                        {stamped.toLocaleString(formatLocaleTag(locale), {
                           dateStyle: "short",
                           timeStyle: "short",
                         })}
@@ -338,13 +356,19 @@ function CalendarJournal({
           </ol>
         </>
       ) : (
-        <p className="cal-placeholder">Изменений пока нет.</p>
+        <p className="cal-placeholder">
+          {tr("Изменений пока нет.", "No changes yet.")}
+        </p>
       )}
     </Modal>
   );
 }
 
-function changeSummary(changes: CalendarChange[]) {
+function changeSummary(
+  changes: CalendarChange[],
+  tr: (ru: string, en: string) => string,
+) {
+  const changeKinds = getChangeKinds(tr);
   const counts = { added: 0, moved: 0, updated: 0, removed: 0 };
   for (const { type } of changes) counts[type]++;
   const parts = [];
@@ -375,6 +399,36 @@ export function CalendarView({
   configure,
   revision,
 }: CalendarProps) {
+  const { tr, locale } = useI18n();
+  const localeTag = formatLocaleTag(locale);
+  const { fullDate, headingDate, monthName, shortWeekday, clock, shortDate } =
+    useMemo(
+      () => ({
+        fullDate: new Intl.DateTimeFormat(localeTag, {
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+        }),
+        headingDate: new Intl.DateTimeFormat(localeTag, {
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+        }),
+        monthName: new Intl.DateTimeFormat(localeTag, { month: "long" }),
+        shortWeekday: new Intl.DateTimeFormat(localeTag, { weekday: "short" }),
+        clock: new Intl.DateTimeFormat(localeTag, {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+        shortDate: new Intl.DateTimeFormat(localeTag, {
+          day: "numeric",
+          month: "long",
+        }),
+      }),
+      [localeTag],
+    );
+  const weekdays = locale === "en" ? enWeekdays : ruWeekdays;
   const [selected, setSelected] = useState(() => dateKey(new Date()));
   const [mode, setMode] = useState<"week" | "month">("week");
   const [now, setNow] = useState(() => new Date());
@@ -630,7 +684,7 @@ export function CalendarView({
     if (!noteTopic) return;
     void save(async () => {
       const body = [
-        eventDates(event, fullDate) + " · " + eventTime(event),
+        eventDates(event, fullDate) + " · " + eventTime(event, tr),
         event.calendarName,
         event.location,
         event.notes,
@@ -641,9 +695,9 @@ export function CalendarView({
         noteTopic.id,
         event.title +
           " · " +
-          new Intl.DateTimeFormat("ru-RU").format(localDay(event.date)),
+          new Intl.DateTimeFormat(localeTag).format(localDay(event.date)),
         body,
-        event.calendarName || "Календарь",
+        event.calendarName || tr("Календарь", "Calendar"),
       );
       await reload();
       open(noteTopic.id, note.id);
@@ -706,7 +760,7 @@ export function CalendarView({
           (event) => event.allDay || (event.visibleStart ?? 0) <= now.getTime(),
         ).length
       : -1;
-  const timeZone = new Intl.DateTimeFormat("ru-RU", {
+  const timeZone = new Intl.DateTimeFormat(localeTag, {
     timeZoneName: "shortOffset",
   })
     .formatToParts(day)
@@ -734,7 +788,7 @@ export function CalendarView({
       }}
     >
       <label>
-        Название задачи
+        {tr("Название задачи", "Task title")}
         <input
           ref={taskInput}
           value={taskTitle}
@@ -748,7 +802,7 @@ export function CalendarView({
       </label>
       <div className="cal-form-actions">
         <button className="primary" disabled={busy || !taskTitle.trim()}>
-          Добавить
+          {tr("Добавить", "Add")}
         </button>
         <button
           className="cal-button"
@@ -756,7 +810,7 @@ export function CalendarView({
           onClick={cancelTask}
           disabled={busy}
         >
-          Отмена
+          {tr("Отмена", "Cancel")}
         </button>
       </div>
     </form>
@@ -767,7 +821,8 @@ export function CalendarView({
       disabled={!canAdd}
       onClick={composeTask}
     >
-      <Plus size={15} /> Добавить задачу на этот день
+      <Plus size={15} />{" "}
+      {tr("Добавить задачу на этот день", "Add task for this day")}
     </button>
   );
 
@@ -775,15 +830,19 @@ export function CalendarView({
     <section
       className="cal-agenda-section"
       ref={agendaPanel}
-      aria-label="Расписание дня"
+      aria-label={tr("Расписание дня", "Daily schedule")}
     >
       <div className="cal-section-heading">
-        <h2>{mode === "week" ? dayTitle : "Повестка дня"}</h2>
-        {timeZone && <small title="Часовой пояс расписания">{timeZone}</small>}
+        <h2>{mode === "week" ? dayTitle : tr("Повестка дня", "Agenda")}</h2>
+        {timeZone && (
+          <small title={tr("Часовой пояс расписания", "Schedule time zone")}>
+            {timeZone}
+          </small>
+        )}
       </div>
       {!loaded && (
         <p className="loading-pill" role="status">
-          Загружаем расписание…
+          {tr("Загружаем расписание…", "Loading schedule…")}
         </p>
       )}
       {loaded && (dayEvents.length > 0 || markerIndex >= 0) && (
@@ -795,7 +854,7 @@ export function CalendarView({
                 {index === markerIndex && (
                   <li className="cal-now">
                     <span>{nowTime}</span>
-                    <i /> Сейчас
+                    <i /> {tr("Сейчас", "Now")}
                   </li>
                 )}
                 {event && (
@@ -818,12 +877,13 @@ export function CalendarView({
           <div>
             <h3>
               {showConnect
-                ? "Календари не подключены"
-                : "На этот день событий нет"}
+                ? tr("Календари не подключены", "No calendars connected")
+                : tr("На этот день событий нет", "No events for this day")}
             </h3>
             {showConnect && (
               <button type="button" className="cal-link" onClick={configure}>
-                Подключить календарь <ArrowUpRight size={13} />
+                {tr("Подключить календарь", "Connect calendar")}{" "}
+                <ArrowUpRight size={13} />
               </button>
             )}
           </div>
@@ -833,10 +893,13 @@ export function CalendarView({
   );
 
   const taskList = showTasks && (
-    <section className="cal-tasks-section" aria-label="Задачи на день">
+    <section
+      className="cal-tasks-section"
+      aria-label={tr("Задачи на день", "Tasks for the day")}
+    >
       <div className="cal-section-heading">
         <h2>
-          <ListChecks size={16} /> Задачи на день
+          <ListChecks size={16} /> {tr("Задачи на день", "Tasks for the day")}
         </h2>
         <small>{dayTasks.length}</small>
       </div>
@@ -863,12 +926,14 @@ export function CalendarView({
               <span>
                 <strong>{task.text}</strong>
                 <small>
-                  {scheduled ? topic.title : "Без даты · " + topic.title}
+                  {scheduled
+                    ? topic.title
+                    : tr("Без даты · ", "No date · ") + topic.title}
                 </small>
               </span>
             </button>
             <IconButton
-              label="Удалить задачу"
+              label={tr("Удалить задачу", "Delete task")}
               disabled={busy}
               onClick={() =>
                 void save(async () => {
@@ -890,7 +955,11 @@ export function CalendarView({
       className={mode === "month" ? "cal-month-grid" : "cal-week-strip"}
       ref={dayGrid}
       role="group"
-      aria-label={mode === "week" ? "Дни недели" : "Дни месяца"}
+      aria-label={
+        mode === "week"
+          ? tr("Дни недели", "Days of the week")
+          : tr("Дни месяца", "Days of the month")
+      }
     >
       {mode === "month" &&
         weekdays.map((name) => (
@@ -911,8 +980,8 @@ export function CalendarView({
             data-outside={d.getMonth() !== day.getMonth() || undefined}
             aria-label={
               fullDate.format(d) +
-              (loaded ? ", событий " + entries.length : "") +
-              (taskCount ? ", задач " + taskCount : "")
+              (loaded ? tr(", событий ", ", events: ") + entries.length : "") +
+              (taskCount ? tr(", задач ", ", tasks: ") + taskCount : "")
             }
             aria-pressed={key === selected}
             aria-current={key === today ? "date" : undefined}
@@ -928,7 +997,7 @@ export function CalendarView({
               <span
                 className="cal-task-indicator"
                 aria-hidden="true"
-                title={"Задач на день: " + taskCount}
+                title={tr("Задач на день: ", "Tasks for the day: ") + taskCount}
               >
                 <ListChecks size={12} strokeWidth={2.1} />
               </span>
@@ -940,13 +1009,17 @@ export function CalendarView({
                     className="cal-mini-event"
                     key={item.id}
                     style={eventStyle(item)}
-                    title={eventTime(item) + " · " + item.title}
+                    title={eventTime(item, tr) + " · " + item.title}
                   >
                     <i />
                     <span>{item.title}</span>
                   </span>
                 ))}
-                {entries.length > 3 && <small>+{entries.length - 3} ещё</small>}
+                {entries.length > 3 && (
+                  <small>
+                    +{entries.length - 3} {tr("ещё", "more")}
+                  </small>
+                )}
               </span>
             ) : (
               <span className="cal-day-meta">
@@ -981,10 +1054,13 @@ export function CalendarView({
             aria-haspopup="dialog"
             onClick={openJournal}
           >
-            <History size={15} /> Журнал
+            <History size={15} /> {tr("Журнал", "Changelog")}
             {journal.unread > 0 && (
               <span
-                aria-label={`Новых изменений: ${journal.unread}`}
+                aria-label={tr(
+                  `Новых изменений: ${journal.unread}`,
+                  `New changes: ${journal.unread}`,
+                )}
                 style={{
                   borderRadius: 12,
                   padding: "1px 6px",
@@ -997,7 +1073,7 @@ export function CalendarView({
             )}
           </button>
           <button type="button" className="cal-button" onClick={configure}>
-            <CalendarRange size={15} /> Календари
+            <CalendarRange size={15} /> {tr("Календари", "Calendars")}
           </button>
           <button
             type="button"
@@ -1005,30 +1081,38 @@ export function CalendarView({
             disabled={!canAdd}
             onClick={composeTask}
           >
-            <Plus size={16} /> Добавить задачу
+            <Plus size={16} /> {tr("Добавить задачу", "Add task")}
           </button>
         </div>
       </header>
       <div className="cal-toolbar">
-        <div className="cal-mode" role="group" aria-label="Вид календаря">
+        <div
+          className="cal-mode"
+          role="group"
+          aria-label={tr("Вид календаря", "Calendar view")}
+        >
           <button
             type="button"
             aria-pressed={mode === "week"}
             onClick={() => setMode("week")}
           >
-            Неделя
+            {tr("Неделя", "Week")}
           </button>
           <button
             type="button"
             aria-pressed={mode === "month"}
             onClick={() => setMode("month")}
           >
-            Месяц
+            {tr("Месяц", "Month")}
           </button>
         </div>
         <div className="cal-period">
           <IconButton
-            label={mode === "week" ? "Предыдущая неделя" : "Предыдущий месяц"}
+            label={
+              mode === "week"
+                ? tr("Предыдущая неделя", "Previous week")
+                : tr("Предыдущий месяц", "Previous month")
+            }
             onClick={() => movePeriod(-1)}
           >
             <ChevronLeft size={16} />
@@ -1038,16 +1122,20 @@ export function CalendarView({
             className="cal-button"
             onClick={() => select(dateKey(new Date()))}
           >
-            Сегодня
+            {tr("Сегодня", "Today")}
           </button>
           <IconButton
-            label={mode === "week" ? "Следующая неделя" : "Следующий месяц"}
+            label={
+              mode === "week"
+                ? tr("Следующая неделя", "Next week")
+                : tr("Следующий месяц", "Next month")
+            }
             onClick={() => movePeriod(1)}
           >
             <ChevronRight size={16} />
           </IconButton>
           <IconButton
-            label="Обновить календарь"
+            label={tr("Обновить календарь", "Refresh calendar")}
             disabled={refreshing}
             onClick={() => refreshEvents.current()}
           >
@@ -1080,14 +1168,18 @@ export function CalendarView({
           }}
         >
           <span role="status">
-            Обновлено: {changeSummary(journal.entries.slice(0, journal.unread))}
+            {tr("Обновлено: ", "Updated: ")}
+            {changeSummary(journal.entries.slice(0, journal.unread), tr)}
           </span>
           <button type="button" className="cal-link" onClick={openJournal}>
-            Открыть журнал <ChevronRight size={13} />
+            {tr("Открыть журнал", "Open changelog")} <ChevronRight size={13} />
           </button>
           <span style={{ marginLeft: "auto" }}>
             <IconButton
-              label="Скрыть уведомление об изменениях"
+              label={tr(
+                "Скрыть уведомление об изменениях",
+                "Dismiss change notification",
+              )}
               onClick={() => setDismissed(latestChange ?? "")}
             >
               <X size={14} />
@@ -1099,7 +1191,7 @@ export function CalendarView({
         <p className="cal-error" role="alert">
           {error}{" "}
           <button type="button" onClick={() => setRetry((n) => n + 1)}>
-            Повторить
+            {tr("Повторить", "Retry")}
           </button>
         </p>
       )}
@@ -1119,14 +1211,18 @@ export function CalendarView({
           className="cal-focus"
           ref={detailPanel}
           tabIndex={-1}
-          aria-label={detail ? "Детали встречи" : "Выбранный день"}
+          aria-label={
+            detail
+              ? tr("Детали встречи", "Event details")
+              : tr("Выбранный день", "Selected day")
+          }
         >
           {detail ? (
             <div className="cal-detail" style={eventStyle(detail)}>
               <div className="cal-detail-top">
                 <CalendarBadge event={detail} />
                 <IconButton
-                  label="Вернуться к сводке дня"
+                  label={tr("Вернуться к сводке дня", "Back to day summary")}
                   onClick={() => setEventId("")}
                 >
                   <X size={15} />
@@ -1138,7 +1234,7 @@ export function CalendarView({
                 {eventDates(detail.original, headingDate)}
               </p>
               <p>
-                <Clock3 size={15} /> {eventTime(detail.original)}{" "}
+                <Clock3 size={15} /> {eventTime(detail.original, tr)}{" "}
                 {detail.allDay ? "" : timeZone}
               </p>
               {detail.location && <LocationChip location={detail.location} />}
@@ -1150,13 +1246,20 @@ export function CalendarView({
                   onClick={() =>
                     void backend
                       .openExternalUrl(link.href)
-                      .catch(() => report("Не удалось открыть ссылку."))
+                      .catch(() =>
+                        report(
+                          tr(
+                            "Не удалось открыть ссылку.",
+                            "Could not open the link.",
+                          ),
+                        ),
+                      )
                   }
                 >
                   {link.video ? <Video size={14} /> : <MapPin size={14} />}
                   {link.video
-                    ? "Присоединиться к видеозвонку"
-                    : "Открыть место"}
+                    ? tr("Присоединиться к видеозвонку", "Join video call")
+                    : tr("Открыть место", "Open location")}
                   <ArrowUpRight size={13} />
                 </button>
               )}
@@ -1170,7 +1273,8 @@ export function CalendarView({
                   disabled={!noteTopic || busy}
                   onClick={() => createNote(detail.original)}
                 >
-                  <SquarePen size={15} /> Создать конспект
+                  <SquarePen size={15} />{" "}
+                  {tr("Создать конспект", "Create notes")}
                 </button>
                 <button
                   type="button"
@@ -1178,17 +1282,30 @@ export function CalendarView({
                   disabled={busy}
                   onClick={() =>
                     ask(
-                      "Помоги подготовиться к встрече «" +
-                        detail.title +
-                        "» " +
-                        eventDates(detail.original, fullDate) +
-                        ", " +
-                        eventTime(detail.original) +
-                        ". Найди в моей памяти связанные заметки и открытые задачи.",
+                      tr(
+                        "Помоги подготовиться к встрече «" +
+                          detail.title +
+                          "» " +
+                          eventDates(detail.original, fullDate) +
+                          ", " +
+                          eventTime(detail.original, tr) +
+                          ". Найди в моей памяти связанные заметки и открытые задачи.",
+                        'Help me prepare for the meeting "' +
+                          detail.title +
+                          '" on ' +
+                          eventDates(detail.original, fullDate) +
+                          ", " +
+                          eventTime(detail.original, tr) +
+                          ". Find related notes and open tasks in my memory.",
+                      ),
                     )
                   }
                 >
-                  <MessageCircle size={15} /> Спросить {APP_NAME} о встрече
+                  <MessageCircle size={15} />{" "}
+                  {tr(
+                    `Спросить ${APP_NAME} о встрече`,
+                    `Ask ${APP_NAME} about this meeting`,
+                  )}
                 </button>
               </div>
             </div>
@@ -1202,7 +1319,7 @@ export function CalendarView({
                   <div>
                     <small>
                       {selected === today
-                        ? "Сегодня"
+                        ? tr("Сегодня", "Today")
                         : shortWeekday.format(day)}
                     </small>
                     <h2>{shortDate.format(day)}</h2>
@@ -1210,7 +1327,7 @@ export function CalendarView({
                 </div>
                 <dl className="cal-stats">
                   <div>
-                    <dt>Событий</dt>
+                    <dt>{tr("Событий", "Events")}</dt>
                     <dd>
                       {loaded && (!error || dayEvents.length)
                         ? dayEvents.length
@@ -1218,10 +1335,10 @@ export function CalendarView({
                     </dd>
                   </div>
                   <div>
-                    <dt>На встречах</dt>
+                    <dt>{tr("На встречах", "In meetings")}</dt>
                     <dd>
                       {loaded && (!error || dayEvents.length)
-                        ? formatDuration(summary.duration)
+                        ? formatDuration(summary.duration, tr)
                         : "—"}
                     </dd>
                   </div>
@@ -1229,8 +1346,8 @@ export function CalendarView({
                 {summary.next && (
                   <div className="cal-next">
                     <small>
-                      <Clock3 size={13} /> Через{" "}
-                      {countdown(summary.next.minutes)}
+                      <Clock3 size={13} /> {tr("Через", "In")}{" "}
+                      {countdown(summary.next.minutes, tr)}
                     </small>
                     <button
                       type="button"

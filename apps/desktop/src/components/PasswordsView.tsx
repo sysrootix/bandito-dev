@@ -32,6 +32,11 @@ import {
 } from "lucide-react";
 import { APP_NAME } from "../config/brand";
 import { backend, isDesktop } from "../lib/backend";
+import {
+  formatLocaleTag,
+  LOCALE_STORAGE_KEY,
+  useI18n,
+} from "../lib/i18n";
 import { IconButton, Modal, Toggle } from "./shared";
 import { bulkUpdatePasswords, getPasswordTotp } from "../lib/passwords";
 import { createPasswordFocusGuard } from "./passwordFocus";
@@ -62,34 +67,70 @@ type Imported = {
   failedFiles?: number;
 };
 
-const t = (ru: string, en: string) =>
-  document.documentElement.lang.startsWith("en") ? en : ru;
-const categories = {
-  website: {
-    title: t("Сайт", "Website"),
-    plural: t("Сайты", "Websites"),
-  },
-  server: {
-    title: t("Сервер", "Server"),
-    plural: t("Серверы", "Servers"),
-  },
-  api: {
-    title: t("Ключ / Токен", "Key / Token"),
-    plural: t("Ключи / Токены", "Keys / Tokens"),
-  },
-};
-const filters = [
-  ["all", t("Все", "All")],
-  ["website", categories.website.plural],
-  ["server", categories.server.plural],
-  ["api", t("Ключи", "Keys")],
-  ["agents", t("Для AI", "For AI")],
-] as const;
-const accessTitle = t("Доступ для AI-агентов (MCP)", "AI agent access (MCP)");
-const accessDescription = t(
-  `Если включено, подключённые Codex, Claude и Gemini смогут получить этот логин и пароль через ${APP_NAME} MCP. Вместе с ними агенты получат заметки этой записи.`,
-  `When enabled, connected Codex, Claude and Gemini agents can retrieve this login and password through ${APP_NAME} MCP. They will also receive the notes on this entry.`,
-);
+type Tr = (ru: string, en: string) => string;
+
+const preferInitialDocEn =
+  typeof document !== "undefined" &&
+  document.documentElement?.lang?.toLowerCase().startsWith("en");
+
+function usePasswordsI18n() {
+  const i18n = useI18n();
+  let hasSavedLocale = false;
+  try {
+    hasSavedLocale = !!globalThis.localStorage?.getItem(LOCALE_STORAGE_KEY);
+  } catch {
+    // Ignore storage access errors in restricted contexts.
+  }
+  const locale =
+    preferInitialDocEn && !hasSavedLocale && i18n.locale === "ru"
+      ? "en"
+      : i18n.locale;
+  const tr = useCallback(
+    (ru: string, en: string) => (locale === "en" ? en : ru),
+    [locale],
+  );
+  return { locale, tr };
+}
+
+function getCategories(tr: Tr) {
+  return {
+    website: {
+      title: tr("Сайт", "Website"),
+      plural: tr("Сайты", "Websites"),
+    },
+    server: {
+      title: tr("Сервер", "Server"),
+      plural: tr("Серверы", "Servers"),
+    },
+    api: {
+      title: tr("Ключ / Токен", "Key / Token"),
+      plural: tr("Ключи / Токены", "Keys / Tokens"),
+    },
+  };
+}
+
+function getFilters(tr: Tr) {
+  const categories = getCategories(tr);
+  return [
+    ["all", tr("Все", "All")],
+    ["website", categories.website.plural],
+    ["server", categories.server.plural],
+    ["api", tr("Ключи", "Keys")],
+    ["agents", tr("Для AI", "For AI")],
+  ] as const;
+}
+
+function getAccessTitle(tr: Tr) {
+  return tr("Доступ для AI-агентов (MCP)", "AI agent access (MCP)");
+}
+
+function getAccessDescription(tr: Tr) {
+  return tr(
+    `Если включено, подключённые Codex, Claude и Gemini смогут получить этот логин и пароль через ${APP_NAME} MCP. Вместе с ними агенты получат заметки этой записи.`,
+    `When enabled, connected Codex, Claude and Gemini agents can retrieve this login and password through ${APP_NAME} MCP. They will also receive the notes on this entry.`,
+  );
+}
+
 const blank: Draft = {
   title: "",
   serviceUrl: "",
@@ -99,123 +140,126 @@ const blank: Draft = {
   notes: "",
   allowAgents: false,
 };
-const sources = {
-  apple: {
-    icon: KeyRound,
-    label: t("Apple Пароли", "Apple Passwords"),
-    steps: [
-      t(
-        "Откройте «Пароли» на Mac и разблокируйте приложение.",
-        "Open Passwords on your Mac and unlock it.",
-      ),
-      t(
-        "В меню «Файл» выберите экспорт всех паролей и сохраните CSV.",
-        "Choose Export All Passwords from the File menu and save the CSV.",
-      ),
-      t(
-        "Выберите сохранённый CSV для импорта.",
-        "Select the exported CSV to import it.",
-      ),
-    ],
-  },
-  bitwarden: {
-    icon: Shield,
-    label: "Bitwarden",
-    steps: [
-      t(
-        "Разблокируйте Bitwarden и откройте экспорт хранилища.",
-        "Unlock Bitwarden and open Export vault.",
-      ),
-      t(
-        "Выберите CSV или JSON без шифрования и сохраните файл.",
-        "Choose CSV or unencrypted JSON and save the export.",
-      ),
-      t(
-        "Выберите экспортированный файл для импорта.",
-        "Select the exported file to import it.",
-      ),
-    ],
-  },
-  "1password": {
-    icon: LockKeyhole,
-    label: "1Password",
-    steps: [
-      t(
-        "Откройте 1Password на компьютере и разблокируйте хранилище.",
-        "Open the 1Password desktop app and unlock your vault.",
-      ),
-      t(
-        "В меню «Файл» выберите экспорт, затем формат CSV.",
-        "Choose Export from the File menu, then choose CSV.",
-      ),
-      t(
-        "Сохраните CSV и выберите его для импорта.",
-        "Save the CSV and select it to import.",
-      ),
-    ],
-  },
-  chrome: {
-    icon: Globe2,
-    label: t("Chrome / Браузер", "Chrome / Browser"),
-    steps: [
-      t(
-        "Откройте менеджер паролей в настройках браузера.",
-        "Open the password manager in your browser settings.",
-      ),
-      t(
-        "Выберите экспорт паролей и подтвердите сохранение CSV.",
-        "Choose to export passwords and confirm the CSV download.",
-      ),
-      t(
-        "Выберите этот CSV для импорта.",
-        "Select the CSV to import your logins.",
-      ),
-    ],
-  },
-  env: {
-    icon: KeyRound,
-    label: "Brain / .env",
-    steps: [
-      t(
-        "Выберите файл .env или ключ .sops.json из ~/brain/secrets/kv. Из папки можно импортировать также ключи в JSON, YAML и текстовых файлах.",
-        "Choose an .env file or a .sops.json key from ~/brain/secrets/kv. Folder import also supports JSON, YAML and plaintext key files.",
-      ),
-      t(
-        "Для ключей Brain нужен установленный brain-secret. Чтобы увидеть .env в Finder, нажмите ⌘⇧.",
-        "Brain keys require the installed brain-secret tool. Press ⌘⇧. in Finder to show .env files.",
-      ),
-    ],
-  },
-  folder: {
-    icon: FolderOpen,
-    label: t("Папка экспортов", "Export folder"),
-    steps: [
-      t(
-        "Выберите папку с экспортами паролей CSV или JSON. В импорт войдут и файлы из подпапок.",
-        "Choose a folder of CSV or JSON password exports. Files in subfolders are included.",
-      ),
-    ],
-  },
-  generic: {
-    icon: FileSpreadsheet,
-    label: t("Другой CSV/JSON", "Other CSV/JSON"),
-    steps: [
-      t(
-        "Откройте экспорт записей в своём менеджере паролей.",
-        "Open the export option in your password manager.",
-      ),
-      t(
-        "Сохраните CSV или JSON с полями логина, пароля и названия или URL.",
-        "Save a CSV or JSON with username, password, and title or URL fields.",
-      ),
-      t(
-        "Выберите файл. Формат будет определён автоматически.",
-        "Select the file. Its format will be detected automatically.",
-      ),
-    ],
-  },
-};
-type Source = keyof typeof sources;
+
+function getSources(tr: Tr) {
+  return {
+    apple: {
+      icon: KeyRound,
+      label: tr("Apple Пароли", "Apple Passwords"),
+      steps: [
+        tr(
+          "Откройте «Пароли» на Mac и разблокируйте приложение.",
+          "Open Passwords on your Mac and unlock it.",
+        ),
+        tr(
+          "В меню «Файл» выберите экспорт всех паролей и сохраните CSV.",
+          "Choose Export All Passwords from the File menu and save the CSV.",
+        ),
+        tr(
+          "Выберите сохранённый CSV для импорта.",
+          "Select the exported CSV to import it.",
+        ),
+      ],
+    },
+    bitwarden: {
+      icon: Shield,
+      label: "Bitwarden",
+      steps: [
+        tr(
+          "Разблокируйте Bitwarden и откройте экспорт хранилища.",
+          "Unlock Bitwarden and open Export vault.",
+        ),
+        tr(
+          "Выберите CSV или JSON без шифрования и сохраните файл.",
+          "Choose CSV or unencrypted JSON and save the export.",
+        ),
+        tr(
+          "Выберите экспортированный файл для импорта.",
+          "Select the exported file to import it.",
+        ),
+      ],
+    },
+    "1password": {
+      icon: LockKeyhole,
+      label: "1Password",
+      steps: [
+        tr(
+          "Откройте 1Password на компьютере и разблокируйте хранилище.",
+          "Open the 1Password desktop app and unlock your vault.",
+        ),
+        tr(
+          "В меню «Файл» выберите экспорт, затем формат CSV.",
+          "Choose Export from the File menu, then choose CSV.",
+        ),
+        tr(
+          "Сохраните CSV и выберите его для импорта.",
+          "Save the CSV and select it to import.",
+        ),
+      ],
+    },
+    chrome: {
+      icon: Globe2,
+      label: tr("Chrome / Браузер", "Chrome / Browser"),
+      steps: [
+        tr(
+          "Откройте менеджер паролей в настройках браузера.",
+          "Open the password manager in your browser settings.",
+        ),
+        tr(
+          "Выберите экспорт паролей и подтвердите сохранение CSV.",
+          "Choose to export passwords and confirm the CSV download.",
+        ),
+        tr(
+          "Выберите этот CSV для импорта.",
+          "Select the CSV to import your logins.",
+        ),
+      ],
+    },
+    env: {
+      icon: KeyRound,
+      label: "Brain / .env",
+      steps: [
+        tr(
+          "Выберите файл .env или ключ .sops.json из ~/brain/secrets/kv. Из папки можно импортировать также ключи в JSON, YAML и текстовых файлах.",
+          "Choose an .env file or a .sops.json key from ~/brain/secrets/kv. Folder import also supports JSON, YAML and plaintext key files.",
+        ),
+        tr(
+          "Для ключей Brain нужен установленный brain-secret. Чтобы увидеть .env в Finder, нажмите ⌘⇧.",
+          "Brain keys require the installed brain-secret tool. Press ⌘⇧. in Finder to show .env files.",
+        ),
+      ],
+    },
+    folder: {
+      icon: FolderOpen,
+      label: tr("Папка экспортов", "Export folder"),
+      steps: [
+        tr(
+          "Выберите папку с экспортами паролей CSV или JSON. В импорт войдут и файлы из подпапок.",
+          "Choose a folder of CSV or JSON password exports. Files in subfolders are included.",
+        ),
+      ],
+    },
+    generic: {
+      icon: FileSpreadsheet,
+      label: tr("Другой CSV/JSON", "Other CSV/JSON"),
+      steps: [
+        tr(
+          "Откройте экспорт записей в своём менеджере паролей.",
+          "Open the export option in your password manager.",
+        ),
+        tr(
+          "Сохраните CSV или JSON с полями логина, пароля и названия или URL.",
+          "Save a CSV or JSON with username, password, and title or URL fields.",
+        ),
+        tr(
+          "Выберите файл. Формат будет определён автоматически.",
+          "Select the file. Its format will be detected automatically.",
+        ),
+      ],
+    },
+  };
+}
+type Source = keyof ReturnType<typeof getSources>;
 
 function safeUrl(value: string) {
   if (!/^https:\/\//i.test(value) || /[\\\s]/.test(value)) return null;
@@ -243,6 +287,7 @@ function generatePassword() {
 }
 
 function Strength({ password }: { password: string }) {
+  const { tr } = usePasswordsI18n();
   const distinct = new Set(password).size;
   const groups = [/[a-z]/, /[A-Z]/, /\d/, /[^a-zA-Z0-9]/].filter((pattern) =>
     pattern.test(password),
@@ -254,9 +299,9 @@ function Strength({ password }: { password: string }) {
         ? 2
         : 1;
   const labels = [
-    t("Слабый", "Weak"),
-    t("Средний", "Fair"),
-    t("Сильный", "Strong"),
+    tr("Слабый", "Weak"),
+    tr("Средний", "Fair"),
+    tr("Сильный", "Strong"),
   ];
   return (
     <div className={"pw-strength level-" + level}>
@@ -265,7 +310,7 @@ function Strength({ password }: { password: string }) {
         <i />
         <i />
       </span>
-      {t("Оценка пароля", "Estimated strength")} · {labels[level - 1]}
+      {tr("Оценка пароля", "Estimated strength")} · {labels[level - 1]}
     </div>
   );
 }
@@ -279,6 +324,9 @@ function Access({
   change: () => void;
   disabled?: boolean;
 }) {
+  const { tr } = usePasswordsI18n();
+  const accessTitle = getAccessTitle(tr);
+  const accessDescription = getAccessDescription(tr);
   return (
     <div className={"pw-access" + (checked ? " enabled" : "")}>
       <div>
@@ -364,6 +412,8 @@ function Editor({
   close: () => void;
   saved: (item: Summary) => void;
 }) {
+  const { tr } = usePasswordsI18n();
+  const categories = getCategories(tr);
   const [draft, setDraft] = useState(initial);
   const [shown, setShown] = useState(false);
   const [locked, setLocked] = useState(false);
@@ -394,11 +444,11 @@ function Editor({
     } catch {
       setError(
         initial.id
-          ? t(
+          ? tr(
               "Не удалось сохранить изменения. Если запись изменили в другом окне, закройте форму и откройте запись заново.",
               "Could not save changes. If the entry changed elsewhere, close this form and reopen the entry.",
             )
-          : t(
+          : tr(
               "Не удалось сохранить запись. Проверьте название, адрес и пароль.",
               "Could not save the entry. Check the title, URL and password.",
             ),
@@ -412,8 +462,8 @@ function Editor({
     <Modal
       title={
         initial.id
-          ? t("Редактировать пароль", "Edit password")
-          : t("Новый пароль", "New password")
+          ? tr("Редактировать пароль", "Edit password")
+          : tr("Новый пароль", "New password")
       }
       close={() => {
         if (!saving.current) close();
@@ -423,16 +473,16 @@ function Editor({
       {locked ? (
         <div className="pw-lock">
           <LockKeyhole />
-          <p>{t("Черновик скрыт", "Draft hidden")}</p>
+          <p>{tr("Черновик скрыт", "Draft hidden")}</p>
           <button className="pw-btn" onClick={() => setLocked(false)}>
-            {t("Продолжить редактирование", "Resume editing")}
+            {tr("Продолжить редактирование", "Resume editing")}
           </button>
         </div>
       ) : (
         <form onSubmit={submit} className="pw-form" autoComplete="off">
           <fieldset disabled={busy}>
             <label>
-              {t("Название", "Title")}
+              {tr("Название", "Title")}
               <input
                 ref={titleRef}
                 required
@@ -441,7 +491,7 @@ function Editor({
               />
             </label>
             <label>
-              {t("Категория", "Category")}
+              {tr("Категория", "Category")}
               <select
                 value={draft.category}
                 onChange={(e) => change("category", e.target.value as Category)}
@@ -454,7 +504,7 @@ function Editor({
               </select>
             </label>
             <label>
-              {t("Адрес сервиса", "Service URL")}
+              {tr("Адрес сервиса", "Service URL")}
               <input
                 placeholder="https://…"
                 value={draft.serviceUrl}
@@ -463,7 +513,7 @@ function Editor({
               />
             </label>
             <label>
-              {t("Логин", "Username")}
+              {tr("Логин", "Username")}
               <input
                 value={draft.username}
                 spellCheck={false}
@@ -472,7 +522,7 @@ function Editor({
             </label>
             <div className="pw-password-input">
               <label>
-                {t("Пароль", "Password")}
+                {tr("Пароль", "Password")}
                 <input
                   required
                   value={draft.password}
@@ -485,8 +535,8 @@ function Editor({
               <IconButton
                 label={
                   shown
-                    ? t("Скрыть пароль", "Hide password")
-                    : t("Показать пароль", "Show password")
+                    ? tr("Скрыть пароль", "Hide password")
+                    : tr("Показать пароль", "Show password")
                 }
                 onClick={() => setShown(!shown)}
               >
@@ -499,10 +549,10 @@ function Editor({
               onClick={() => change("password", generatePassword())}
             >
               <Dices size={16} />
-              {t("Сгенерировать надёжный пароль", "Generate a strong password")}
+              {tr("Сгенерировать надёжный пароль", "Generate a strong password")}
             </button>
             <label>
-              {t("Заметки", "Notes")}
+              {tr("Заметки", "Notes")}
               <textarea
                 rows={2}
                 value={draft.notes}
@@ -526,13 +576,13 @@ function Editor({
               disabled={busy}
               onClick={close}
             >
-              {t("Отмена", "Cancel")}
+              {tr("Отмена", "Cancel")}
             </button>
             <button
               className="pw-btn primary"
               disabled={busy || !draft.title.trim() || !draft.password}
             >
-              {t("Сохранить", "Save")}
+              {tr("Сохранить", "Save")}
             </button>
           </div>
         </form>
@@ -548,6 +598,8 @@ function ImportDialog({
   close: () => void;
   imported: () => void;
 }) {
+  const { tr } = usePasswordsI18n();
+  const sources = getSources(tr);
   const [source, setSource] = useState<Source>("apple");
   const [result, setResult] = useState<Imported | null>(null);
   const [error, setError] = useState("");
@@ -569,10 +621,12 @@ function ImportDialog({
       }
     } catch (error) {
       setError(
-        typeof error === "string" && (source === "env" || source === "folder") ? error : t(
-          "Не удалось импортировать файл. Проверьте формат экспорта и повторите попытку.",
-          "Could not import the file. Check its format and try again.",
-        ),
+        typeof error === "string" && (source === "env" || source === "folder")
+          ? error
+          : tr(
+              "Не удалось импортировать файл. Проверьте формат экспорта и повторите попытку.",
+              "Could not import the file. Check its format and try again.",
+            ),
       );
     } finally {
       picking.current = false;
@@ -581,7 +635,7 @@ function ImportDialog({
   }
   return (
     <Modal
-      title={t("Импортировать пароли", "Import passwords")}
+      title={tr("Импортировать пароли", "Import passwords")}
       close={() => {
         if (!picking.current) close();
       }}
@@ -590,21 +644,26 @@ function ImportDialog({
         {result ? (
           <div role="status" className="pw-result">
             <ShieldCheck size={25} />
-            <h3>{t("Импорт завершён", "Import complete")}</h3>
+            <h3>{tr("Импорт завершён", "Import complete")}</h3>
             <p>
-              {t("Формат", "Format")} · {result.formatDetected}
+              {tr("Формат", "Format")} · {result.formatDetected}
             </p>
             <dl>
               {[
-                [t("Добавлено", "Imported"), result.importedCount],
+                [tr("Добавлено", "Imported"), result.importedCount],
                 [
-                  t("Пропущено дубликатов", "Duplicates skipped"),
+                  tr("Пропущено дубликатов", "Duplicates skipped"),
                   result.skippedDuplicates,
                 ],
-                [t("Строк с ошибками", "Invalid rows"), result.failedRows],
-                ...(result.failedFiles === undefined ? [] : [
-                  [t("Файлов с ошибками", "Invalid files"), result.failedFiles],
-                ]),
+                [tr("Строк с ошибками", "Invalid rows"), result.failedRows],
+                ...(result.failedFiles === undefined
+                  ? []
+                  : [
+                      [
+                        tr("Файлов с ошибками", "Invalid files"),
+                        result.failedFiles,
+                      ],
+                    ]),
               ].map(([label, count]) => (
                 <div key={label}>
                   <dt>{label}</dt>
@@ -617,7 +676,7 @@ function ImportDialog({
           <>
             <fieldset className="pw-source-picker" disabled={busy}>
               <legend>
-                {t("Откуда перенести пароли?", "Where are your passwords?")}
+                {tr("Откуда перенести пароли?", "Where are your passwords?")}
               </legend>
               <div>
                 {Object.entries(sources).map(([key, { label, icon: Icon }]) => (
@@ -650,7 +709,7 @@ function ImportDialog({
                 onClick={() =>
                   void invoke("open_apple_passwords_app").catch(() =>
                     setError(
-                      t(
+                      tr(
                         "Не удалось открыть «Пароли» Apple на этом устройстве.",
                         "Could not open Apple Passwords on this device.",
                       ),
@@ -658,7 +717,7 @@ function ImportDialog({
                   )
                 }
               >
-                {t("Открыть «Пароли» Apple ↗", "Open Apple Passwords ↗")}
+                {tr("Открыть «Пароли» Apple ↗", "Open Apple Passwords ↗")}
               </button>
             )}
           </>
@@ -666,7 +725,7 @@ function ImportDialog({
         {source !== "env" && source !== "folder" && (
           <p className="pw-warning">
             <CircleAlert size={16} />
-            {t(
+            {tr(
               "После импорта не забудьте удалить временный CSV-файл из Загрузок",
               "After importing, remember to delete the temporary CSV file from Downloads.",
             )}
@@ -679,7 +738,7 @@ function ImportDialog({
         )}
         {result ? (
           <button className="pw-btn" onClick={close}>
-            {t("Готово", "Done")}
+            {tr("Готово", "Done")}
           </button>
         ) : (
           <div className="pw-import-actions">
@@ -690,12 +749,18 @@ function ImportDialog({
             >
               <FileInput size={16} />
               {busy
-                ? t("Импортируем…", "Importing…")
+                ? tr("Импортируем…", "Importing…")
                 : source === "folder"
-                  ? t("Выбрать папку (с подпапками)", "Choose folder (including subfolders)")
+                  ? tr(
+                      "Выбрать папку (с подпапками)",
+                      "Choose folder (including subfolders)",
+                    )
                   : source === "env"
-                    ? t("Выбрать файл", "Choose file")
-                    : t("Выбрать файл и импортировать", "Choose file and import")}
+                    ? tr("Выбрать файл", "Choose file")
+                    : tr(
+                        "Выбрать файл и импортировать",
+                        "Choose file and import",
+                      )}
             </button>
             {source === "env" && (
               <button
@@ -704,7 +769,10 @@ function ImportDialog({
                 onClick={() => void pick("env-folder")}
               >
                 <FolderOpen size={16} />
-                {t("Выбрать папку (с подпапками)", "Choose folder (including subfolders)")}
+                {tr(
+                  "Выбрать папку (с подпапками)",
+                  "Choose folder (including subfolders)",
+                )}
               </button>
             )}
           </div>
@@ -727,6 +795,8 @@ function Detail({
   update: (item: Summary) => Promise<void>;
   remove: (id: string) => void;
 }) {
+  const { tr, locale } = usePasswordsI18n();
+  const categories = getCategories(tr);
   const [shownPassword, setShownPassword] = useState<string | null>(null);
   const [totp, setTotp] = useState<Awaited<
     ReturnType<typeof getPasswordTotp>
@@ -812,7 +882,7 @@ function Detail({
           if (!codes) {
             setMissingTotp(true);
             setNotice(
-              t("У записи нет кода 2FA.", "This entry has no verification code."),
+              tr("У записи нет кода 2FA.", "This entry has no verification code."),
             );
           } else if (second < codes.hideAt) {
             setNow(second);
@@ -830,7 +900,7 @@ function Detail({
       }
     } catch {
       if (request === revision.current)
-        setError(t("Не удалось открыть запись.", "Could not open this entry."));
+        setError(tr("Не удалось открыть запись.", "Could not open this entry."));
     } finally {
       finish(() => {
         if (document.hidden || !document.hasFocus()) hide();
@@ -861,9 +931,9 @@ function Detail({
     if (!live) return;
     try {
       await navigator.clipboard.writeText(live.code);
-      setNotice(t("Код скопирован", "Code copied"));
+      setNotice(tr("Код скопирован", "Code copied"));
     } catch {
-      setError(t("Не удалось скопировать код.", "Could not copy the code."));
+      setError(tr("Не удалось скопировать код.", "Could not copy the code."));
     }
   }
   async function access() {
@@ -879,7 +949,7 @@ function Detail({
       await update({ ...item, allowAgents: !item.allowAgents });
     } catch {
       setError(
-        t(
+        tr(
           "Не удалось изменить доступ агентов.",
           "Could not change agent access.",
         ),
@@ -899,7 +969,7 @@ function Detail({
       remove(item.id);
     } catch {
       setDeleting(false);
-      setError(t("Не удалось удалить запись.", "Could not delete this entry."));
+      setError(tr("Не удалось удалить запись.", "Could not delete this entry."));
     } finally {
       writing.current = false;
       setBusy(false);
@@ -912,12 +982,12 @@ function Detail({
       else await navigator.clipboard.writeText(item.username);
       setNotice(
         password
-          ? t("Пароль скопирован", "Password copied")
-          : t("Логин скопирован", "Username copied"),
+          ? tr("Пароль скопирован", "Password copied")
+          : tr("Логин скопирован", "Username copied"),
       );
     } catch {
       setError(
-        t(
+        tr(
           "Не удалось скопировать в буфер обмена.",
           "Could not copy to clipboard.",
         ),
@@ -928,8 +998,8 @@ function Detail({
   const date = new Date(item.updatedAt);
   const passwordLabel =
     shownPassword === null
-      ? t("Показать пароль", "Show password")
-      : t("Скрыть пароль", "Hide password");
+      ? tr("Показать пароль", "Show password")
+      : tr("Скрыть пароль", "Hide password");
   return (
     <article className="pw-detail">
       <button
@@ -942,7 +1012,7 @@ function Detail({
         }}
       >
         <ArrowLeft size={16} />
-        {t("К списку", "Back to list")}
+        {tr("К списку", "Back to list")}
       </button>
       <header className="pw-detail-head">
         <Badge item={item} />
@@ -951,7 +1021,7 @@ function Detail({
           <h2>{item.title}</h2>
         </div>
         <IconButton
-          label={t("Редактировать запись", "Edit entry")}
+          label={tr("Редактировать запись", "Edit entry")}
           disabled={busy || loading !== null}
           onClick={() => void reveal("edit")}
         >
@@ -962,7 +1032,7 @@ function Detail({
         {item.serviceUrl && (
           <div className="pw-field">
             <div>
-              <small>{t("Адрес сервиса", "Service URL")}</small>
+              <small>{tr("Адрес сервиса", "Service URL")}</small>
               {url ? (
                 <button
                   className="pw-url"
@@ -972,7 +1042,7 @@ function Detail({
                       .openExternalUrl(url.href)
                       .catch(() =>
                         setError(
-                          t(
+                          tr(
                             "Не удалось открыть ссылку.",
                             "Could not open this link.",
                           ),
@@ -991,11 +1061,11 @@ function Detail({
         )}
         <div className="pw-field">
           <div>
-            <small>{t("Логин", "Username")}</small>
+            <small>{tr("Логин", "Username")}</small>
             <span className="selectable-text">{item.username || "—"}</span>
           </div>
           <IconButton
-            label={t("Скопировать логин", "Copy username")}
+            label={tr("Скопировать логин", "Copy username")}
             disabled={!item.username}
             onClick={() => void copy(false)}
           >
@@ -1004,7 +1074,7 @@ function Detail({
         </div>
         <div className="pw-field">
           <div>
-            <small>{t("Пароль", "Password")}</small>
+            <small>{tr("Пароль", "Password")}</small>
             <span
               className={
                 shownPassword === null
@@ -1026,7 +1096,7 @@ function Detail({
             {shownPassword === null ? <Eye size={17} /> : <EyeOff size={17} />}
           </IconButton>
           <IconButton
-            label={t("Скопировать пароль", "Copy password")}
+            label={tr("Скопировать пароль", "Copy password")}
             onClick={() => void copy(true)}
           >
             <Copy size={16} />
@@ -1035,7 +1105,7 @@ function Detail({
         {item.hasTotp !== false && !missingTotp && (
           <div className="pw-field">
             <div>
-              <small>{t("Одноразовый код", "Verification code")}</small>
+              <small>{tr("Одноразовый код", "Verification code")}</small>
               {current ? (
                 <span className="pw-totp selectable-text">{current.code}</span>
               ) : (
@@ -1045,8 +1115,8 @@ function Detail({
                   onClick={() => void reveal("totp")}
                 >
                   {item.hasTotp
-                    ? t("Показать код", "Show code")
-                    : t("Проверить 2FA", "Check for 2FA")}
+                    ? tr("Показать код", "Show code")
+                    : tr("Проверить 2FA", "Check for 2FA")}
                 </button>
               )}
             </div>
@@ -1055,7 +1125,7 @@ function Detail({
                 <span
                   className="pw-countdown"
                   aria-label={
-                    t("Осталось секунд", "Seconds remaining") +
+                    tr("Осталось секунд", "Seconds remaining") +
                     " " +
                     current.seconds
                   }
@@ -1073,12 +1143,12 @@ function Detail({
                   {current.seconds}
                 </span>
                 <IconButton
-                  label={t("Скопировать код", "Copy code")}
+                  label={tr("Скопировать код", "Copy code")}
                   onClick={() => void copyCode()}
                 >
                   <Copy size={16} />
                 </IconButton>
-                <IconButton label={t("Скрыть код", "Hide code")} onClick={hide}>
+                <IconButton label={tr("Скрыть код", "Hide code")} onClick={hide}>
                   <EyeOff size={16} />
                 </IconButton>
               </>
@@ -1087,24 +1157,24 @@ function Detail({
         )}
         <div className="pw-field">
           <div>
-            <small>{t("Заметки", "Notes")}</small>
+            <small>{tr("Заметки", "Notes")}</small>
             {shownNotes === null ? (
               <button
                 className="pw-action"
                 disabled={loading !== null}
                 onClick={() => void reveal("notes")}
               >
-                {t("Показать заметки", "Show notes")}
+                {tr("Показать заметки", "Show notes")}
               </button>
             ) : (
               <span className="pw-notes selectable-text">
-                {shownNotes || t("Нет заметок", "No notes")}
+                {shownNotes || tr("Нет заметок", "No notes")}
               </span>
             )}
           </div>
           {shownNotes !== null && shownPassword === null && (
             <IconButton
-              label={t("Скрыть заметки", "Hide notes")}
+              label={tr("Скрыть заметки", "Hide notes")}
               onClick={() => setShownNotes(null)}
             >
               <EyeOff size={16} />
@@ -1120,8 +1190,8 @@ function Detail({
       <footer>
         {!Number.isNaN(date.getTime()) && (
           <small>
-            {t("Обновлено", "Updated")}{" "}
-            {date.toLocaleDateString(document.documentElement.lang, {
+            {tr("Обновлено", "Updated")}{" "}
+            {date.toLocaleDateString(formatLocaleTag(locale), {
               day: "numeric",
               month: "long",
               year: "numeric",
@@ -1139,7 +1209,7 @@ function Detail({
           }}
         >
           <Trash2 size={15} />
-          {t("Удалить", "Delete")}
+          {tr("Удалить", "Delete")}
         </button>
       </footer>
       {notice && (
@@ -1167,17 +1237,16 @@ function Detail({
       )}
       {deleting && (
         <Modal
-          title={t("Удалить пароль?", "Delete password?")}
+          title={tr("Удалить пароль?", "Delete password?")}
           close={() => {
             if (!writing.current) setDeleting(false);
           }}
         >
           <p>
-            {t(
-              "Запись будет удалена без возможности восстановления.",
-              "This entry will be permanently deleted.",
-            )}{" "}
-            «{item.title}».
+            {tr(
+              `Запись «${item.title}» будет удалена без возможности восстановления.`,
+              `The entry "${item.title}" will be permanently deleted.`,
+            )}
           </p>
           <div className="pw-actions">
             <button
@@ -1185,14 +1254,14 @@ function Detail({
               disabled={busy}
               onClick={() => setDeleting(false)}
             >
-              {t("Отмена", "Cancel")}
+              {tr("Отмена", "Cancel")}
             </button>
             <button
               className="pw-btn destructive"
               disabled={busy}
               onClick={() => void drop()}
             >
-              {t("Удалить пароль", "Delete password")}
+              {tr("Удалить пароль", "Delete password")}
             </button>
           </div>
         </Modal>
@@ -1206,6 +1275,10 @@ export default function PasswordsView({
 }: {
   covered?: boolean;
 }) {
+  const { tr, locale } = usePasswordsI18n();
+  const categories = getCategories(tr);
+  const filters = getFilters(tr);
+  const accessDescription = getAccessDescription(tr);
   const [items, setItems] = useState<Summary[]>([]);
   const [load, setLoad] = useState<"loading" | "ready" | "error">("loading");
   const [query, setQuery] = useState("");
@@ -1261,7 +1334,7 @@ export default function PasswordsView({
       );
     })
     .sort((a, b) =>
-      a.title.localeCompare(b.title, document.documentElement.lang),
+      a.title.localeCompare(b.title, formatLocaleTag(locale)),
     );
   const checked = filtered.filter((item) => checkedIds.has(item.id));
   function setChecked(ids: Set<string>) {
@@ -1282,7 +1355,7 @@ export default function PasswordsView({
       await refresh();
     } catch {
       setBulkError(
-        t(
+        tr(
           "Не удалось применить действие к выбранным записям.",
           "Could not apply this action to the selected entries.",
         ),
@@ -1297,10 +1370,10 @@ export default function PasswordsView({
   const selected =
     filtered.find((item) => item.id === selectedId) ?? filtered[0];
   const emptyLabel = items.length
-    ? t("Ничего не найдено", "No matching entries")
-    : t("Пока нет паролей", "No passwords yet");
+    ? tr("Ничего не найдено", "No matching entries")
+    : tr("Пока нет паролей", "No passwords yet");
   const searchInput = useRef<HTMLInputElement>(null);
-  const searchLabel = t(
+  const searchLabel = tr(
     "Поиск по сайту, сервису или логину…",
     "Search by site, service or username…",
   );
@@ -1313,7 +1386,7 @@ export default function PasswordsView({
           <div className="pw-section-icon">
             <KeyRound size={15} />
           </div>
-          <h1>{t("Пароли", "Passwords")}</h1>
+          <h1>{tr("Пароли", "Passwords")}</h1>
           <span className="pw-count">{items.length}</span>
           <div className="pw-toolbar">
             <button
@@ -1322,14 +1395,14 @@ export default function PasswordsView({
               onClick={() => setDialog("add")}
             >
               <Plus size={15} />
-              {t("Добавить", "Add")}
+              {tr("Добавить", "Add")}
             </button>
             <button
               className="pw-btn"
               disabled={!isDesktop}
               onClick={() => setDialog("import")}
             >
-              {t("Импорт", "Import")}
+              {tr("Импорт", "Import")}
             </button>
           </div>
         </div>
@@ -1350,7 +1423,7 @@ export default function PasswordsView({
           {query && (
             <button
               className="pw-search-clear"
-              aria-label={t("Очистить поиск", "Clear search")}
+              aria-label={tr("Очистить поиск", "Clear search")}
               disabled={bulkBusy}
               onClick={() => {
                 setChecked(new Set());
@@ -1365,7 +1438,7 @@ export default function PasswordsView({
         <div
           className="pw-filters"
           role="group"
-          aria-label={t("Фильтры", "Filters")}
+          aria-label={tr("Фильтры", "Filters")}
         >
           {filters.map(([id, label]) => (
             <button
@@ -1383,14 +1456,14 @@ export default function PasswordsView({
         </div>
         {load === "error" ? (
           <div className="pw-list-status" role="alert">
-            {t("Не удалось открыть хранилище.", "Could not open the vault.")}
+            {tr("Не удалось открыть хранилище.", "Could not open the vault.")}
             <button className="pw-action" onClick={() => void refresh()}>
-              {t("Повторить", "Try again")}
+              {tr("Повторить", "Try again")}
             </button>
           </div>
         ) : load === "loading" ? (
           <p className="pw-list-status" role="status">
-            {t("Открываем пароли…", "Opening passwords…")}
+            {tr("Открываем пароли…", "Opening passwords…")}
           </p>
         ) : (
           <>
@@ -1413,20 +1486,20 @@ export default function PasswordsView({
                     )
                   }
                 />
-                {t("Выбрать все", "Select all")}
+                {tr("Выбрать все", "Select all")}
               </label>
             )}
             {checked.length > 0 && (
               <div className="pw-bulk">
                 <strong>
-                  {t("Выбрано", "Selected")} · {checked.length}
+                  {tr("Выбрано", "Selected")} · {checked.length}
                 </strong>
                 <button
                   disabled={bulkBusy}
                   className="pw-action"
                   onClick={() => setChecked(new Set())}
                 >
-                  {t("Снять выбор", "Clear")}
+                  {tr("Снять выбор", "Clear")}
                 </button>
                 <div>
                   <button
@@ -1434,18 +1507,18 @@ export default function PasswordsView({
                     className="pw-btn"
                     onClick={() => setBulkAction("allow_agents")}
                   >
-                    {t("Доступ агентам", "Allow agents")}
+                    {tr("Доступ агентам", "Allow agents")}
                   </button>
                   <button
                     disabled={bulkBusy}
                     className="pw-btn"
                     onClick={() => void applyBulk("deny_agents")}
                   >
-                    {t("Закрыть доступ", "Deny agents")}
+                    {tr("Закрыть доступ", "Deny agents")}
                   </button>
                   <IconButton
                     disabled={bulkBusy}
-                    label={t("Удалить выбранные", "Delete selected")}
+                    label={tr("Удалить выбранные", "Delete selected")}
                     onClick={() => setBulkAction("delete")}
                   >
                     <Trash2 size={16} />
@@ -1455,7 +1528,7 @@ export default function PasswordsView({
             )}
             <div
               className={"pw-list" + (checked.length ? " selecting" : "")}
-              aria-label={t("Записи", "Entries")}
+              aria-label={tr("Записи", "Entries")}
             >
               {filtered.map((item) => (
                 <div className="pw-list-row" key={item.id}>
@@ -1463,7 +1536,7 @@ export default function PasswordsView({
                     type="checkbox"
                     checked={checkedIds.has(item.id)}
                     disabled={bulkBusy}
-                    aria-label={t("Выбрать", "Select") + " " + item.title}
+                    aria-label={tr("Выбрать", "Select") + " " + item.title}
                     onChange={(e) => {
                       const next = new Set(checkedIds);
                       if (e.target.checked) next.add(item.id);
@@ -1489,7 +1562,7 @@ export default function PasswordsView({
                       <ShieldCheck
                         className="pw-row-shield"
                         size={16}
-                        aria-label={t(
+                        aria-label={tr(
                           "Доступно агентам",
                           "Agent access enabled",
                         )}
@@ -1533,24 +1606,24 @@ export default function PasswordsView({
             <Fingerprint size={34} />
             <h2>
               {isDesktop
-                ? t("Ваше хранилище паролей", "Your password vault")
-                : t(
+                ? tr("Ваше хранилище паролей", "Your password vault")
+                : tr(
                     "Пароли доступны в приложении",
                     "Passwords are available in the desktop app",
                   )}
             </h2>
             <p>
               {!isDesktop
-                ? t(
+                ? tr(
                     `Откройте ${APP_NAME} на компьютере, чтобы работать с локальным хранилищем.`,
                     `Open ${APP_NAME} on your computer to use your local vault.`,
                   )
                 : items.length
-                  ? t(
+                  ? tr(
                       "Измените поиск или фильтр, чтобы найти запись.",
                       "Change the search or filter to find an entry.",
                     )
-                  : t(
+                  : tr(
                       "Добавьте первую запись или перенесите пароли из другого менеджера.",
                       "Add your first entry or import passwords from another manager.",
                     )}
@@ -1562,8 +1635,8 @@ export default function PasswordsView({
         <Modal
           title={
             bulkAction === "delete"
-              ? t("Удалить выбранные записи?", "Delete selected entries?")
-              : t("Разрешить доступ агентам?", "Allow agent access?")
+              ? tr("Удалить выбранные записи?", "Delete selected entries?")
+              : tr("Разрешить доступ агентам?", "Allow agent access?")
           }
           close={() => {
             if (!bulkWriting.current) setBulkAction(null);
@@ -1571,14 +1644,14 @@ export default function PasswordsView({
         >
           <p>
             {bulkAction === "delete"
-              ? t(
+              ? tr(
                   "Записи будут удалены без возможности восстановления.",
                   "These entries will be permanently deleted.",
                 )
               : accessDescription}
           </p>
           <p>
-            {t("Выбрано записей", "Selected entries")} · {checked.length}
+            {tr("Выбрано записей", "Selected entries")} · {checked.length}
           </p>
           <div className="pw-actions">
             <button
@@ -1586,7 +1659,7 @@ export default function PasswordsView({
               disabled={bulkBusy}
               onClick={() => setBulkAction(null)}
             >
-              {t("Отмена", "Cancel")}
+              {tr("Отмена", "Cancel")}
             </button>
             <button
               className={
@@ -1597,8 +1670,8 @@ export default function PasswordsView({
               onClick={() => void applyBulk(bulkAction)}
             >
               {bulkAction === "delete"
-                ? t("Удалить", "Delete")
-                : t("Разрешить", "Allow")}
+                ? tr("Удалить", "Delete")
+                : tr("Разрешить", "Allow")}
             </button>
           </div>
         </Modal>
