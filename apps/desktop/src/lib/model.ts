@@ -144,3 +144,39 @@ export interface CloudSyncResult {
 }
 
 export const reservedTopicIds = ["today", "calls", "product", "tokyo", "home"];
+
+export type ChatProvider = "codex" | "claude" | "local";
+
+export interface MemoryAnswer {
+  answer: string;
+  providerLabel: string;
+  sources: { id: string; title: string; note?: string }[];
+  usedAi: boolean;
+}
+
+export interface CalendarSource {
+  id: string;
+  kind: "apple" | "google_ics" | "custom_ics";
+  name: string;
+  enabled: boolean;
+  url?: string;
+  eventCount: number;
+}
+
+export interface CalendarEventItem {
+  id: string;
+  title: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  calendarName: string;
+  location?: string;
+  notes?: string;
+  allDay: boolean;
+}
+
+export interface FolderImportResult {
+  cancelled: boolean;
+  folderPath?: string;
+  importedNotes: number;
+}

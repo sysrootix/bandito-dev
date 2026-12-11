@@ -1,4 +1,9 @@
+import { dateKey } from "./calendarDate";
 import type {
+  CalendarEventItem,
+  CalendarSource,
+  FolderImportResult,
+  MemoryAnswer,
   DiscoveredTool,
   DiscoveryReport,
   GranolaImportReport,
@@ -128,7 +133,7 @@ export function makeDemo(): VaultSnapshot {
         name,
         icon: "",
         color: "",
-        enabled: true,
+        enabled: false,
         description: [
           "Помощник Anthropic",
           "Помощник OpenAI",
@@ -388,3 +393,313 @@ export function demoCloudSync(vault: VaultSnapshot): CloudSyncResult {
     action: changed ? "pushed" : "up_to_date",
   };
 }
+
+function answerFromMemory(
+  question: string,
+  topics: Topic[],
+): Pick<MemoryAnswer, "answer" | "sources"> {
+  const words = question.toLocaleLowerCase("ru").match(/[\p{L}\p{N}]+/gu) || [];
+  const stems = words
+    .filter(
+      (w) =>
+        w.length > 2 &&
+        !["что", "какие", "есть", "мне", "про", "для", "моих", "меня"].includes(
+          w,
+        ),
+    )
+    .map((w) => w.slice(0, Math.max(3, w.length - 2)));
+  const mentions = topics.filter((t) =>
+    t.title
+      .toLowerCase()
+      .split(/\s+/)
+      .some((w) => w.length > 3 && stems.some((s) => w.startsWith(s))),
+  );
+  const scope = mentions.length ? mentions : topics;
+  if (words.some((w) => /^(задач|сделать|планир)/.test(w))) {
+    const items = scope.flatMap((t) =>
+      t.tasks
+        .filter((task) => !task.done)
+        .map((task) => ({ text: task.text, topic: t })),
+    );
+    const sources = [...new Set(items.map((i) => i.topic))].map((t) => ({
+      id: t.id,
+      title: t.title,
+    }));
+    return {
+      answer: items.length
+        ? items.map((i) => "• " + i.text).join("\n")
+        : "В доступных темах нет открытых задач.",
+      sources,
+    };
+  }
+  const recent = words.some((w) => /^(ново|последн|недавн|свеж)/.test(w));
+  const notes = scope
+    .flatMap((t) =>
+      t.notes.map((n) => {
+        const content = [t.title, n.title, n.body].join(" ").toLowerCase();
+        return {
+          topic: t,
+          note: n,
+          score: stems.filter((w) => content.includes(w)).length,
+        };
+      }),
+    )
+    .filter((item) => recent || item.score > 0)
+    .sort(
+      (a, b) =>
+        (recent ? 0 : b.score - a.score) ||
+        b.note.updated_at.localeCompare(a.note.updated_at),
+    )
+    .slice(0, 3);
+  return {
+    answer: notes.length
+      ? notes.map(({ note }) => note.title + "\n" + note.body).join("\n\n")
+      : "В доступных записях совпадений нет. Попробуйте название темы или слово из заметки.",
+    sources: notes.map(({ topic, note }) => ({
+      id: topic.id,
+      note: note.id,
+      title: note.title,
+    })),
+  };
+}
+
+export async function demoAsk(
+  vault: VaultSnapshot,
+  {
+    provider,
+    question,
+    topicId,
+  }: { provider: string; question: string; topicId?: string },
+): Promise<MemoryAnswer> {
+  const connection = vault.settings.ai_connections.find(
+    (ai) => ai.id === (provider === "codex" ? "chatgpt" : provider),
+  );
+  const topics = vault.topics.filter(
+    (topic) =>
+      (!topicId || topic.id === topicId) &&
+      (connection
+        ? connection.allowed_topics.includes(topic.id) &&
+          (connection.enabled || !topic.private_by_default)
+        : !topic.private_by_default),
+  );
+  return {
+    ...answerFromMemory(question, topics),
+    providerLabel: "Локальный поиск",
+    usedAi: false,
+  };
+}
+
+// The browser preview has no access to macOS accounts or private calendar feeds.
+export const demoCalendarSources: CalendarSource[] = [];
+const relativeDate = (offset: number) => {
+  const day = new Date();
+  day.setDate(day.getDate() + offset);
+  return dateKey(day);
+};
+function eventsFor(source: CalendarSource): CalendarEventItem[] {
+  const template = [
+    {
+      offset: 0,
+      startTime: "10:00",
+      endTime: "10:30",
+      title: "Планы на неделю",
+      location: "Переговорная",
+      notes: "Сверить приоритеты и выбрать задачи на ближайшие дни.",
+    },
+    {
+      offset: 0,
+      startTime: "15:00",
+      endTime: "16:00",
+      title: "Обсуждение макетов",
+      location: "Видеозвонок",
+      notes: "Посмотреть новые экраны и записать обратную связь.",
+    },
+    {
+      offset: 1,
+      startTime: "",
+      endTime: "",
+      title: "День для личных проектов",
+      location: "",
+      notes: "",
+    },
+    {
+      offset: 3,
+      startTime: "11:00",
+      endTime: "11:45",
+      title: "Встреча команды",
+      location: "Видеозвонок",
+      notes: "",
+    },
+  ];
+  return template.map(({ offset, ...event }, i) => ({
+    ...event,
+    id: source.id + "-" + i,
+    calendarName: source.name,
+    date: relativeDate(offset),
+    allDay: !event.startTime,
+  }));
+}
+export function demoConnectCalendar(
+  args: Pick<CalendarSource, "kind" | "name" | "url">,
+) {
+  if (args.kind !== "apple" && !/^(https?|webcal):\/\//i.test(args.url || "")) {
+    throw new Error("Введите ссылку на календарь.");
+  }
+  if (
+    !demoCalendarSources.some((s) => s.kind === args.kind && s.url === args.url)
+  ) {
+    const source = {
+      ...args,
+      id: crypto.randomUUID(),
+      enabled: true,
+      eventCount: 0,
+    };
+    source.eventCount = eventsFor(source).length;
+    demoCalendarSources.push(source);
+  }
+  return demoCalendarSources;
+}
+export function demoDisconnectCalendar(id: string) {
+  const i = demoCalendarSources.findIndex((source) => source.id === id);
+  if (i !== -1) demoCalendarSources.splice(i, 1);
+  return demoCalendarSources;
+}
+export function demoCalendarEvents({
+  startDate,
+  endDate,
+}: {
+  startDate: string;
+  endDate: string;
+}) {
+  return demoCalendarSources
+    .flatMap(eventsFor)
+    .filter((event) => event.date >= startDate && event.date <= endDate);
+}
+
+export function demoImportFolder(target: Topic): Promise<FolderImportResult> {
+  return new Promise((resolve, reject) => {
+    const picker = document.createElement("input");
+    picker.type = "file";
+    picker.setAttribute("webkitdirectory", "");
+    picker.multiple = true;
+    picker.oncancel = () => resolve({ cancelled: true, importedNotes: 0 });
+    picker.onchange = async () => {
+      try {
+        const files = Array.from(picker.files || []);
+        const notes: Topic["notes"] = [];
+        const titles = new Set(target.notes.map((note) => note.title));
+        for (const file of files.sort((a, b) => a.name.localeCompare(b.name))) {
+          if (
+            file.webkitRelativePath.split("/").length > 2 ||
+            !/\.(md|txt)$/i.test(file.name)
+          )
+            continue;
+          const title = file.name.replace(/\.[^.]+$/, "");
+          if (titles.has(title)) continue;
+          titles.add(title);
+          const time = new Date().toISOString();
+          notes.push({
+            id: crypto.randomUUID(),
+            topic_id: target.id,
+            title,
+            body: await file.text(),
+            created_at: time,
+            updated_at: time,
+            source: "Импорт из папки",
+          });
+          if (notes.length === 30) break;
+        }
+        target.notes = [...notes, ...target.notes];
+        if (notes.length) target.updated_at = notes[0].updated_at;
+        resolve({
+          cancelled: !files.length,
+          folderPath: files[0]?.webkitRelativePath.split("/")[0],
+          importedNotes: notes.length,
+        });
+      } catch {
+        reject(new Error("Не удалось прочитать выбранные файлы."));
+      }
+    };
+    picker.click();
+  });
+}
+
+interface SpeechRecognitionSession {
+  lang: string;
+  continuous: boolean;
+  onresult:
+    | ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void)
+    | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start(): void;
+  stop(): void;
+  abort(): void;
+}
+type SpeechConstructor = new () => SpeechRecognitionSession;
+let speech: {
+  session: SpeechRecognitionSession;
+  finished: Promise<{ text: string; error?: string }>;
+} | null = null;
+export const demoDictation = {
+  start() {
+    const browser = window as Window & {
+      SpeechRecognition?: SpeechConstructor;
+      webkitSpeechRecognition?: SpeechConstructor;
+    };
+    const Speech = browser.SpeechRecognition || browser.webkitSpeechRecognition;
+    if (!Speech)
+      return {
+        started: false,
+        message:
+          "Для диктовки откройте приложение на Mac или воспользуйтесь микрофоном клавиатуры.",
+      };
+    const session = new Speech();
+    session.lang = "ru-RU";
+    session.continuous = true;
+    let text = "";
+    const finished = new Promise<{ text: string; error?: string }>(
+      (resolve) => {
+        session.onresult = (e) => {
+          text = Array.from(e.results, (result) => result[0].transcript).join(
+            " ",
+          );
+        };
+        session.onerror = (e) =>
+          resolve({
+            text,
+            error:
+              e.error === "not-allowed"
+                ? "Разрешите доступ к микрофону в настройках браузера."
+                : "Браузеру не удалось распознать речь. Попробуйте ещё раз.",
+          });
+        session.onend = () => resolve({ text });
+      },
+    );
+    session.start();
+    speech = { session, finished };
+    return { started: true, message: "" };
+  },
+  async stop(): Promise<{ text: string; error?: string }> {
+    const current = speech;
+    speech = null;
+    if (!current) return { text: "" };
+    current.session.stop();
+    // Some engines never emit an end event after the device disconnects.
+    let timeout: number | undefined;
+    const limit = new Promise<{ text: string; error: string }>((resolve) => {
+      timeout = window.setTimeout(() => {
+        current.session.abort();
+        resolve({
+          text: "",
+          error: "Микрофон не ответил. Попробуйте ещё раз.",
+        });
+      }, 5000);
+    });
+    try {
+      return await Promise.race([current.finished, limit]);
+    } finally {
+      clearTimeout(timeout);
+    }
+  },
+};
