@@ -263,6 +263,26 @@ impl Vault {
         Ok(topic)
     }
 
+    pub fn set_topic_privacy(&self, topic_id: &str, private_by_default: bool) -> Result<Topic> {
+        let _guard = transaction::lock(&self.root)?;
+        let mut topic = storage::get_topic(&self.root, topic_id)?
+            .with_context(|| format!("unknown topic: {topic_id}"))?;
+        if !private_by_default {
+            if let Some(parent) = &topic.parent_id {
+                ensure!(
+                    !storage::inherited_private(&self.root, parent)?,
+                    "parent topic is private"
+                );
+            }
+        }
+        topic.private_by_default = private_by_default;
+        topic.updated_at = Utc::now().to_rfc3339();
+        let mut batch = Batch::default();
+        batch.topic(&topic)?;
+        batch.apply(&self.root)?;
+        Ok(topic)
+    }
+
     pub fn apply_brain_structure(&self) -> Result<Vec<Topic>> {
         let _guard = transaction::lock(&self.root)?;
         let mut sections = Vec::new();
@@ -685,3 +705,35 @@ fn new_task(text: &str, source: &str) -> TaskItem {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod privacy_tests {
+    use super::*;
+
+    #[test]
+    fn toggling_privacy_updates_default_agent_search_scope() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let vault = Vault::open(root.path())?;
+        vault.apply_brain_structure()?;
+        let note = vault.create_note("me", "Checklist", "uniqueprivacytoken", "Test")?;
+        let reader = Vault::open(root.path())?;
+        let visible = || -> Result<bool> {
+            let scope: Vec<_> = reader
+                .list_topics()?
+                .into_iter()
+                .filter(|topic| !topic.private_by_default)
+                .map(|topic| topic.id)
+                .collect();
+            Ok(reader
+                .search("uniqueprivacytoken", Some(&scope))?
+                .iter()
+                .any(|hit| hit.note_id == note.id))
+        };
+        assert!(!visible()?);
+        vault.set_topic_privacy("me", false)?;
+        assert!(visible()?);
+        vault.set_topic_privacy("me", true)?;
+        assert!(!visible()?);
+        Ok(())
+    }
+}

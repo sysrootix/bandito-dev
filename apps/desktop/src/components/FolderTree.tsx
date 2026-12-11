@@ -11,6 +11,8 @@ import {
   X,
 } from "lucide-react";
 import { reservedTopicIds, type Topic } from "../lib/model";
+import { setTopicPrivacy } from "../lib/api";
+import { errorMessage } from "./shared";
 import type { FolderHierarchy } from "./folderHierarchy";
 import { TopicIcon } from "./shared";
 import "./folder-tree.css";
@@ -57,6 +59,8 @@ export function FolderTree({
     trigger: HTMLElement;
   } | null>(null);
   const [confirmMenu, setConfirmMenu] = useState(false);
+  const [privacyError, setPrivacyError] = useState("");
+  const [changingPrivacy, setChangingPrivacy] = useState(false);
   const popup = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = popup.current;
@@ -287,6 +291,7 @@ export function FolderTree({
           <ul aria-label={group}>{roots.map(branch)}</ul>
         </div>
       ))}
+      {privacyError && <p role="alert">{privacyError}</p>}
       {menu &&
         createPortal(
           <div
@@ -366,6 +371,39 @@ export function FolderTree({
                 >
                   <FolderPlus size={15} />
                   Новая подпапка
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={
+                    busy ||
+                    changingPrivacy ||
+                    hierarchy
+                      .ancestors(menu.topic.id)
+                      .some((parent) => parent.private_by_default)
+                  }
+                  onClick={() =>
+                    choose(async (id) => {
+                      setPrivacyError("");
+                      setChangingPrivacy(true);
+                      try {
+                        await setTopicPrivacy(
+                          id,
+                          !menu.topic.private_by_default,
+                        );
+                        open(id);
+                      } catch (cause) {
+                        setPrivacyError(errorMessage(cause));
+                      } finally {
+                        setChangingPrivacy(false);
+                      }
+                    })
+                  }
+                >
+                  <LockKeyhole size={15} />
+                  {menu.topic.private_by_default
+                    ? "Открыть для AI"
+                    : "Сделать приватной"}
                 </button>
                 {!reservedTopicIds.includes(menu.topic.id) && (
                   <>

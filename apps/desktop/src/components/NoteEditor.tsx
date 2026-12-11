@@ -97,6 +97,22 @@ export function NoteEditor({
       );
     }
   }
+  function toggleLink() {
+    const el = textarea.current;
+    if (!el) return;
+    setError("");
+    setLink(
+      link
+        ? null
+        : {
+            text: el.value.slice(el.selectionStart, el.selectionEnd),
+            url: "",
+            start: el.selectionStart,
+            end: el.selectionEnd,
+          },
+    );
+  }
+
   function insertLink() {
     if (!link) return;
     let url: URL;
@@ -162,21 +178,7 @@ export function NoteEditor({
             aria-label="Ссылка"
             disabled={preview || disabled}
             aria-expanded={!!link}
-            onClick={() => {
-              const el = textarea.current;
-              if (!el) return;
-              setError("");
-              setLink(
-                link
-                  ? null
-                  : {
-                      text: el.value.slice(el.selectionStart, el.selectionEnd),
-                      url: "",
-                      start: el.selectionStart,
-                      end: el.selectionEnd,
-                    },
-              );
-            }}
+            onClick={toggleLink}
           >
             <Link2 size={16} />
           </button>
@@ -272,6 +274,32 @@ export function NoteEditor({
           aria-label="Текст заметки"
           autoFocus={autoFocus}
           readOnly={disabled || !!link}
+          onKeyDown={(e) => {
+            if (
+              disabled ||
+              link ||
+              e.nativeEvent.isComposing ||
+              e.shiftKey ||
+              e.altKey ||
+              !(e.metaKey || e.ctrlKey)
+            )
+              return;
+            const marker = { KeyB: "**", KeyI: "*", KeyE: "`" }[e.code];
+            if (marker) {
+              e.preventDefault();
+              format(marker);
+            } else if (e.code === "KeyK") {
+              e.preventDefault();
+              toggleLink();
+            } else if (e.key === "Enter") {
+              e.preventDefault();
+              const form = e.currentTarget.form;
+              const submit = form?.querySelector<HTMLButtonElement>(
+                'button[type="submit"], button:not([type])',
+              );
+              if (submit && !submit.disabled) form?.requestSubmit(submit);
+            }
+          }}
           placeholder="Текст заметки…"
           value={value}
           onChange={(e) => onChange(e.target.value)}
