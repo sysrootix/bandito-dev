@@ -1,0 +1,21 @@
+[Unit]
+Description=Bandito Cloud accounts and vault sync
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=bandito-cloud
+StateDirectoryMode=0700
+Environment=BANDITO_DATA_DIR=/var/lib/bandito-cloud
+ExecStart=/usr/local/bin/bandito-cloud
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
