@@ -8,6 +8,7 @@ import {
 } from "react";
 import {
   ArrowRight,
+  Camera,
   Check,
   ChevronDown,
   ChevronRight,
@@ -16,12 +17,22 @@ import {
   KeyRound,
   LoaderCircle,
   Settings2,
+  Laptop,
+  Smartphone,
 } from "lucide-react";
+import mascot from "../assets/bandito-avatar.png";
+import silverMascot from "../assets/bandito-avatar-silver.jpg";
+import {
+  avatarAccept,
+  avatarSource,
+  cropAvatar,
+  readAvatarFile,
+} from "../lib/avatar";
 import artwork from "../assets/auth-artwork.jpg";
 import { APP_NAME, DEFAULT_CLOUD_SERVER } from "../config/brand";
 import { backend, isDesktop } from "../lib/backend";
 import type { CloudSessionStatus } from "../lib/model";
-import { errorMessage, Mark } from "./shared";
+import { errorMessage, Mark, Modal } from "./shared";
 import "./auth.css";
 
 function generatePassword() {
@@ -49,42 +60,218 @@ function generatePassword() {
   }
 }
 
+export function AccountDevices({
+  devices,
+}: Pick<CloudSessionStatus, "devices">) {
+  if (!devices.length) return null;
+  return (
+    <div className="protection-device-group">
+      <h3>Устройства аккаунта</h3>
+      <ul className="protection-devices" aria-label="Устройства аккаунта">
+        {devices.map((device, index) => (
+          <li key={device.created_at + device.device_name + index}>
+            {/ios|iphone|android/i.test(device.platform) ? (
+              <Smartphone size={14} />
+            ) : (
+              <Laptop size={14} />
+            )}
+            <span>{device.device_name || device.platform || "Устройство"}</span>
+            {device.is_current && <small>текущее</small>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+const presets = [
+  { name: "Янтарный енот", src: mascot },
+  { name: "Серебряный енот", src: silverMascot },
+  { name: "Инициалы", src: null },
+] as const;
+
 export function AccountButton({
   session,
-  onClick,
+  avatarUrl,
+  onAvatarChange,
+  cloudSync,
+  openProtection,
+  logout,
 }: {
   session: CloudSessionStatus;
-  onClick: () => void;
+  avatarUrl?: string | null;
+  onAvatarChange: (dataUrl: string | null) => Promise<boolean>;
+  cloudSync?: () => Promise<void>;
+  openProtection: () => void;
+  logout: () => Promise<void>;
 }) {
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const locked = useRef(false);
   const syncLabel =
     session.updated_at && Number.isFinite(Date.parse(session.updated_at))
       ? "Последняя синхронизация · " +
         new Date(session.updated_at).toLocaleString("ru")
       : "Готово к синхронизации";
   const title = session.display_name || session.email || APP_NAME;
-  const subtitle = session.email || "Вход выполнен";
+  const initial = Array.from(title)[0]?.toLocaleUpperCase();
+  const image = avatarSource(avatarUrl);
+  const portrait = image ? (
+    <img src={image} alt="" className="account-avatar-img" />
+  ) : (
+    initial
+  );
+
+  async function run(work: () => Promise<void>) {
+    if (locked.current) return;
+    locked.current = true;
+    setPending(true);
+    setMessage("");
+    try {
+      await work();
+    } catch (cause) {
+      setMessage(errorMessage(cause));
+    } finally {
+      locked.current = false;
+      setPending(false);
+    }
+  }
+  function change(load: () => Promise<string | null>) {
+    void run(async () => {
+      const value = await load();
+      if (!(await onAvatarChange(value)))
+        throw new Error("Фото не сохранено. Попробуйте ещё раз.");
+      setMessage(value ? "Фото сохранено" : "Установлены инициалы");
+      void cloudSync?.().catch(() => {});
+    });
+  }
+
   return (
-    <button
-      className="vault-foot account-foot"
-      onClick={onClick}
-    >
-      <span
-        className="account-foot-icon"
-        aria-hidden="true"
+    <>
+      <button
+        className="vault-foot account-foot"
+        aria-haspopup="dialog"
+        aria-label={"Профиль аккаунта · " + title}
+        onClick={() => {
+          setMessage("");
+          setOpen(true);
+        }}
       >
-        {Array.from(title)[0]?.toLocaleUpperCase()}
-      </span>
-      <span className="account-foot-copy">
-        <strong>{title}</strong>
-        <small>{subtitle}</small>
-      </span>
-      <span
-        className="account-foot-status"
-        aria-label={syncLabel}
-        title={syncLabel}
-      />
-      <ChevronRight size={14} />
-    </button>
+        <span className="account-foot-icon" aria-hidden="true">
+          {portrait}
+        </span>
+        <span className="account-foot-copy">
+          <strong>{title}</strong>
+          <small>{session.email || "Вход выполнен"}</small>
+        </span>
+        <span
+          className="account-foot-status"
+          aria-label={syncLabel}
+          title={syncLabel}
+        />
+        <ChevronRight size={14} />
+      </button>
+      {open && (
+        <Modal
+          title="Профиль аккаунта"
+          close={() => {
+            if (!locked.current) setOpen(false);
+          }}
+        >
+          <div className="profile-content" aria-busy={pending}>
+            <div className="profile-person">
+              <button
+                className="profile-portrait"
+                aria-label="Изменить фото профиля"
+                disabled={pending}
+                onClick={() => input.current?.click()}
+              >
+                {portrait}
+                <span className="profile-camera">
+                  <Camera size={20} />
+                </span>
+              </button>
+              <div className="profile-identity">
+                <strong>{title}</strong>
+                {session.email && <small>{session.email}</small>}
+                <button
+                  className="profile-upload"
+                  disabled={pending}
+                  onClick={() => input.current?.click()}
+                >
+                  Загрузить фото
+                </button>
+              </div>
+            </div>
+            <input
+              hidden
+              type="file"
+              ref={input}
+              accept={avatarAccept}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) change(() => readAvatarFile(file));
+              }}
+            />
+            <div className="profile-styles">
+              <h3>Или выберите стиль</h3>
+              <div className="profile-presets">
+                {presets.map(({ name, src }) => (
+                  <button
+                    key={name}
+                    aria-label={name}
+                    title={name}
+                    disabled={pending}
+                    onClick={() =>
+                      change(async () => (src ? cropAvatar(src) : null))
+                    }
+                  >
+                    {src ? <img src={src} alt="" /> : initial}
+                  </button>
+                ))}
+                {image && (
+                  <button
+                    className="profile-remove"
+                    disabled={pending}
+                    onClick={() => change(async () => null)}
+                  >
+                    Удалить фото
+                  </button>
+                )}
+              </div>
+            </div>
+            {message && (
+              <p role="status" className="profile-feedback">
+                {message}
+              </p>
+            )}
+            <AccountDevices devices={session.devices} />
+            <div className="profile-actions">
+              <button
+                className="pill"
+                disabled={pending}
+                onClick={() => {
+                  setOpen(false);
+                  openProtection();
+                }}
+              >
+                Перейти к защите
+              </button>
+              <button
+                className="text-button"
+                disabled={pending}
+                onClick={() => void run(logout)}
+              >
+                Выйти из аккаунта
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </>
   );
 }
 

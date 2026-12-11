@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Apple,
   ArrowLeft,
-  CalendarDays,
   Check,
   ChevronRight,
   Clipboard,
   Link2,
   Unplug,
 } from "lucide-react";
+import { BrandIcon } from "./BrandIcons";
 import { dateKey } from "../lib/calendarDate";
 import { backend, isDesktop } from "../lib/backend";
 import type { AppleCalendarInfo, CalendarSource } from "../lib/model";
@@ -20,19 +19,19 @@ const providers = [
     kind: "apple",
     name: "Календарь Apple",
     detail: "Календари на этом Mac",
-    Icon: Apple,
+    brand: "apple",
   },
   {
     kind: "google_ics",
     name: "Google Календарь",
     detail: "Через этот Mac или по ссылке iCal",
-    Icon: CalendarDays,
+    brand: "google-calendar",
   },
   {
     kind: "custom_ics",
     name: "Яндекс / Другой календарь",
     detail: "По ссылке на файл .ics",
-    Icon: Link2,
+    brand: null,
   },
 ] as const;
 
@@ -472,7 +471,7 @@ export function CalendarPicker({
         ) : (
           <>
             <div className="cal-provider-list">
-              {providers.map(({ kind, name: title, detail, Icon }) => {
+              {providers.map(({ kind, name: title, detail, brand }) => {
                 const connected = kind === "apple" && activeApple;
                 return (
                   <button
@@ -485,7 +484,11 @@ export function CalendarPicker({
                     }
                   >
                     <span className={"cal-provider-icon " + kind}>
-                      <Icon size={19} />
+                      {brand ? (
+                        <BrandIcon id={brand} size={21} />
+                      ) : (
+                        <Link2 size={19} />
+                      )}
                     </span>
                     <span className="cal-provider-text">
                       <strong>{title}</strong>

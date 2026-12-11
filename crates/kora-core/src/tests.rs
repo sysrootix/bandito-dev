@@ -3,6 +3,18 @@ use crate::model::PluginImportItem;
 use tempfile::tempdir;
 
 #[test]
+fn settings_without_an_avatar_keep_their_original_wire_format() -> Result<()> {
+    let legacy = serde_json::json!({
+        "ai_connections": [], "app_sources": [], "devices": [], "touch_id_secrets": true
+    });
+    let settings: VaultSettings = serde_json::from_value(legacy.clone())?;
+    assert_eq!(settings.avatar_data_url, None);
+    assert_eq!(VaultSettings::default().avatar_data_url, None);
+    assert_eq!(serde_json::to_value(settings)?, legacy);
+    Ok(())
+}
+
+#[test]
 fn onboarding_roundtrips_and_rebuilds_a_damaged_index() -> Result<()> {
     let dir = tempdir()?;
     let vault = Vault::open(dir.path())?;

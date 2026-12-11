@@ -9,12 +9,10 @@ import {
   LockKeyhole,
   LogOut,
   KeyRound,
-  Laptop,
   Plus,
   RefreshCw,
   Server,
   ShieldCheck,
-  Smartphone,
   UserRound,
 } from "lucide-react";
 import { APP_NAME, DEFAULT_VAULT_DIR } from "../config/brand";
@@ -26,6 +24,8 @@ import type {
   SyncStatus,
 } from "../lib/model";
 import { errorMessage, Modal, Toggle } from "./shared";
+import { AccountDevices } from "./AuthScreen";
+import { avatarSource } from "../lib/avatar";
 import { SelectDropdown } from "./SelectDropdown";
 import type { SettingsProps } from "./Connections";
 import "./protection.css";
@@ -42,9 +42,11 @@ function Account({
   reload,
   report,
   session,
+  avatarUrl,
   refreshSession,
   updateSession,
 }: AccountProps & {
+  avatarUrl?: string | null;
   reload: () => Promise<void>;
   report: Report;
 }) {
@@ -91,6 +93,7 @@ function Account({
   }
 
   const identity = session.display_name || session.email || "Мой аккаунт";
+  const photo = avatarSource(avatarUrl);
   const hasCopy = session.sync_version > 0;
   const updatedAt = session.updated_at ? new Date(session.updated_at) : null;
   const copyDate =
@@ -126,7 +129,9 @@ function Account({
       </div>
       <div className="account-person">
         <span className="protection-avatar" aria-hidden="true">
-          {session.signed_in ? (
+          {session.signed_in && photo ? (
+            <img src={photo} className="account-avatar-img" alt="" />
+          ) : session.signed_in ? (
             Array.from(identity)[0]?.toLocaleUpperCase()
           ) : (
             <UserRound size={24} />
@@ -168,29 +173,7 @@ function Account({
               )}
             </span>
           </p>
-          {session.devices.length > 0 && (
-            <div className="protection-device-group">
-              <h3>Устройства аккаунта</h3>
-              <ul
-                className="protection-devices"
-                aria-label="Устройства аккаунта"
-              >
-                {session.devices.map((device, index) => (
-                  <li key={device.created_at + device.device_name + index}>
-                    {/ios|iphone|android/i.test(device.platform) ? (
-                      <Smartphone size={14} />
-                    ) : (
-                      <Laptop size={14} />
-                    )}
-                    <span>
-                      {device.device_name || device.platform || "Устройство"}
-                    </span>
-                    {device.is_current && <small>текущее</small>}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+          <AccountDevices devices={session.devices} />
           <div className="protection-actions">
             <button className="primary" disabled={!!action} onClick={sync}>
               <RefreshCw size={15} />
@@ -739,7 +722,12 @@ export function Protection({
   return (
     <div className="page protection-page">
       <h1>Защита</h1>
-      <Account {...account} reload={reload} report={report} />
+      <Account
+        {...account}
+        avatarUrl={settings.avatar_data_url}
+        reload={reload}
+        report={report}
+      />
       <section className="backup protection-private">
         <div className="protection-section-title">
           <span className="protection-icon">

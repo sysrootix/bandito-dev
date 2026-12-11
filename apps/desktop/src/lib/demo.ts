@@ -181,6 +181,7 @@ export function makeDemo(): VaultSnapshot {
       }),
     ),
     touch_id_secrets: false,
+    avatar_data_url: null,
   };
   return structuredClone({
     vault_path: "~/" + DEFAULT_VAULT_DIR,

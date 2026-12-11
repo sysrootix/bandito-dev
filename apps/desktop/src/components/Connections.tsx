@@ -1,21 +1,12 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRight,
-  Asterisk,
-  Box,
-  CalendarDays,
-  Check,
   ChevronDown,
-  Cpu,
-  FolderOpen,
   LoaderCircle,
-  NotebookPen,
   RefreshCw,
   SlidersHorizontal,
-  SquareTerminal,
-  Wheat,
-  type LucideIcon,
 } from "lucide-react";
+import { BrandIcon, type BrandId } from "./BrandIcons";
 import { backend } from "../lib/backend";
 import type {
   AiConnection,
@@ -35,10 +26,9 @@ export type SettingsProps = {
 
 type Assistant = "codex" | "claude";
 interface Provider {
-  id: string;
+  id: BrandId;
   settingsId: string;
   name: string;
-  icon: LucideIcon;
   description: string;
   assistant?: Assistant;
 }
@@ -48,7 +38,6 @@ const providers: Provider[] = [
     id: "codex",
     settingsId: "chatgpt",
     name: "Codex (ChatGPT)",
-    icon: SquareTerminal,
     description: "Помощник OpenAI",
     assistant: "codex",
   },
@@ -56,7 +45,6 @@ const providers: Provider[] = [
     id: "claude-code",
     settingsId: "claude",
     name: "Claude",
-    icon: Asterisk,
     description: "Помощник Anthropic",
     assistant: "claude",
   },
@@ -64,14 +52,12 @@ const providers: Provider[] = [
     id: "cursor",
     settingsId: "code",
     name: "Cursor",
-    icon: Box,
     description: "Темы памяти в редакторе кода",
   },
   {
     id: "ollama",
     settingsId: "local",
     name: "Ollama",
-    icon: Cpu,
     description: "Локальные модели на вашем Mac",
   },
 ];
@@ -82,10 +68,10 @@ function count(n: number, one: string, few: string, many: string) {
   return n + " " + (form === "one" ? one : form === "few" ? few : many);
 }
 
-function Glyph({ icon: Icon, tone }: { icon: LucideIcon; tone: string }) {
+function Glyph({ id }: { id: BrandId }) {
   return (
-    <span className={"links-glyph links-glyph-" + tone}>
-      <Icon aria-hidden="true" size={23} strokeWidth={1.75} />
+    <span className="links-glyph">
+      <BrandIcon id={id} size={26} />
     </span>
   );
 }
@@ -217,22 +203,18 @@ function ProviderCard({
       selected.some((id) => !saved.includes(id)));
   const possible = tool?.can_auto_connect || connected;
   return (
-    <article className="links-card links-provider">
+    <article className="links-card links-provider" data-brand={provider.id}>
       <div className="links-card-head">
-        <Glyph icon={provider.icon} tone={provider.id} />
+        <Glyph id={provider.id} />
         <Status
           state={connected ? "connected" : tool?.installed ? "found" : ""}
         >
           {detection(tool)}
+          {ready ? " · в чате" : ""}
         </Status>
       </div>
       <h3>{provider.name}</h3>
       <p className="links-description">{provider.description}</p>
-      {ready && (
-        <div className="links-ready">
-          <Check size={13} /> Готов в чате
-        </div>
-      )}
       <div className="links-actions">
         {possible ? (
           <button
@@ -319,7 +301,6 @@ function ProviderCard({
           )}
         </div>
       )}
-      {connected && <p className="links-footnote">{restart}</p>}
       {info && (
         <Modal title={provider.name} close={() => setInfo(false)}>
           <p>
@@ -336,24 +317,22 @@ function ProviderCard({
 }
 
 function SourceCard({
-  tone,
-  icon,
+  brand,
   title,
   description,
   status,
   children,
 }: {
-  tone: string;
-  icon: LucideIcon;
+  brand: BrandId;
   title: string;
   description: string;
   status?: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <article className="links-card links-source">
+    <article className="links-card links-source" data-brand={brand}>
       <div className="links-card-head">
-        <Glyph icon={icon} tone={tone} />
+        <Glyph id={brand} />
         {status}
       </div>
       <h3>{title}</h3>
@@ -520,8 +499,7 @@ export function Connections({
         </div>
         <div className="links-grid">
           <SourceCard
-            tone="granola"
-            icon={Wheat}
+            brand="granola"
             title="Granola"
             description="Решения и задачи со встреч в теме «Созвоны»."
             status={
@@ -578,8 +556,7 @@ export function Connections({
             )}
           </SourceCard>
           <SourceCard
-            tone="calendar"
-            icon={CalendarDays}
+            brand="apple-calendar"
             title="Календарь"
             description="Расписание встреч из ваших календарей."
             status={
@@ -601,8 +578,7 @@ export function Connections({
             </button>
           </SourceCard>
           <SourceCard
-            tone="folder"
-            icon={FolderOpen}
+            brand="folder"
             title="Папка с файлами"
             description="Добавляйте текстовые файлы и Markdown как заметки."
           >
@@ -615,8 +591,7 @@ export function Connections({
             </button>
           </SourceCard>
           <SourceCard
-            tone="notes"
-            icon={NotebookPen}
+            brand="notes"
             title="Заметки Apple"
             description="Импорт заметок из папки с экспортом."
             status={

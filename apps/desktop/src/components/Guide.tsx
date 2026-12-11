@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ArrowLeft, ArrowRight, Check } from "lucide-react";
 import { APP_NAME } from "../config/brand";
+import { BrandIcon } from "./BrandIcons";
 import relief from "../assets/memory-relief.png";
 import "./guide.css";
 
@@ -49,11 +50,17 @@ const steps: Step[] = [
 ];
 
 const heroPills = [
-  ["✦", "Claude & Codex"],
-  ["🎙", "Granola"],
+  [
+    <>
+      <BrandIcon id="claude" size={13} />
+      <BrandIcon id="codex" size={13} />
+    </>,
+    "Claude & Codex",
+  ],
+  [<BrandIcon id="granola" size={14} />, "Granola"],
   ["☁", "Mac · iPhone · Windows"],
   ["🔒", "Личное скрыто"],
-];
+] as const;
 
 const clamp = (value: number, low: number, high: number) =>
   Math.max(low, Math.min(value, high));
