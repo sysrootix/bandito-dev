@@ -1,13 +1,15 @@
 mod brain_index;
 pub use brain_index::is_managed_document;
 mod index;
+mod linked_import;
+pub use linked_import::LinkedImport;
 mod metadata;
 pub mod model;
 mod starter;
 mod storage;
 mod transaction;
 mod tree_import;
-pub use tree_import::TreeImportReport;
+pub use tree_import::{brain_section_title, private_folder_name, TreeImportReport};
 
 use anyhow::{ensure, Context, Result};
 use chrono::Utc;
@@ -66,7 +68,24 @@ impl VaultFileGuard {
     }
 }
 
+/// A note mutation, optionally published with a linked repository's local map.
+pub enum NoteEdit<'a> {
+    Create {
+        title: &'a str,
+        body: &'a str,
+        source: &'a str,
+    },
+    Update {
+        id: &'a str,
+        body: &'a str,
+    },
+    Delete {
+        id: &'a str,
+    },
+}
+
 /// Local-first Markdown vault backed by a rebuildable SQLite FTS5 index.
+#[derive(Clone)]
 pub struct Vault {
     root: PathBuf,
 }
@@ -137,7 +156,9 @@ impl Vault {
     /// Create an empty topic. The stable ID is also its directory name.
     pub fn create_topic(&self, id: &str, group: &str, title: &str) -> Result<Topic> {
         let _guard = transaction::lock(&self.root)?;
-        self.create_topic_locked(id, group, title, "✦", false, None)
+        self.create_topic_locked(empty_topic(id, group, title, "✦", false), None, |_| {
+            Ok(None)
+        })
     }
 
     pub fn create_topic_custom(
@@ -158,6 +179,21 @@ impl Vault {
         private_by_default: bool,
         parent_id: Option<&str>,
     ) -> Result<Topic> {
+        self.create_topic_nested_with_map(title, group, icon, private_by_default, parent_id, |_| {
+            Ok(None)
+        })
+    }
+
+    /// Record a new linked folder before its first Markdown file exists in Git.
+    pub fn create_topic_nested_with_map(
+        &self,
+        title: &str,
+        group: &str,
+        icon: &str,
+        private_by_default: bool,
+        parent_id: Option<&str>,
+        record: impl FnOnce(&str) -> Result<Option<(String, String)>>,
+    ) -> Result<Topic> {
         let _guard = transaction::lock(&self.root)?;
         let base = topic_slug(title);
         let mut id = base.clone();
@@ -169,12 +205,9 @@ impl Vault {
             suffix += 1;
         }
         self.create_topic_locked(
-            &id,
-            group,
-            title.trim(),
-            icon,
-            private_by_default,
+            empty_topic(&id, group, title.trim(), icon, private_by_default),
             parent_id,
+            record,
         )
     }
 
@@ -185,32 +218,24 @@ impl Vault {
 
     fn create_topic_locked(
         &self,
-        id: &str,
-        group: &str,
-        title: &str,
-        icon: &str,
-        private_by_default: bool,
+        mut topic: Topic,
         parent_id: Option<&str>,
+        record: impl FnOnce(&str) -> Result<Option<(String, String)>>,
     ) -> Result<Topic> {
-        let directory = self.topic_dir(id)?;
         ensure!(
-            !directory.try_exists()?,
-            "topic directory already exists: {id}"
+            !self.topic_dir(&topic.id)?.try_exists()?,
+            "topic directory already exists: {}",
+            topic.id
         );
-        ensure!(!title.trim().is_empty(), "topic title is empty");
-        let inherited_private = parent_id
-            .map(|parent| storage::inherited_private(&self.root, parent))
-            .transpose()?
-            .unwrap_or_default();
-        let mut topic = empty_topic(
-            id,
-            group,
-            title,
-            icon,
-            private_by_default || inherited_private,
-        );
+        ensure!(!topic.title.trim().is_empty(), "topic title is empty");
+        if let Some(parent) = parent_id {
+            topic.private_by_default |= storage::inherited_private(&self.root, parent)?;
+        }
         topic.parent_id = parent_id.map(str::to_owned);
         let mut batch = Batch::default();
+        if let Some((id, map)) = record(&topic.id)? {
+            batch.linked_map(&id, map)?;
+        }
         batch.topic(&topic)?;
         batch.apply(&self.root)?;
         Ok(topic)
@@ -257,40 +282,72 @@ impl Vault {
         body: &str,
         source: &str,
     ) -> Result<Note> {
-        let _guard = transaction::lock(&self.root)?;
-        let mut topic = self.metadata(topic_id)?;
-        let mut batch = Batch::default();
-        let note = append_note(&mut batch, &mut topic, title, body, source)?;
-        batch.topic(&topic)?;
-        batch.apply(&self.root)?;
-        Ok(note)
+        self.edit_note_with_map(
+            topic_id,
+            NoteEdit::Create {
+                title,
+                body,
+                source,
+            },
+            |_| Ok(None),
+        )
     }
 
     pub fn update_note(&self, topic_id: &str, note_id: &str, body: &str) -> Result<Note> {
-        let _guard = transaction::lock(&self.root)?;
-        let mut topic = self.metadata(topic_id)?;
-        let mut note = storage::read_note(&self.root, topic_id, note_id)?;
-        note.body = body.into();
-        note.updated_at = Utc::now().to_rfc3339();
-        topic.updated_at.clone_from(&note.updated_at);
-        let mut batch = Batch::default();
-        batch.note(&topic.title, &note)?;
-        batch.topic(&topic)?;
-        batch.apply(&self.root)?;
-        Ok(note)
+        self.edit_note_with_map(topic_id, NoteEdit::Update { id: note_id, body }, |_| {
+            Ok(None)
+        })
     }
 
     pub fn delete_note(&self, topic_id: &str, note_id: &str) -> Result<()> {
+        self.edit_note_with_map(topic_id, NoteEdit::Delete { id: note_id }, |_| Ok(None))
+            .map(drop)
+    }
+
+    /// Commit the note, its index entry, and any outbound Git intent together.
+    /// The callback receives the original note on deletion.
+    pub fn edit_note_with_map(
+        &self,
+        topic_id: &str,
+        edit: NoteEdit<'_>,
+        record: impl FnOnce(&Note) -> Result<Option<(String, String)>>,
+    ) -> Result<Note> {
         let _guard = transaction::lock(&self.root)?;
-        storage::check_id(note_id)?;
-        let mut topic = storage::get_topic(&self.root, topic_id)?.context("unknown topic")?;
-        ensure!(topic.notes.iter().any(|n| n.id == note_id), "unknown note");
+        let mut topic = self.metadata(topic_id)?;
         let mut batch = Batch::default();
-        batch.delete_note(topic_id, note_id)?;
-        topic.unread = unread_after_removal(&topic, |n| n.id == note_id);
-        topic.updated_at = Utc::now().to_rfc3339();
+        let note = match edit {
+            NoteEdit::Create {
+                title,
+                body,
+                source,
+            } => append_note(&mut batch, &mut topic, title, body, source)?,
+            NoteEdit::Update { id, body } => {
+                let mut note = storage::read_note(&self.root, topic_id, id)?;
+                note.body = body.into();
+                note.updated_at = Utc::now().to_rfc3339();
+                topic.updated_at.clone_from(&note.updated_at);
+                batch.note(&topic.title, &note)?;
+                note
+            }
+            NoteEdit::Delete { id } => {
+                let full = storage::get_topic(&self.root, topic_id)?.context("unknown topic")?;
+                topic.unread = unread_after_removal(&full, |n| n.id == id);
+                let note = full
+                    .notes
+                    .into_iter()
+                    .find(|n| n.id == id)
+                    .context("unknown note")?;
+                batch.delete_note(topic_id, id)?;
+                topic.updated_at = Utc::now().to_rfc3339();
+                note
+            }
+        };
+        if let Some((repo_id, map)) = record(&note)? {
+            batch.linked_map(&repo_id, map)?;
+        }
         batch.topic(&topic)?;
-        batch.apply(&self.root)
+        batch.apply(&self.root)?;
+        Ok(note)
     }
 
     pub fn delete_topic(&self, topic_id: &str) -> Result<()> {

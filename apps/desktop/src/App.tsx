@@ -36,6 +36,8 @@ import { CreateTopic } from "./components/CreateTopic";
 import { Memory } from "./components/Memory";
 import { CalendarView } from "./components/CalendarView";
 import { CalendarPicker } from "./components/CalendarPicker";
+import { GitHubRepoModal } from "./components/GitHubRepoModal";
+import { useLinkedRepos } from "./lib/useLinkedRepos";
 import { Connections } from "./components/Connections";
 import { Protection } from "./components/Protection";
 import { Search } from "./components/Search";
@@ -168,6 +170,9 @@ function Workspace({
     [providerId, setProviderId] = useState("");
   const [busy, setBusy] = useState(false),
     [notice, setNotice] = useState("");
+  const [githubModal, setGithubModal] = useState<"connect" | "manage" | null>(
+    null,
+  );
   const [calendarPicker, setCalendarPicker] = useState(false);
   const [calendarRevision, setCalendarRevision] = useState(0);
   const [prep, setPrep] = useState<{ question: string } | null>(null);
@@ -196,6 +201,11 @@ function Workspace({
       setLoadError("");
     }
   }, []);
+  const linked = useLinkedRepos(reload);
+  const openGithub = (mode: "connect" | "manage") => {
+    linked.clearError();
+    setGithubModal(mode);
+  };
   useEffect(() => {
     void reload().catch((e) => setLoadError(errorMessage(e)));
     return () => {
@@ -555,6 +565,7 @@ function Workspace({
               <Memory
                 topics={topics}
                 showConnections={() => go("links")}
+                connectGithub={() => openGithub("connect")}
                 showGuide={() => setGuide(true)}
                 clearSamples={() => act(backend.clearSampleData)}
                 vaultBusy={busy}
@@ -596,6 +607,8 @@ function Workspace({
             )}
             {view === "links" && (
               <Connections
+                linked={linked}
+                openGithub={openGithub}
                 calendarRevision={calendarRevision}
                 onAssistantChange={assistantChanged}
                 configureCalendar={() => setCalendarPicker(true)}
@@ -642,6 +655,14 @@ function Workspace({
             setSettingsOpen(false);
             go("protection");
           }}
+        />
+      )}
+      {githubModal && (
+        <GitHubRepoModal
+          github={discovery?.github ?? null}
+          linked={linked}
+          initialMode={githubModal}
+          close={() => setGithubModal(null)}
         />
       )}
       {calendarPicker && (

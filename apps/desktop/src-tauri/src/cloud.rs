@@ -207,6 +207,9 @@ fn check_git(root: &Path, preparing: bool) -> Result<()> {
         "--",
         SESSION,
         CALENDARS,
+        ".bandito/linked",
+        ".bandito/linked-maps",
+        ".bandito/linked-repos.json",
         ".bandito/index.db-cloud-*",
         ".kora/cloud-session.json",
         ".kora/calendars.json",
@@ -218,6 +221,9 @@ fn check_git(root: &Path, preparing: bool) -> Result<()> {
     for (path, owner) in [
         (SESSION, SESSION),
         (CALENDARS, CALENDARS),
+        (".bandito/linked/probe", ".bandito/linked"),
+        (".bandito/linked-maps/probe", ".bandito/linked-maps"),
+        (".bandito/linked-repos.json", ".bandito/linked-repos.json"),
         (".bandito/index.db-cloud-lock", SESSION),
     ] {
         // Older vaults may contain a cloud session but no calendar subscriptions.

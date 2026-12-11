@@ -23,6 +23,10 @@ import {
   demoSecrets,
   demoSync,
   demoDiscovery,
+  demoLinkedRepos,
+  demoConnectRepo,
+  demoSyncRepo,
+  demoDisconnectRepo,
   demoConnect,
   demoImport,
   demoCloudStatus,
@@ -44,6 +48,8 @@ import type {
   FolderImportResult,
   TreeImportReport,
   MemoryAnswer,
+  LinkedRepo,
+  LinkedRepoSyncResult,
   DiscoveryReport,
   GranolaImportReport,
   CloudSessionStatus,
@@ -182,6 +188,20 @@ export const backend = {
   importGranola: (customDir?: string) =>
     call<GranolaImportReport>("import_granola_now", { customDir }, () =>
       demoImport(demo!, customDir),
+    ),
+  listLinkedRepos: () =>
+    call<LinkedRepo[]>("list_linked_repos", {}, () => demoLinkedRepos),
+  connectGithubRepo: (repo: string) =>
+    call<LinkedRepoSyncResult>("connect_github_repo", { repo }, () =>
+      demoConnectRepo(demo!, repo),
+    ),
+  syncLinkedRepo: (repoId: string) =>
+    call<LinkedRepoSyncResult>("sync_linked_repo", { repoId }, () =>
+      demoSyncRepo(demo!, repoId),
+    ),
+  disconnectLinkedRepo: (repoId: string, removeNotes: boolean) =>
+    call<void>("disconnect_linked_repo", { repoId, removeNotes }, () =>
+      demoDisconnectRepo(demo!, repoId, removeNotes),
     ),
   githubCreate: (repoName: string) =>
     call<SyncStatus>("github_create_repo_and_attach", { repoName }, () => {

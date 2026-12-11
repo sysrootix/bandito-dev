@@ -1,0 +1,175 @@
+.links-card[data-brand="github"] {
+  --brand: #c99769;
+  grid-column: 1 / -1;
+  border-color: #564434;
+}
+.github-card-heading,
+.repo-lead,
+.repo-entry-title,
+.repo-actions,
+.harvest-actions,
+.repo-status,
+.repo-card-row,
+.repo-tabs,
+.repo-confirm label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.github-card-heading {
+  gap: 13px;
+}
+.harvest-actions,
+.repo-actions,
+.repo-status,
+.repo-card-row {
+  flex-wrap: wrap;
+}
+.repo-actions {
+  margin-top: 12px;
+}
+.repo-actions .primary,
+.repo-dialog > .primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.repo-card-row {
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  margin-top: 12px;
+}
+.repo-card-row strong,
+.repo-entry-title strong,
+.repo-choice span {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-weight: 540;
+}
+.repo-card-row > div {
+  min-width: 0;
+}
+.repo-status {
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.repo-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.repo-badge::before {
+  content: "";
+  border-radius: 100%;
+  width: 6px;
+  height: 6px;
+  background: var(--muted);
+}
+.repo-badge[data-status="synced"]::before {
+  background: var(--green);
+}
+.repo-badge[data-status="syncing"]::before,
+.repo-badge[data-status="pending"]::before {
+  background: var(--accent);
+}
+.repo-badge[data-status="error"]::before {
+  background: #fa9988;
+}
+.modal:has(> .repo-dialog) {
+  width: min(490px, calc(100vw - 26px));
+}
+.repo-dialog {
+  display: grid;
+  gap: 15px;
+}
+.repo-lead {
+  align-items: flex-start;
+}
+.repo-dialog p {
+  margin: 0;
+  line-height: 1.5;
+}
+.repo-tabs {
+  border-bottom: 1px solid var(--line);
+  gap: 14px;
+}
+.repo-tabs button {
+  color: var(--muted);
+  font-size: 13px;
+  padding: 5px 0 8px;
+  border-bottom: 2px solid transparent;
+}
+.repo-tabs button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.repo-choices {
+  margin-top: 8px;
+  max-height: 212px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  border-radius: 10px;
+}
+.repo-choice {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 9px;
+  padding: 10px 12px;
+  text-align: left;
+}
+.repo-choice span {
+  flex: 1;
+  min-width: 0;
+}
+.repo-choice small,
+.repo-hint {
+  font-size: 12px;
+  color: var(--muted);
+}
+.repo-choices .repo-hint {
+  padding: 12px;
+}
+.repo-choice + .repo-choice {
+  border-top: 1px solid var(--line);
+}
+.repo-choice:not(:disabled):hover,
+.repo-choice[aria-pressed="true"] {
+  background: #332b24;
+}
+.repo-dialog > .primary {
+  justify-self: start;
+}
+.repo-entry {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--canvas);
+}
+.repo-entry + .repo-entry {
+  margin-top: 8px;
+}
+.repo-confirm {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+.repo-confirm label {
+  font-size: 12px;
+}
+.repo-confirm input {
+  accent-color: var(--accent);
+}
+.repo-dialog .repo-error,
+.github-card .repo-error {
+  color: #f6ad9f;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.repo-entry .repo-error {
+  margin-top: 7px;
+}
