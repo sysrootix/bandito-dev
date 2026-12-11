@@ -1,0 +1,117 @@
+import { invoke } from "@tauri-apps/api/core";
+import { makeDemo, demoSecrets, demoSync } from "./demo";
+import type {
+  Note,
+  SearchHit,
+  SecretMeta,
+  SyncStatus,
+  TaskItem,
+  VaultSettings,
+  VaultSnapshot,
+} from "./model";
+
+export const isDesktop = "__TAURI_INTERNALS__" in window;
+const demo = isDesktop ? null : makeDemo();
+function topic(id: string) {
+  const found = demo?.topics.find((item) => item.id === id);
+  if (!found) throw new Error("Тема не найдена");
+  return found;
+}
+async function call<T>(
+  command: string,
+  args: Record<string, unknown>,
+  preview: () => T,
+): Promise<T> {
+  return isDesktop ? invoke<T>(command, args) : structuredClone(preview());
+}
+const now = () => new Date().toISOString();
+export const backend = {
+  snapshot: () => call<VaultSnapshot>("get_snapshot", {}, () => demo!),
+  status: () => call<SyncStatus>("get_sync_status", {}, () => demoSync),
+  createNote: (topicId: string, title: string, body: string, source: string) =>
+    call<Note>("create_note", { topicId, title, body, source }, () => {
+      const item = topic(topicId);
+      const note = {
+        id: crypto.randomUUID(),
+        topic_id: topicId,
+        title,
+        body,
+        source,
+        created_at: now(),
+        updated_at: now(),
+      };
+      item.notes.unshift(note);
+      item.updated_at = note.updated_at;
+      return note;
+    }),
+  updateNote: (topicId: string, noteId: string, body: string) =>
+    call<Note>("update_note", { topicId, noteId, body }, () => {
+      const item = topic(topicId);
+      const note = item.notes.find((n) => n.id === noteId);
+      if (!note) throw new Error("Заметка не найдена");
+      note.body = body;
+      note.updated_at = item.updated_at = now();
+      return note;
+    }),
+  addTask: (topicId: string, text: string, source: string) =>
+    call<TaskItem>("add_task", { topicId, text, source }, () => {
+      const task = { id: crypto.randomUUID(), text, source, done: false };
+      topic(topicId).tasks.push(task);
+      return task;
+    }),
+  toggleTask: (topicId: string, taskId: string) =>
+    call<TaskItem>("toggle_task", { topicId, taskId }, () => {
+      const task = topic(topicId).tasks.find((t) => t.id === taskId);
+      if (!task) throw new Error("Задача не найдена");
+      task.done = !task.done;
+      return task;
+    }),
+  markRead: (topicId: string) =>
+    call<void>("mark_topic_read", { topicId }, () => {
+      topic(topicId).unread = 0;
+    }),
+  search: (query: string) =>
+    call<SearchHit[]>("search_memory", { query }, () =>
+      demo!.topics.flatMap((t) =>
+        t.notes
+          .filter((n) =>
+            [t.title, n.title, n.body]
+              .join(" ")
+              .toLowerCase()
+              .includes(query.trim().toLowerCase()),
+          )
+          .map((n) => ({
+            topic_id: t.id,
+            topic_title: t.title,
+            note_id: n.id,
+            title: n.title,
+            snippet: n.body.slice(0, 150),
+          })),
+      ),
+    ),
+  saveSettings: (settings: VaultSettings) =>
+    call<void>("save_settings", { settings }, () => {
+      demo!.settings = structuredClone(settings);
+    }),
+  sync: (remoteUrl?: string) =>
+    call<SyncStatus>("sync_now", { remoteUrl }, () => {
+      if (
+        !/^(https:\/\/[^\s@]+\/|ssh:\/\/[^\s]+\/|git@github\.com:)[^\s]+/.test(
+          remoteUrl || demoSync.remote_url || "",
+        )
+      )
+        throw new Error("Проверьте адрес хранилища");
+      demoSync.remote_url = remoteUrl || demoSync.remote_url;
+      demoSync.dirty_files = 0;
+      demoSync.synced = true;
+      return demoSync;
+    }),
+  listSecrets: () => call<SecretMeta[]>("list_secrets", {}, () => demoSecrets),
+  setSecret: (name: string, value: string, note: string) =>
+    call<void>("set_secret", { name, value, note }, () => {
+      const meta = { name, note, updated_at: now() };
+      const i = demoSecrets.findIndex((s) => s.name === name);
+      if (i < 0) demoSecrets.push(meta);
+      else demoSecrets[i] = meta;
+    }),
+};

@@ -1,0 +1,20 @@
+[package]
+name = "bandito-desktop"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+cc = "1"
+
+[dependencies]
+kora-core = { path = "../../../crates/kora-core" }
+kora-sync = { path = "../../../crates/kora-sync" }
+kora-secrets = { path = "../../../crates/kora-secrets" }
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "5"
