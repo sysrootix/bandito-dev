@@ -16,15 +16,52 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use serde::de::DeserializeOwned;
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::json;
-use std::{fmt::Display, path::Path, sync::Arc};
-use tokio::sync::Semaphore;
+use std::{
+    fmt::Display,
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::sync::{RwLock, Semaphore};
 use tower_http::{cors::CorsLayer, set_header::SetResponseHeaderLayer, trace::TraceLayer};
 
 pub const MAX_PAYLOAD_BYTES: usize = 256 * 1024 * 1024;
 // Allow generous JSON-escape headroom for large UTF-8 snapshots.
 const MAX_PUSH_BODY: usize = 2 * MAX_PAYLOAD_BYTES + 4 * 1024 * 1024;
+const GITHUB_RELEASES_API: &str =
+    "https://api.github.com/repos/sysrootix/bandito-dev/releases?per_page=5";
+const FALLBACK_RELEASES_URL: &str = "https://github.com/sysrootix/bandito-dev/releases";
+const RELEASE_CACHE_TTL: Duration = Duration::from_secs(300);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LatestRelease {
+    pub version: Option<String>,
+    pub download_url: String,
+    pub release_url: String,
+}
+
+#[derive(Clone)]
+struct CachedRelease {
+    release: LatestRelease,
+    fetched_at: Instant,
+}
+
+#[derive(Deserialize)]
+struct GithubRelease {
+    tag_name: String,
+    draft: bool,
+    html_url: String,
+    #[serde(default)]
+    assets: Vec<GithubAsset>,
+}
+
+#[derive(Deserialize)]
+struct GithubAsset {
+    name: String,
+    browser_download_url: String,
+}
 
 #[derive(Clone)]
 struct App {
@@ -32,6 +69,9 @@ struct App {
     google: Option<oauth::GoogleOAuth>,
     passwords: Arc<Semaphore>,
     dummy_hash: Arc<String>,
+    http: reqwest::Client,
+    releases_api_url: Arc<String>,
+    release_cache: Arc<RwLock<Option<CachedRelease>>>,
 }
 
 #[derive(Debug)]
@@ -102,15 +142,31 @@ async fn limit_uploads(
 }
 
 pub fn router(data_dir: &Path) -> Result<Router> {
-    router_with_google(data_dir, oauth::routes::from_env()?)
+    router_with_options(data_dir, oauth::routes::from_env()?, GITHUB_RELEASES_API)
 }
 
+#[cfg(test)]
 fn router_with_google(data_dir: &Path, google: Option<oauth::GoogleOAuth>) -> Result<Router> {
+    router_with_options(data_dir, google, GITHUB_RELEASES_API)
+}
+
+fn router_with_options(
+    data_dir: &Path,
+    google: Option<oauth::GoogleOAuth>,
+    releases_api_url: &str,
+) -> Result<Router> {
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .map_err(ApiError::internal)?;
     let state = App {
         google,
         db: db::Db::new(data_dir)?,
         passwords: Arc::new(Semaphore::new(2)),
         dummy_hash: Arc::new(auth::hash_password(&uuid::Uuid::new_v4().to_string())?),
+        http,
+        releases_api_url: Arc::new(releases_api_url.to_owned()),
+        release_cache: Arc::new(RwLock::new(None)),
     };
     let api = Router::new()
         .route("/auth/register", post(auth::register))
@@ -121,6 +177,7 @@ fn router_with_google(data_dir: &Path, google: Option<oauth::GoogleOAuth>) -> Re
         .route("/oauth/google/exchange", post(oauth::routes::exchange))
         .route("/oauth/google/refresh", post(oauth::routes::refresh))
         .route("/feedback", post(feedback::submit))
+        .route("/latest-release", get(latest_release))
         .route("/sync/pull", get(sync::pull))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .route(
@@ -138,6 +195,7 @@ fn router_with_google(data_dir: &Path, google: Option<oauth::GoogleOAuth>) -> Re
         ));
     Ok(Router::new()
         .route("/", get(|| async { Html(include_str!("../static/index.html")) }))
+        .route("/download", get(download_latest))
         .route("/policy", get(|| async { Html(include_str!("../static/policy.html")) }))
         .route("/service", get(|| async { Html(include_str!("../static/service.html")) }))
         .route("/legal.css", get(|| async {
@@ -160,6 +218,252 @@ fn router_with_google(data_dir: &Path, google: Option<oauth::GoogleOAuth>) -> Re
         .with_state(state))
 }
 
+fn fallback_release() -> LatestRelease {
+    LatestRelease {
+        version: None,
+        download_url: FALLBACK_RELEASES_URL.to_owned(),
+        release_url: FALLBACK_RELEASES_URL.to_owned(),
+    }
+}
+
+fn select_latest_release(releases: &[GithubRelease]) -> Option<LatestRelease> {
+    let release = releases.iter().find(|r| !r.draft)?;
+    let dmg_asset = release
+        .assets
+        .iter()
+        .find(|a| {
+            let lower = a.name.to_ascii_lowercase();
+            lower.ends_with(".dmg") && (lower.contains("aarch64") || lower.contains("arm64"))
+        })
+        .or_else(|| {
+            release
+                .assets
+                .iter()
+                .find(|a| a.name.to_ascii_lowercase().ends_with(".dmg"))
+        });
+
+    let release_url = if release.html_url.trim().is_empty() {
+        FALLBACK_RELEASES_URL.to_owned()
+    } else {
+        release.html_url.clone()
+    };
+    let download_url = dmg_asset
+        .map(|a| a.browser_download_url.clone())
+        .unwrap_or_else(|| release_url.clone());
+
+    Some(LatestRelease {
+        version: Some(release.tag_name.clone()),
+        download_url,
+        release_url,
+    })
+}
+
+async fn resolve_latest_release(app: &App) -> LatestRelease {
+    {
+        let guard = app.release_cache.read().await;
+        if let Some(cached) = guard.as_ref() {
+            if cached.fetched_at.elapsed() < RELEASE_CACHE_TTL {
+                return cached.release.clone();
+            }
+        }
+    }
+
+    let fetched = async {
+        let resp = app
+            .http
+            .get(app.releases_api_url.as_str())
+            .header(header::USER_AGENT, "Bandito-Cloud")
+            .header(header::ACCEPT, "application/vnd.github+json")
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            tracing::warn!(status = %resp.status(), "github releases API returned non-2xx");
+            return Ok::<Option<LatestRelease>, reqwest::Error>(None);
+        }
+        let releases: Vec<GithubRelease> = resp.json().await?;
+        Ok(select_latest_release(&releases))
+    }
+    .await;
+
+    match fetched {
+        Ok(Some(release)) => {
+            let mut guard = app.release_cache.write().await;
+            *guard = Some(CachedRelease {
+                release: release.clone(),
+                fetched_at: Instant::now(),
+            });
+            release
+        }
+        Ok(None) => fallback_release(),
+        Err(err) => {
+            tracing::warn!(error = %err, "failed to fetch github releases");
+            fallback_release()
+        }
+    }
+}
+
+async fn download_latest(State(app): State<App>) -> impl IntoResponse {
+    let release = resolve_latest_release(&app).await;
+    (
+        StatusCode::FOUND,
+        [(header::LOCATION, release.download_url)],
+    )
+}
+
+async fn latest_release(State(app): State<App>) -> Json<LatestRelease> {
+    Json(resolve_latest_release(&app).await)
+}
+
 fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::net::TcpListener;
+
+    #[test]
+    fn selects_non_draft_aarch64_dmg_and_falls_back_to_generic_dmg() {
+        let releases = vec![
+            GithubRelease {
+                tag_name: "v1.3.0-draft".into(),
+                draft: true,
+                html_url: "https://github.com/sysrootix/bandito-dev/releases/tag/v1.3.0-draft"
+                    .into(),
+                assets: vec![GithubAsset {
+                    name: "Bandito-1.3.0-aarch64.dmg".into(),
+                    browser_download_url: "https://example.invalid/draft.dmg".into(),
+                }],
+            },
+            GithubRelease {
+                tag_name: "v1.2.0".into(),
+                draft: false,
+                html_url: "https://github.com/sysrootix/bandito-dev/releases/tag/v1.2.0".into(),
+                assets: vec![
+                    GithubAsset {
+                        name: "Bandito-1.2.0-x86_64.dmg".into(),
+                        browser_download_url: "https://example.invalid/intel.dmg".into(),
+                    },
+                    GithubAsset {
+                        name: "Bandito-1.2.0-arm64.dmg".into(),
+                        browser_download_url: "https://example.invalid/arm64.dmg".into(),
+                    },
+                ],
+            },
+        ];
+
+        let selected = select_latest_release(&releases).unwrap();
+        assert_eq!(selected.version.as_deref(), Some("v1.2.0"));
+        assert_eq!(selected.download_url, "https://example.invalid/arm64.dmg");
+        assert_eq!(
+            selected.release_url,
+            "https://github.com/sysrootix/bandito-dev/releases/tag/v1.2.0"
+        );
+    }
+
+    #[tokio::test]
+    async fn download_and_latest_release_cache_github_response_and_redirect() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let mock_hits = hits.clone();
+        let mock_github = Router::new().route(
+            "/releases",
+            get(move || {
+                let hits = mock_hits.clone();
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    Json(json!([
+                        {
+                            "tag_name": "v1.2.0",
+                            "draft": false,
+                            "html_url": "https://github.com/sysrootix/bandito-dev/releases/tag/v1.2.0",
+                            "assets": [
+                                {
+                                    "name": "Bandito_1.2.0_aarch64.dmg",
+                                    "browser_download_url": "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.0/Bandito_1.2.0_aarch64.dmg"
+                                }
+                            ]
+                        }
+                    ]))
+                }
+            }),
+        );
+        let gh_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let gh_addr = gh_listener.local_addr().unwrap();
+        let gh_task = tokio::spawn(async move { axum::serve(gh_listener, mock_github).await.unwrap() });
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let app = router_with_options(
+            dir.path(),
+            None,
+            &format!("http://{gh_addr}/releases"),
+        )
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let app_task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let no_redirect = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+
+        let dl = no_redirect
+            .get(format!("{origin}/download"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(dl.status(), StatusCode::FOUND);
+        assert_eq!(
+            dl.headers()[header::LOCATION],
+            "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.0/Bandito_1.2.0_aarch64.dmg"
+        );
+
+        let meta: serde_json::Value = no_redirect
+            .get(format!("{origin}/api/v1/latest-release"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(meta["version"], "v1.2.0");
+        assert_eq!(
+            meta["download_url"],
+            "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.0/Bandito_1.2.0_aarch64.dmg"
+        );
+        assert_eq!(
+            meta["release_url"],
+            "https://github.com/sysrootix/bandito-dev/releases/tag/v1.2.0"
+        );
+        // Second call hit the 5-minute in-memory cache.
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        app_task.abort();
+        gh_task.abort();
+    }
+
+    #[tokio::test]
+    async fn download_falls_back_when_github_is_unreachable() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let app = router_with_options(dir.path(), None, "http://127.0.0.1:1/unreachable").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let app_task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let no_redirect = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let dl = no_redirect
+            .get(format!("{origin}/download"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(dl.status(), StatusCode::FOUND);
+        assert_eq!(dl.headers()[header::LOCATION], FALLBACK_RELEASES_URL);
+
+        app_task.abort();
+    }
 }
