@@ -11,21 +11,36 @@ import {
 } from "lucide-react";
 import { APP_NAME } from "../config/brand";
 import { githubSlug } from "../lib/githubAddress";
+import { formatLocaleTag, useI18n, type Locale } from "../lib/i18n";
 import type { GithubDiscovery, LinkedRepo } from "../lib/model";
 import type { LinkedRepoController } from "../lib/useLinkedRepos";
 import { RaccoonProgress } from "./RaccoonProgress";
 import { BrandIcon } from "./BrandIcons";
-import { Modal, when } from "./shared";
+import { Modal } from "./shared";
 import "./github-repo.css";
 
 type Mode = "connect" | "manage";
 const noteForms = new Intl.PluralRules("ru");
-const syncLabels = {
-  pending: "Ожидает синхронизации",
-  syncing: "Синхронизируем…",
-  synced: "Синхронизировано",
-  error: "Ошибка синхронизации",
-};
+
+function formatWhen(
+  date: string,
+  locale: Locale,
+  tr: (ru: string, en: string) => string,
+) {
+  const time = Date.parse(date);
+  if (!Number.isFinite(time)) return "";
+  const minutes = Math.max(0, Math.floor((Date.now() - time) / 60000));
+  if (minutes < 1) return tr("Сейчас", "Just now");
+  if (minutes < 60) return tr(`${minutes} мин назад`, `${minutes} min ago`);
+  if (minutes < 1440) {
+    const hours = Math.floor(minutes / 60);
+    return tr(`${hours} ч назад`, `${hours} hr ago`);
+  }
+  return new Date(time).toLocaleDateString(formatLocaleTag(locale), {
+    day: "numeric",
+    month: "short",
+  });
+}
 
 export function RepoStatus({
   repo,
@@ -36,11 +51,20 @@ export function RepoStatus({
   syncing: boolean;
   schedule?: string;
 }) {
+  const { tr, locale } = useI18n();
+  const syncLabels = {
+    pending: tr("Ожидает синхронизации", "Pending sync"),
+    syncing: tr("Синхронизируем…", "Syncing…"),
+    synced: tr("Синхронизировано", "Synced"),
+    error: tr("Ошибка синхронизации", "Sync error"),
+  };
   const form = noteForms.select(repo.noteCount);
   const count =
-    repo.noteCount +
-    " " +
-    (form === "one" ? "заметка" : form === "few" ? "заметки" : "заметок");
+    locale === "en"
+      ? `${repo.noteCount} ${repo.noteCount === 1 ? "note" : "notes"}`
+      : repo.noteCount +
+        " " +
+        (form === "one" ? "заметка" : form === "few" ? "заметки" : "заметок");
   const status = syncing ? "syncing" : repo.status;
   return (
     <div className="repo-status">
@@ -52,9 +76,12 @@ export function RepoStatus({
       {repo.lastSyncedAt && (
         <time
           dateTime={repo.lastSyncedAt}
-          title={new Date(repo.lastSyncedAt).toLocaleString("ru-RU")}
+          title={new Date(repo.lastSyncedAt).toLocaleString(
+            formatLocaleTag(locale),
+          )}
         >
-          Обновлено {when(repo.lastSyncedAt).toLowerCase()}
+          {tr("Обновлено", "Updated")}{" "}
+          {formatWhen(repo.lastSyncedAt, locale, tr).toLowerCase()}
         </time>
       )}
     </div>
@@ -72,6 +99,7 @@ export function GitHubRepoModal({
   initialMode: Mode;
   close: () => void;
 }) {
+  const { tr } = useI18n();
   const [mode, setMode] = useState<Mode>(initialMode);
   const [manual, setManual] = useState(false);
   const [query, setQuery] = useState("");
@@ -109,7 +137,7 @@ export function GitHubRepoModal({
     linked.clearError();
   }
   return (
-    <Modal title="GitHub репозиторий" close={close}>
+    <Modal title={tr("GitHub репозиторий", "GitHub Repository")} close={close}>
       <div className="repo-dialog">
         {linked.stage && <RaccoonProgress repoStage={linked.stage} />}
         {mode === "connect" ? (
@@ -119,15 +147,16 @@ export function GitHubRepoModal({
                 <BrandIcon id="github" size={25} />
               </span>
               <p>
-                {APP_NAME} сохранит дерево папок и включит двустороннюю
-                синхронизацию: правки здесь попадут на GitHub, а коммиты с
-                GitHub появятся здесь.
+                {tr(
+                  `${APP_NAME} сохранит дерево папок и включит двустороннюю синхронизацию: правки здесь попадут на GitHub, а коммиты с GitHub появятся здесь.`,
+                  `${APP_NAME} preserves your folder tree and enables two-way sync: edits here push to GitHub, and commits on GitHub appear here.`,
+                )}
               </p>
             </div>
             <div
               className="repo-tabs"
               role="group"
-              aria-label="Способ подключения"
+              aria-label={tr("Способ подключения", "Connection method")}
             >
               <button
                 aria-pressed={!manual}
@@ -136,7 +165,7 @@ export function GitHubRepoModal({
                   linked.clearError();
                 }}
               >
-                Мои репозитории
+                {tr("Мои репозитории", "My repositories")}
               </button>
               <button
                 aria-pressed={manual}
@@ -145,7 +174,7 @@ export function GitHubRepoModal({
                   linked.clearError();
                 }}
               >
-                По ссылке
+                {tr("По ссылке", "By URL")}
               </button>
             </div>
             <form
@@ -157,7 +186,10 @@ export function GitHubRepoModal({
               {manual ? (
                 <div className="fields">
                   <label>
-                    Адрес GitHub (HTTPS или SSH)
+                    {tr(
+                      "Адрес GitHub (HTTPS или SSH)",
+                      "GitHub URL (HTTPS or SSH)",
+                    )}
                     <input
                       placeholder="https://github.com/owner/brain.git"
                       spellCheck={false}
@@ -171,11 +203,19 @@ export function GitHubRepoModal({
                   </label>
                   {invalid && (
                     <p className="repo-hint">
-                      Проверьте адрес. Например, git@github.com:owner/brain.git
+                      {tr(
+                        "Проверьте адрес. Например, git@github.com:owner/brain.git",
+                        "Check the URL. For example, git@github.com:owner/brain.git",
+                      )}
                     </p>
                   )}
                   {manualSlug && isLinked(manualSlug) && (
-                    <p className="repo-hint">Этот репозиторий уже подключён.</p>
+                    <p className="repo-hint">
+                      {tr(
+                        "Этот репозиторий уже подключён.",
+                        "This repository is already connected.",
+                      )}
+                    </p>
                   )}
                 </div>
               ) : (
@@ -183,8 +223,8 @@ export function GitHubRepoModal({
                   <label className="search-input">
                     <Search size={15} />
                     <input
-                      aria-label="Поиск репозиториев"
-                      placeholder="Найти репозиторий"
+                      aria-label={tr("Поиск репозиториев", "Search repositories")}
+                      placeholder={tr("Найти репозиторий", "Find a repository")}
                       value={query}
                       onChange={(e) => {
                         setQuery(e.target.value);
@@ -195,7 +235,7 @@ export function GitHubRepoModal({
                   <div
                     className="repo-choices"
                     role="group"
-                    aria-label="Репозитории GitHub"
+                    aria-label={tr("Репозитории GitHub", "GitHub repositories")}
                   >
                     {matches.map((repo) => (
                       <button
@@ -212,7 +252,7 @@ export function GitHubRepoModal({
                         <GitBranch size={15} />
                         <span>{repo}</span>
                         {isLinked(repo) ? (
-                          <small>Подключён</small>
+                          <small>{tr("Подключён", "Connected")}</small>
                         ) : (
                           selected === repo && <Check size={15} />
                         )}
@@ -221,12 +261,21 @@ export function GitHubRepoModal({
                     {!matches.length && (
                       <p className="repo-hint">
                         {!github
-                          ? "Ищем доступные репозитории…"
+                          ? tr(
+                              "Ищем доступные репозитории…",
+                              "Looking for available repositories…",
+                            )
                           : query.trim()
-                            ? "Совпадений нет."
+                            ? tr("Совпадений нет.", "No matches found.")
                             : github.authenticated
-                              ? "Список репозиториев пуст. Подключите репозиторий по ссылке."
-                              : "Чтобы увидеть свои репозитории, войдите в GitHub CLI или подключите репозиторий по ссылке."}
+                              ? tr(
+                                  "Список репозиториев пуст. Подключите репозиторий по ссылке.",
+                                  "No repositories found. Connect a repository by URL.",
+                                )
+                              : tr(
+                                  "Чтобы увидеть свои репозитории, войдите в GitHub CLI или подключите репозиторий по ссылке.",
+                                  "Sign in to GitHub CLI to see your repositories, or connect one by URL.",
+                                )}
                       </p>
                     )}
                   </div>
@@ -243,10 +292,13 @@ export function GitHubRepoModal({
                     <Link2 size={15} />
                   )}
                   {pending === "connect"
-                    ? "Подключаем…"
+                    ? tr("Подключаем…", "Connecting…")
                     : repos.length
-                      ? "Подключить ещё репозиторий"
-                      : "Подключить репозиторий"}
+                      ? tr(
+                          "Подключить ещё репозиторий",
+                          "Connect another repository",
+                        )
+                      : tr("Подключить репозиторий", "Connect repository")}
                 </button>
                 {repos.length > 0 && (
                   <button
@@ -255,7 +307,7 @@ export function GitHubRepoModal({
                     className="links-action secondary"
                     onClick={() => switchMode("manage")}
                   >
-                    Управление
+                    {tr("Управление", "Manage")}
                   </button>
                 )}
               </div>
@@ -265,7 +317,12 @@ export function GitHubRepoModal({
           <>
             <div className="repo-managed">
               {repos.length === 0 && !listError && (
-                <p className="repo-hint">Подключённых репозиториев пока нет.</p>
+                <p className="repo-hint">
+                  {tr(
+                    "Подключённых репозиториев пока нет.",
+                    "No connected repositories yet.",
+                  )}
+                </p>
               )}
               {repos.map((repo) => (
                 <article key={repo.id} className="repo-entry">
@@ -286,7 +343,10 @@ export function GitHubRepoModal({
                           disabled={!!pending}
                           onChange={(e) => setRemoveNotes(e.target.checked)}
                         />
-                        Удалить импортированные заметки из {APP_NAME}
+                        {tr(
+                          `Удалить импортированные заметки из ${APP_NAME}`,
+                          `Remove imported notes from ${APP_NAME}`,
+                        )}
                       </label>
                       <div className="repo-actions">
                         <button
@@ -298,15 +358,18 @@ export function GitHubRepoModal({
                           }}
                         >
                           {pending === "disconnect:" + repo.id
-                            ? "Отключаем…"
-                            : "Подтвердить отключение"}
+                            ? tr("Отключаем…", "Disconnecting…")
+                            : tr(
+                                "Подтвердить отключение",
+                                "Confirm disconnect",
+                              )}
                         </button>
                         <button
                           className="links-inline"
                           disabled={!!pending}
                           onClick={() => setDisconnectId("")}
                         >
-                          Отмена
+                          {tr("Отмена", "Cancel")}
                         </button>
                       </div>
                     </div>
@@ -321,7 +384,7 @@ export function GitHubRepoModal({
                           size={14}
                           className={pending === repo.id ? "links-spin" : ""}
                         />{" "}
-                        Синхронизировать
+                        {tr("Синхронизировать", "Sync")}
                       </button>
                       <button
                         disabled={!!pending}
@@ -332,7 +395,7 @@ export function GitHubRepoModal({
                           linked.clearError();
                         }}
                       >
-                        <Unplug size={14} /> Отключить
+                        <Unplug size={14} /> {tr("Отключить", "Disconnect")}
                       </button>
                     </div>
                   )}
@@ -346,8 +409,8 @@ export function GitHubRepoModal({
             >
               <Plus size={15} />{" "}
               {repos.length
-                ? "Подключить ещё репозиторий"
-                : "Подключить репозиторий"}
+                ? tr("Подключить ещё репозиторий", "Connect another repository")
+                : tr("Подключить репозиторий", "Connect repository")}
             </button>
           </>
         )}
@@ -363,7 +426,7 @@ export function GitHubRepoModal({
               className="links-inline"
               onClick={() => void linked.refresh().catch(() => {})}
             >
-              Повторить
+              {tr("Повторить", "Retry")}
             </button>
           </p>
         )}

@@ -37,8 +37,9 @@ import {
   cacheStorageKey,
 } from "../lib/calendarCache";
 import { APP_NAME } from "../config/brand";
+import { formatLocaleTag, useI18n, type Locale } from "../lib/i18n";
 import { BrandIcon } from "./BrandIcons";
-import { errorMessage, IconButton, Modal, when } from "./shared";
+import { errorMessage, IconButton, Modal } from "./shared";
 import { MailDraftForm } from "./MailDraftForm";
 import { SelectDropdown } from "./SelectDropdown";
 import "./mail.css";
@@ -58,17 +59,37 @@ function AccountBadge({ email, color }: { email: string; color: string }) {
     </span>
   );
 }
-const timestamp = (date: number) =>
-  new Date(date).toLocaleString("ru", {
+const formatTimestamp = (date: number, locale: Locale) =>
+  new Date(date).toLocaleString(formatLocaleTag(locale), {
     dateStyle: "medium",
     timeStyle: "short",
   });
 
-function senderParts(from: string) {
+function formatWhen(
+  date: string,
+  locale: Locale,
+  tr: (ru: string, en: string) => string,
+) {
+  const time = Date.parse(date);
+  if (!Number.isFinite(time)) return "";
+  const minutes = Math.max(0, Math.floor((Date.now() - time) / 60000));
+  if (minutes < 1) return tr("Сейчас", "Just now");
+  if (minutes < 60) return tr(`${minutes} мин назад`, `${minutes} min ago`);
+  if (minutes < 1440) {
+    const hours = Math.floor(minutes / 60);
+    return tr(`${hours} ч назад`, `${hours} hr ago`);
+  }
+  return new Date(time).toLocaleDateString(formatLocaleTag(locale), {
+    day: "numeric",
+    month: "short",
+  });
+}
+
+function senderParts(from: string, unknownLabel: string) {
   const parts = from.match(/^(.*?)\s*<([^<>]+)>\s*$/);
   const email = parts?.[2] ?? (from.includes("@") ? from : "");
   const name =
-    (parts?.[1] ?? from).trim().replace(/^"|"$/g, "") || email || "Без имени";
+    (parts?.[1] ?? from).trim().replace(/^"|"$/g, "") || email || unknownLabel;
   return { name, email, initial: Array.from(name)[0].toLocaleUpperCase() };
 }
 
@@ -90,11 +111,12 @@ function InboxSkeleton({ label }: { label: string }) {
 }
 
 function ThreadSkeleton() {
+  const { tr } = useI18n();
   return (
     <div
       className="mail-letter mail-thread-skeleton"
       role="status"
-      aria-label="Открываем переписку…"
+      aria-label={tr("Открываем переписку…", "Opening thread…")}
     >
       <header aria-hidden="true">
         <i className="mail-sheen mail-avatar" />
@@ -176,6 +198,7 @@ function Compose({
   close: () => void;
   sent: () => void;
 }) {
+  const { tr } = useI18n();
   const [accountId, setAccountId] = useState(from || accounts[0].id);
   const [to, setTo] = useState("");
   const [subject, setSubject] = useState("");
@@ -183,14 +206,14 @@ function Compose({
   const recipient = useRef<HTMLInputElement>(null);
   return (
     <Modal
-      title="Новое письмо"
+      title={tr("Новое письмо", "New message")}
       close={() => {
         if (!active.current) close();
       }}
       initialFocus={recipient}
     >
       <MailDraftForm
-        label="Письмо"
+        label={tr("Письмо", "Message")}
         busy={(value) => {
           active.current = value;
         }}
@@ -206,9 +229,9 @@ function Compose({
         fields={(sending) => (
           <>
             <label>
-              От кого
+              {tr("От кого", "From")}
               <SelectDropdown
-                label="От кого"
+                label={tr("От кого", "From")}
                 value={accountId}
                 onChange={setAccountId}
                 disabled={sending}
@@ -225,7 +248,7 @@ function Compose({
               />
             </label>
             <label>
-              Кому
+              {tr("Кому", "To")}
               <input
                 type="email"
                 multiple
@@ -238,7 +261,7 @@ function Compose({
               />
             </label>
             <label>
-              Тема
+              {tr("Тема", "Subject")}
               <input
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
@@ -264,6 +287,7 @@ function Reader({
   back: () => void;
   read: (accountId: string, id: string) => void;
 }) {
+  const { tr, locale } = useI18n();
   const [thread, setThread] = useState<MailThread | null>(() =>
     getCachedMailBody(selected.accountId, selected.id),
   );
@@ -284,7 +308,12 @@ function Reader({
           result.accountId !== accountId ||
           !result.messages.some((m) => m.id === id && m.accountId === accountId)
         )
-          throw new Error("Не удалось открыть выбранное письмо.");
+          throw new Error(
+            tr(
+              "Не удалось открыть выбранное письмо.",
+              "Could not open the selected email.",
+            ),
+          );
         cacheMailBody(accountId, id, result);
         setThread(result);
         for (const message of result.messages.filter((m) => m.unread)) {
@@ -304,16 +333,16 @@ function Reader({
       current = false;
     };
     // Reader is keyed by account and message; marking a row read keeps it mounted.
-  }, [accountId, id, attempt, read, report]);
+  }, [accountId, id, attempt, read, report, tr]);
   const original = thread?.messages.find((m) => m.id === id);
   const content =
     thread?.messages
       .map((m) =>
         [
-          "От: " + m.from,
-          "Кому: " + m.to,
-          "На ящик: " + m.accountEmail,
-          timestamp(m.date),
+          tr("От: ", "From: ") + m.from,
+          tr("Кому: ", "To: ") + m.to,
+          tr("На ящик: ", "Inbox: ") + m.accountEmail,
+          formatTimestamp(m.date, locale),
           m.body,
         ].join("\n"),
       )
@@ -332,18 +361,20 @@ function Reader({
       setSaving(false);
     }
   };
+  const noSubject = tr("Без темы", "(No subject)");
   return (
     <article className="mail-reader">
       <button className="mail-back mail-plain" onClick={back}>
-        <ArrowLeft size={14} />К письмам
+        <ArrowLeft size={14} />
+        {tr("К письмам", "Back to Inbox")}
       </button>
       <button className="mail-plain" onClick={() => setAttempt((v) => v + 1)}>
         <RefreshCw size={13} />
-        Обновить переписку
+        {tr("Обновить переписку", "Refresh thread")}
       </button>
-      <h2>{selected.subject || "Без темы"}</h2>
+      <h2>{selected.subject || noSubject}</h2>
       <div className="mail-destination">
-        На ящик{" "}
+        {tr("На ящик", "To inbox")}{" "}
         <AccountBadge
           email={selected.accountEmail}
           color={selected.accountColor}
@@ -352,14 +383,16 @@ function Reader({
       {loadError && (
         <div className="mail-status" role="alert">
           {loadError}{" "}
-          <button onClick={() => setAttempt((v) => v + 1)}>Повторить</button>
+          <button onClick={() => setAttempt((v) => v + 1)}>
+            {tr("Повторить", "Retry")}
+          </button>
         </div>
       )}
       {!thread && !loadError && <ThreadSkeleton />}
       {thread && original && (
         <>
           {thread.messages.map((m) => {
-            const sender = senderParts(m.from);
+            const sender = senderParts(m.from, tr("Без имени", "Unknown"));
             return (
               <section className="mail-letter selectable-text" key={m.id}>
                 <header>
@@ -373,15 +406,18 @@ function Reader({
                     )}
                   </div>
                   <time dateTime={new Date(m.date).toISOString()}>
-                    {timestamp(m.date)}
+                    {formatTimestamp(m.date, locale)}
                   </time>
                 </header>
-                <div className="mail-to">Кому {m.to}</div>
+                <div className="mail-to">
+                  {tr("Кому", "To")} {m.to}
+                </div>
                 <MessageBody body={m.body} report={report} />
                 {m.attachments.map((a, i) => (
                   <span key={i} className="mail-attachment">
                     <Paperclip size={13} />
-                    {a.filename} · {Math.max(1, Math.round(a.size / 1024))} КБ
+                    {a.filename} · {Math.max(1, Math.round(a.size / 1024))}{" "}
+                    {tr("КБ", "KB")}
                   </span>
                 ))}
               </section>
@@ -394,35 +430,42 @@ function Reader({
               onClick={saveThread}
             >
               <Bookmark size={14} />
-              {saved ? "Сохранено" : "Сохранить в память"}
+              {saved
+                ? tr("Сохранено", "Saved")
+                : tr("Сохранить в память", "Save to memory")}
             </button>
             <button
               className="mail-plain"
-              onClick={() =>
+              onClick={() => {
+                const subject = (selected.subject || noSubject).slice(0, 250);
+                const truncated =
+                  content.length > 15000
+                    ? content.slice(0, 15000) +
+                      tr("\n[Приведена часть переписки]", "\n[Thread truncated]")
+                    : content;
                 ask(
-                  "Помоги разобрать переписку «" +
-                    (selected.subject || "Без темы").slice(0, 250) +
-                    "».\n\n" +
-                    (content.length > 15000
-                      ? content.slice(0, 15000) +
-                        "\n[Приведена часть переписки]"
-                      : content),
-                )
-              }
+                  tr(
+                    `Помоги разобрать переписку «${subject}».\n\n${truncated}`,
+                    `Help me analyze the email thread "${subject}".\n\n${truncated}`,
+                  ),
+                );
+              }}
             >
               <MessageCircle size={14} />
-              Спросить {APP_NAME}
+              {tr(`Спросить ${APP_NAME}`, `Ask ${APP_NAME}`)}
             </button>
           </div>
           {!original.replyTo || !original.messageIdHeader ? (
             <p className="mail-status">
-              У письма нет адреса для ответа или идентификатора переписки. Вы
-              можете написать новое письмо.
+              {tr(
+                "У письма нет адреса для ответа или идентификатора переписки. Вы можете написать новое письмо.",
+                "This email has no reply address or thread ID. You can compose a new message instead.",
+              )}
             </p>
           ) : (
             <MailDraftForm
               inline
-              label={"Ответ с " + selected.accountEmail}
+              label={tr("Ответ с ", "Reply from ") + selected.accountEmail}
               send={async (draft) => {
                 const outgoing: OutgoingMail = {
                   accountId,
@@ -435,7 +478,10 @@ function Reader({
                 await backend.sendMailMessage(outgoing);
                 setSaved(false);
                 setAttempt((v) => v + 1);
-                report("Ответ отправлен с " + selected.accountEmail);
+                report(
+                  tr("Ответ отправлен с ", "Reply sent from ") +
+                    selected.accountEmail,
+                );
               }}
             />
           )}
@@ -459,6 +505,7 @@ function InboxPanes({
   refreshing: (value: boolean) => void;
   revision: number;
 }) {
+  const { tr, locale } = useI18n();
   const [page, setPage] = useState<MailPage | null>(() =>
     getCachedMailPage(filter, query),
   );
@@ -521,12 +568,12 @@ function InboxPanes({
   }, []);
   return (
     <div className={"mail-panes" + (selected ? " has-reader" : "")}>
-      <div className="mail-list" aria-label="Список писем">
+      <div className="mail-list" aria-label={tr("Список писем", "Email list")}>
         {error && (
           <div className="mail-status" role="alert">
             {error}{" "}
             <button onClick={() => load(attemptedTokens.current)}>
-              Повторить
+              {tr("Повторить", "Retry")}
             </button>
           </div>
         )}
@@ -536,7 +583,7 @@ function InboxPanes({
           </div>
         ))}
         {page?.messages.map((m) => {
-          const sender = senderParts(m.from);
+          const sender = senderParts(m.from, tr("Без имени", "Unknown"));
           return (
             <button
               key={messageKey(m)}
@@ -551,15 +598,19 @@ function InboxPanes({
               </span>
               <span className="mail-row-meta">
                 <b>{sender.name}</b>
-                <time>{when(new Date(m.date).toISOString())}</time>
+                <time>
+                  {formatWhen(new Date(m.date).toISOString(), locale, tr)}
+                </time>
               </span>
-              <strong>{m.subject || "Без темы"}</strong>
+              <strong>{m.subject || tr("Без темы", "(No subject)")}</strong>
               <span className="mail-snippet">{m.snippet}</span>
               <AccountBadge color={m.accountColor} email={m.accountEmail} />
             </button>
           );
         })}
-        {!page && !error && <InboxSkeleton label="Загружаем письма…" />}
+        {!page && !error && (
+          <InboxSkeleton label={tr("Загружаем письма…", "Loading emails…")} />
+        )}
         {!loading &&
           !error &&
           page &&
@@ -567,8 +618,11 @@ function InboxPanes({
           !page.messages.length && (
             <p className="mail-status">
               {query
-                ? "По этому запросу писем нет."
-                : "Во входящих пока нет писем."}
+                ? tr(
+                    "По этому запросу писем нет.",
+                    "No emails match your search.",
+                  )
+                : tr("Во входящих пока нет писем.", "Your inbox is empty.")}
             </p>
           )}
         {page && Object.keys(page.nextPageTokens).length > 0 && (
@@ -577,7 +631,7 @@ function InboxPanes({
             disabled={loading}
             onClick={() => load(page.nextPageTokens)}
           >
-            Загрузить ещё
+            {tr("Загрузить ещё", "Load more")}
           </button>
         )}
       </div>
@@ -592,7 +646,7 @@ function InboxPanes({
       ) : (
         <div className="mail-placeholder">
           <MailOpen size={32} strokeWidth={1.25} />
-          <p>Выберите письмо</p>
+          <p>{tr("Выберите письмо", "Select an email")}</p>
         </div>
       )}
     </div>
@@ -600,6 +654,7 @@ function InboxPanes({
 }
 
 export function MailView(actions: Actions) {
+  const { tr } = useI18n();
   const [accounts, setAccounts] = useState<GoogleAccount[] | null>(
     getCachedMailAccounts,
   );
@@ -660,10 +715,13 @@ export function MailView(actions: Actions) {
     return (
       <div className="mail-status" role="alert">
         {problem}{" "}
-        <button onClick={() => setRevision((v) => v + 1)}>Повторить</button>
+        <button onClick={() => setRevision((v) => v + 1)}>
+          {tr("Повторить", "Retry")}
+        </button>
       </div>
     );
-  if (!accounts) return <InboxSkeleton label="Открываем почту…" />;
+  if (!accounts)
+    return <InboxSkeleton label={tr("Открываем почту…", "Opening mail…")} />;
   if (!accounts.length)
     return (
       <main className="mail-welcome">
@@ -671,10 +729,12 @@ export function MailView(actions: Actions) {
           <span className="mail-glyph">
             <BrandIcon id="gmail" size={39} />
           </span>
-          <h1>Все письма в одном месте</h1>
+          <h1>{tr("Все письма в одном месте", "All your mail in one place")}</h1>
           <p>
-            Подключите один или несколько аккаунтов Gmail в один клик — все
-            письма соберутся в общую ленту, а ответы уйдут с нужного ящика.
+            {tr(
+              "Подключите один или несколько аккаунтов Gmail в один клик — все письма соберутся в общую ленту, а ответы уйдут с нужного ящика.",
+              "Connect one or more Gmail accounts in one click — all messages appear in a unified inbox, and replies are sent from the right address.",
+            )}
           </p>
           <button
             className="mail-primary"
@@ -682,8 +742,11 @@ export function MailView(actions: Actions) {
             onClick={connect}
           >
             {connecting
-              ? "Ожидаем вход в Google…"
-              : "Подключить Gmail через Google"}
+              ? tr("Ожидаем вход в Google…", "Waiting for Google sign-in…")
+              : tr(
+                  "Подключить Gmail через Google",
+                  "Connect Gmail with Google",
+                )}
           </button>
         </div>
       </main>
@@ -694,32 +757,32 @@ export function MailView(actions: Actions) {
       <div className="mail-toolbar">
         <h1>
           <Inbox size={23} />
-          Входящие
+          {tr("Входящие", "Inbox")}
         </h1>
         {refreshing && (
           <small role="status" className="loading-pill">
-            Обновление…
+            {tr("Обновление…", "Refreshing…")}
           </small>
         )}
         <label className="mail-search">
           <Search size={15} />
           <input
-            aria-label="Искать в почте"
-            placeholder="Найти письмо"
+            aria-label={tr("Искать в почте", "Search mail")}
+            placeholder={tr("Найти письмо", "Search mail")}
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </label>
         <IconButton
-          label="Обновить почту"
+          label={tr("Обновить почту", "Refresh mail")}
           onClick={() => setRevision((v) => v + 1)}
         >
           <RefreshCw size={16} />
         </IconButton>
         <button className="mail-primary" onClick={() => setCompose(true)}>
           <PenLine size={15} />
-          Написать письмо
+          {tr("Написать письмо", "Compose")}
         </button>
       </div>
       {problem && (
@@ -727,9 +790,12 @@ export function MailView(actions: Actions) {
           {problem}
         </div>
       )}
-      <div className="mail-filters" aria-label="Фильтр по ящику">
+      <div
+        className="mail-filters"
+        aria-label={tr("Фильтр по ящику", "Filter by inbox")}
+      >
         <button aria-pressed={!selected} onClick={() => setFilter("")}>
-          Все ящики
+          {tr("Все ящики", "All Inboxes")}
         </button>
         {accounts.map((a) => (
           <button
@@ -742,7 +808,9 @@ export function MailView(actions: Actions) {
         ))}
         <button onClick={connect} disabled={connecting}>
           <Plus size={13} />
-          {connecting ? "Ожидаем вход…" : "Добавить почту"}
+          {connecting
+            ? tr("Ожидаем вход…", "Waiting for sign-in…")
+            : tr("Добавить почту", "Add account")}
         </button>
       </div>
       <InboxPanes
@@ -761,7 +829,7 @@ export function MailView(actions: Actions) {
           close={() => setCompose(false)}
           sent={() => {
             setCompose(false);
-            actions.report("Письмо отправлено.");
+            actions.report(tr("Письмо отправлено.", "Email sent."));
           }}
         />
       )}
