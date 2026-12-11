@@ -9,20 +9,29 @@ import {
   Workflow,
 } from "lucide-react";
 import type { MemoryTab } from "../components/Memory";
+import { tr, type Locale } from "./i18n";
 import type { Topic } from "./model";
 
 export const sections = [
-  { id: "memory", title: "Память", icon: Layers3 },
-  { id: "topics", title: "Темы", icon: BookOpen },
-  { id: "mail", title: "Почта", icon: Mail },
-  { id: "calendar", title: "Календарь", icon: CalendarDays },
-  { id: "links", title: "Связи", icon: Workflow },
-  { id: "usage", title: "Использование", icon: BarChart3 },
-  { id: "passwords", title: "Пароли", icon: KeyRound },
-  { id: "tasks", title: "Задачи", icon: ListChecks },
+  { id: "memory", title: "Память", titleEn: "Memory", icon: Layers3 },
+  { id: "topics", title: "Темы", titleEn: "Topics", icon: BookOpen },
+  { id: "mail", title: "Почта", titleEn: "Mail", icon: Mail },
+  { id: "calendar", title: "Календарь", titleEn: "Calendar", icon: CalendarDays },
+  { id: "links", title: "Связи", titleEn: "Connections", icon: Workflow },
+  { id: "usage", title: "Использование", titleEn: "Usage", icon: BarChart3 },
+  { id: "passwords", title: "Пароли", titleEn: "Passwords", icon: KeyRound },
+  { id: "tasks", title: "Задачи", titleEn: "Tasks", icon: ListChecks },
 ] as const;
 export type Section = (typeof sections)[number]["id"] | "settings";
 export type SettingsTab = "profile" | "appearance" | "storage" | "models";
+
+export function sectionTitle(id: Section, locale?: Locale): string {
+  if (id === "settings") return tr("Настройки", "Settings", locale);
+  const section = sections.find((item) => item.id === id);
+  return section
+    ? tr(section.title, section.titleEn, locale)
+    : tr("Настройки", "Settings", locale);
+}
 
 export interface ConversationRef {
   scope: string;

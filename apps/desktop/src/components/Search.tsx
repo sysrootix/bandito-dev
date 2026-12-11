@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { Search as Glass, FileText, ArrowUpRight } from "lucide-react";
 import { backend } from "../lib/backend";
+import { useI18n } from "../lib/i18n";
 import type { SearchHit, Topic } from "../lib/model";
 import { errorMessage, Modal, TopicIcon } from "./shared";
 import { plainSnippet } from "./MarkdownView";
@@ -14,6 +15,7 @@ export function Search({
   close: () => void;
   open: (id: string, note?: string) => void;
 }) {
+  const { tr } = useI18n();
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
@@ -64,13 +66,17 @@ export function Search({
       pick(displayedHits[0].topic_id, displayedHits[0].note_id);
   };
   return (
-    <Modal title="Быстрый поиск" close={close} initialFocus={input}>
+    <Modal
+      title={tr("Быстрый поиск", "Quick search")}
+      close={close}
+      initialFocus={input}
+    >
       <label className="search-input">
         <Glass size={18} />
         <input
           ref={input}
-          aria-label="Найти тему или запись"
-          placeholder="Найти тему или запись…"
+          aria-label={tr("Найти тему или запись", "Find a topic or note")}
+          placeholder={tr("Найти тему или запись…", "Find a topic or note…")}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -90,7 +96,7 @@ export function Search({
             <TopicIcon topic={t} />
             <span>
               {t.title}
-              <small>Тема</small>
+              <small>{tr("Тема", "Topic")}</small>
             </span>
             <ArrowUpRight size={15} />
           </button>
@@ -118,12 +124,19 @@ export function Search({
             style={{ width: "100%", justifyContent: "center", marginTop: 8 }}
             onClick={() => setLimit((n) => n + 30)}
           >
-            Показать ещё ({remainingHits})
+            {tr(
+              `Показать ещё (${remainingHits})`,
+              `Show more (${remainingHits})`,
+            )}
           </button>
         )}
         {error && <p role="alert">{error}</p>}
         {!error && !filtered.length && !displayedHits.length && (
-          <p className="muted">{pending ? "Ищем…" : "Совпадений пока нет"}</p>
+          <p className="muted">
+            {pending
+              ? tr("Ищем…", "Searching…")
+              : tr("Совпадений пока нет", "No matches yet")}
+          </p>
         )}
       </div>
     </Modal>

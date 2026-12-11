@@ -9,6 +9,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { APP_NAME } from "../config/brand";
+import { useI18n } from "../lib/i18n";
 import { BrandIcon } from "./BrandIcons";
 import relief from "../assets/memory-relief.png";
 import "./guide.css";
@@ -25,83 +26,6 @@ export function showWelcome() {
 
 type Section = "links" | "memory" | "protection";
 type Step = { title: string; text: string; view: Section; target?: string };
-const steps: Step[] = [
-  {
-    title: `Добро пожаловать в ${APP_NAME}!`,
-    text: "Ваша единая память для AI-агентов, заметок, почты, календаря и паролей. Вот с чего лучше начать:",
-    view: "memory",
-  },
-  {
-    title: "Подключите AI-агентов (MCP) и источники",
-    text: "Подключите Claude, Codex, Gemini или Cursor к общей памяти по MCP. Здесь же можно связать Gmail, Календарь, GitHub, Granola и Заметки Apple.",
-    view: "links",
-    target: "discovered-tools",
-  },
-  {
-    title: "Организуйте память по темам",
-    text: "Разделяйте проекты, работу и личное. Приватные темы с замочком скрыты от AI-агентов автоматически, а пароли защищены Touch ID.",
-    view: "links",
-    target: "add-topic",
-  },
-  {
-    title: "Спрашивайте память и включайте автосбор",
-    text: `Задавайте вопросы по заметкам, письмам и встречам, диктуйте голосом или запустите сбор памяти с Mac — ${APP_NAME} сам разложит важное по темам.`,
-    view: "memory",
-    target: "memory-composer",
-  },
-  {
-    title: "Настройте облако и личные копии",
-    text: "Сохраняйте зашифрованную копию в Bandito Cloud и при желании дублируйте заметки в свой приватный GitHub или на собственный VPS.",
-    view: "protection",
-    target: "cloud-sync-card",
-  },
-];
-
-const quickStartChecklist: {
-  step: number;
-  title: string;
-  detail: string;
-  section: Section;
-}[] = [
-  {
-    step: 1,
-    title: "Подключите AI-агента через MCP",
-    detail: "Claude, Codex или Gemini получат доступ к вашим открытым темам.",
-    section: "links",
-  },
-  {
-    step: 2,
-    title: "Соберите память, почту и календарь",
-    detail: "Импортируйте чаты, заметки, Gmail и расписание встреч с этого Mac.",
-    section: "memory",
-  },
-  {
-    step: 3,
-    title: "Проверьте копии и автосбор",
-    detail: "Включите синхронизацию в облаке, GitHub/VPS и фоновый автосбор.",
-    section: "protection",
-  },
-];
-
-const heroPills = [
-  [
-    <>
-      <BrandIcon id="claude" size={13} />
-      <BrandIcon id="codex" size={13} />
-      <BrandIcon id="gemini" size={13} />
-    </>,
-    "AI-агенты + MCP",
-  ],
-  [
-    <>
-      <Mail size={13} />
-      <Calendar size={13} />
-    </>,
-    "Почта и Календарь",
-  ],
-  [<KeyRound size={13} />, "Пароли + Touch ID"],
-  [<Sparkles size={13} />, "Автосбор памяти"],
-] as const;
 
 const clamp = (value: number, low: number, high: number) =>
   Math.max(low, Math.min(value, high));
@@ -383,6 +307,124 @@ export function Guide({
   close: () => void;
   navigate: (view: Section, showTopics?: boolean) => void;
 }) {
+  const { tr } = useI18n();
+  const steps: Step[] = [
+    {
+      title: tr(`Добро пожаловать в ${APP_NAME}!`, `Welcome to ${APP_NAME}!`),
+      text: tr(
+        "Ваша единая память для AI-агентов, заметок, почты, календаря и паролей. Вот с чего лучше начать:",
+        "Your unified memory for AI agents, notes, mail, calendar, and passwords. Here's the best place to start:",
+      ),
+      view: "memory",
+    },
+    {
+      title: tr(
+        "Подключите AI-агентов (MCP) и источники",
+        "Connect AI agents (MCP) and sources",
+      ),
+      text: tr(
+        "Подключите Claude, Codex, Gemini или Cursor к общей памяти по MCP. Здесь же можно связать Gmail, Календарь, GitHub, Granola и Заметки Apple.",
+        "Connect Claude, Codex, Gemini, or Cursor to shared memory via MCP. You can also link Gmail, Calendar, GitHub, Granola, and Apple Notes here.",
+      ),
+      view: "links",
+      target: "discovered-tools",
+    },
+    {
+      title: tr("Организуйте память по темам", "Organize memory by topics"),
+      text: tr(
+        "Разделяйте проекты, работу и личное. Приватные темы с замочком скрыты от AI-агентов автоматически, а пароли защищены Touch ID.",
+        "Separate projects, work, and personal notes. Private topics with a lock are automatically hidden from AI agents, and passwords are protected with Touch ID.",
+      ),
+      view: "links",
+      target: "add-topic",
+    },
+    {
+      title: tr(
+        "Спрашивайте память и включайте автосбор",
+        "Ask your memory and enable auto-harvest",
+      ),
+      text: tr(
+        `Задавайте вопросы по заметкам, письмам и встречам, диктуйте голосом или запустите сбор памяти с Mac — ${APP_NAME} сам разложит важное по темам.`,
+        `Ask questions across notes, emails, and meetings, dictate by voice, or harvest memory from your Mac — ${APP_NAME} organizes what matters into topics.`,
+      ),
+      view: "memory",
+      target: "memory-composer",
+    },
+    {
+      title: tr(
+        "Настройте облако и личные копии",
+        "Set up cloud sync and personal backups",
+      ),
+      text: tr(
+        "Сохраняйте зашифрованную копию в Bandito Cloud и при желании дублируйте заметки в свой приватный GitHub или на собственный VPS.",
+        "Keep an encrypted backup in Bandito Cloud and optionally mirror your notes to a private GitHub repo or your own VPS.",
+      ),
+      view: "protection",
+      target: "cloud-sync-card",
+    },
+  ];
+
+  const quickStartChecklist: {
+    step: number;
+    title: string;
+    detail: string;
+    section: Section;
+  }[] = [
+    {
+      step: 1,
+      title: tr("Подключите AI-агента через MCP", "Connect an AI agent via MCP"),
+      detail: tr(
+        "Claude, Codex или Gemini получат доступ к вашим открытым темам.",
+        "Claude, Codex, or Gemini will get access to your open topics.",
+      ),
+      section: "links",
+    },
+    {
+      step: 2,
+      title: tr(
+        "Соберите память, почту и календарь",
+        "Gather memory, mail, and calendar",
+      ),
+      detail: tr(
+        "Импортируйте чаты, заметки, Gmail и расписание встреч с этого Mac.",
+        "Import chats, notes, Gmail, and your meeting schedule from this Mac.",
+      ),
+      section: "memory",
+    },
+    {
+      step: 3,
+      title: tr(
+        "Проверьте копии и автосбор",
+        "Check backups and auto-harvest",
+      ),
+      detail: tr(
+        "Включите синхронизацию в облаке, GitHub/VPS и фоновый автосбор.",
+        "Enable cloud sync, GitHub/VPS backups, and background auto-harvest.",
+      ),
+      section: "protection",
+    },
+  ];
+
+  const heroPills = [
+    [
+      <>
+        <BrandIcon id="claude" size={13} />
+        <BrandIcon id="codex" size={13} />
+        <BrandIcon id="gemini" size={13} />
+      </>,
+      tr("AI-агенты + MCP", "AI agents + MCP"),
+    ],
+    [
+      <>
+        <Mail size={13} />
+        <Calendar size={13} />
+      </>,
+      tr("Почта и Календарь", "Mail & Calendar"),
+    ],
+    [<KeyRound size={13} />, tr("Пароли + Touch ID", "Passwords + Touch ID")],
+    [<Sparkles size={13} />, tr("Автосбор памяти", "Auto-harvest")],
+  ] as const;
+
   const [index, setIndex] = useState(0);
   const step = steps[index];
   const dialog = useRef<HTMLDialogElement>(null);
@@ -418,6 +460,7 @@ export function Guide({
     navigate("memory");
     close();
   }
+  const checklistHeading = tr("С чего начать", "Where to start");
   return (
     <dialog
       ref={dialog}
@@ -478,8 +521,8 @@ export function Guide({
           <div className="tour-hero">
             <img src={relief} alt="" />
             <div className="tour-pills">
-              {heroPills.map(([icon, label]) => (
-                <span className="tour-pill" key={label}>
+              {heroPills.map(([icon, label], pillIndex) => (
+                <span className="tour-pill" key={pillIndex}>
                   <i aria-hidden="true">{icon}</i>
                   {label}
                 </span>
@@ -491,15 +534,18 @@ export function Guide({
           <div className="tour-meta">
             <div
               className="tour-progress"
-              aria-label={`Шаг ${index + 1} из ${steps.length}`}
+              aria-label={tr(
+                `Шаг ${index + 1} из ${steps.length}`,
+                `Step ${index + 1} of ${steps.length}`,
+              )}
             >
               <span>
                 {index + 1}/{steps.length}
               </span>
               <div className="tour-dots" aria-hidden="true">
-                {steps.map((s, i) => (
+                {steps.map((_, i) => (
                   <i
-                    key={s.title}
+                    key={i}
                     className={
                       i === index ? "current" : i < index ? "past" : ""
                     }
@@ -508,7 +554,7 @@ export function Guide({
               </div>
             </div>
             <button className="tour-skip" onClick={finish}>
-              Пропустить
+              {tr("Пропустить", "Skip")}
             </button>
           </div>
           <div className="tour-copy" key={index}>
@@ -517,8 +563,8 @@ export function Guide({
             </h2>
             <p id="tour-description">{step.text}</p>
             {welcome && (
-              <div className="tour-checklist" aria-label="С чего начать">
-                <span className="tour-checklist-label">С чего начать</span>
+              <div className="tour-checklist" aria-label={checklistHeading}>
+                <span className="tour-checklist-label">{checklistHeading}</span>
                 <ol>
                   {quickStartChecklist.map((item) => (
                     <li key={item.step}>
@@ -538,7 +584,7 @@ export function Guide({
           <div className="tour-actions">
             {!welcome && (
               <button className="tour-back" onClick={() => go(index - 1)}>
-                <ArrowLeft size={15} /> Назад
+                <ArrowLeft size={15} /> {tr("Назад", "Back")}
               </button>
             )}
             <button
@@ -547,10 +593,10 @@ export function Guide({
               onClick={() => (last ? finish() : go(index + 1))}
             >
               {welcome
-                ? "Показать, как всё устроено"
+                ? tr("Показать, как всё устроено", "Show me around")
                 : last
-                  ? "Начать работу"
-                  : "Дальше"}
+                  ? tr("Начать работу", "Get started")
+                  : tr("Дальше", "Next")}
               {last ? <Check size={16} /> : <ArrowRight size={16} />}
             </button>
           </div>
