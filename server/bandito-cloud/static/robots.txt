@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+
+# AI Agent & LLM Documentation
+# https://bandito.dev/llms.txt
+# https://bandito.dev/llms-full.txt

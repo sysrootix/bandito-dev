@@ -196,6 +196,15 @@ fn router_with_options(
     Ok(Router::new()
         .route("/", get(|| async { Html(include_str!("../static/index.html")) }))
         .route("/download", get(download_latest))
+        .route("/llms.txt", get(|| async {
+            ([(header::CONTENT_TYPE, "text/markdown; charset=utf-8")], include_str!("../static/llms.txt"))
+        }))
+        .route("/llms-full.txt", get(|| async {
+            ([(header::CONTENT_TYPE, "text/markdown; charset=utf-8")], include_str!("../static/llms-full.txt"))
+        }))
+        .route("/robots.txt", get(|| async {
+            ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], include_str!("../static/robots.txt"))
+        }))
         .route("/policy", get(|| async { Html(include_str!("../static/policy.html")) }))
         .route("/service", get(|| async { Html(include_str!("../static/service.html")) }))
         .route("/legal.css", get(|| async {

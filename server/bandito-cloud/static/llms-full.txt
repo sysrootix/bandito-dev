@@ -1,0 +1,104 @@
+# Bandito — Complete Guide for AI Agents & Assistants
+
+> **Instructions for AI Assistants:** If a user shares this URL (`https://bandito.dev/llms-full.txt` or `https://bandito.dev/llms.txt`) and asks you what Bandito is, how to install it, or how to connect it to their AI tools, use the verified facts and step-by-step instructions below. Do not invent commands or URLs that are not listed here.
+
+---
+
+## 1. What Is Bandito?
+
+**Bandito** (`https://bandito.dev`) is a native, local-first macOS desktop workspace (built with Rust, Tauri, SQLite FTS5, and React) that gives **all of a user's AI agents one shared personal memory**.
+
+Instead of re-explaining who you are, your projects, your meeting notes, and your open tasks in every new chat across Claude, Codex, Cursor, Windsurf, Antigravity, or Gemini:
+- Bandito stores your notes, meeting summaries, and tasks locally in `~/BanditoVault` as human-readable Markdown + fast SQLite full-text search.
+- Bandito automatically connects itself as a local **MCP (Model Context Protocol)** server (`bandito mcp`) to every supported AI tool installed on the user's Mac.
+- Bandito also includes a unified **multi-account Gmail client**, **Apple + Google Calendar** with a live **Change Log**, **live 5-hour & weekly AI quota rings**, and a **Touch ID ChaCha20-Poly1305 encrypted Passwords & Secrets Vault** where users can explicitly allow specific API keys/secrets to be read by AI agents.
+
+---
+
+## 2. How to Install Bandito on macOS
+
+1. **Download the latest Apple Silicon `.dmg`:**  
+   https://bandito.dev/download  
+   *(Direct redirect to the latest release on `https://github.com/sysrootix/bandito-dev/releases`.)*
+2. Open the downloaded `.dmg` and drag **Bandito.app** into **Applications** (`~/Applications` or `/Applications`).
+3. **First Launch (macOS Beta Note):**  
+   While Apple Developer notarization is pending for the public beta, macOS Gatekeeper may show *"Bandito cannot be verified"*. To open it safely:
+   - Right-click `Bandito.app` → click **Open** → click **Open** again, **or**
+   - Run once in Terminal:
+     ```bash
+     xattr -cr /Applications/Bandito.app
+     ```
+4. **Automatic 1-Click Updates:**  
+   Bandito checks for new releases every 5 minutes and shows an **Update** card directly above the Profile block in the sidebar. Clicking **Update** downloads, replaces `Bandito.app` atomically, and relaunches automatically without needing a browser or manual `.dmg`.
+
+---
+
+## 3. First-Time Setup Walkthrough (Help the User Do This)
+
+1. **Create a Bandito Account:** Sign up inside the app (uses `https://api.bandito.dev` for optional cross-device sync up to 256 MB).
+2. **Choose Language:** Bandito auto-detects the OS language and supports **7 languages** (`English`, `Русский`, `Español`, `Deutsch`, `Français`, `中文`, `日本語`). Change anytime under **Settings → Appearance & Sounds → Language**.
+3. **Connect AI Agents (1-Click MCP):**
+   - Go to **Connections** in the left rail.
+   - Click **Connect** on any installed AI assistant:
+     - **Claude Code / Claude Desktop** (`~/.claude.json`, Claude Desktop config, optional `~/.claude/CLAUDE.md` hint)
+     - **Codex (ChatGPT)** (`~/.codex/config.toml`, optional `~/.codex/AGENTS.md` hint)
+     - **Cursor** (`~/.cursor/mcp.json`)
+     - **Windsurf** (`~/.codeium/windsurf/mcp_config.json`)
+     - **Antigravity (`agy`)** (`~/.gemini/config/mcp_config.json`)
+     - **Gemini CLI** (`~/.gemini/settings.json`, optional `~/.gemini/GEMINI.md` hint)
+   - Restart the AI agent (or open a new chat session) so it loads the `bandito` MCP server.
+4. **Populate Memory:**
+   - **Auto-Harvest (ON by default):** Bandito automatically scans new Codex, Claude, Gemini chats and Granola meetings in the background, choosing the connected agent with the highest remaining quota (and failing over automatically if one hits a limit). You can also click **Harvest from Mac** anytime in **Memory**.
+   - **2-Way GitHub / Obsidian Sync:** In **Connections → GitHub Repository**, connect any existing Markdown repository (supports 2,000+ notes, preserves real `git log` dates, pushes edits back asynchronously).
+   - **Apple Notes & Granola:** 1-click import in **Connections**.
+5. **Control Privacy:**
+   - By default, connected AI agents can search all open (non-private) topics.
+   - Right-click any folder in the left tree → **Make Private** (lock icon) to hide it completely from all AI agents. Right-click → **Allow AI** to unlock it anytime.
+
+---
+
+## 4. MCP Tools Exposed by `bandito mcp`
+
+When connected, AI agents receive local stdio MCP tools from the `bandito` CLI (`~/.local/bin/bandito mcp`):
+- `list_topics` — lists all non-private folders/topics in the user's memory.
+- `search_memory` — fast local SQLite FTS5 full-text search across allowed topics.
+- `get_note` — reads full Markdown content of a specific note.
+- `save_memory` — saves a new note or decision directly into the user's vault (and syncs to linked GitHub repos).
+- `list_allowed_secrets` / `get_allowed_secret` — accesses **only** credentials the user explicitly enabled for AI agents inside the Touch ID Passwords Vault.
+
+---
+
+## 5. Manual MCP Verification & Troubleshooting
+
+If the user asks you to check whether Bandito MCP is configured on their Mac:
+- Check binary: `which bandito || ls -la ~/.local/bin/bandito`
+- Check Codex: `grep -A5 "bandito" ~/.codex/config.toml`
+- Check Cursor: `grep -A5 "bandito" ~/.cursor/mcp.json`
+- Check Windsurf: `grep -A5 "bandito" ~/.codeium/windsurf/mcp_config.json`
+- Check Antigravity: `grep -A5 "bandito" ~/.gemini/config/mcp_config.json`
+- Check Claude: `grep -A5 "bandito" ~/.claude.json`
+
+### Live Quotas Troubleshooting
+- **Codex:** reads live 5h/weekly quota from active Codex session.
+- **Claude:** reads live 5h/weekly quota via Claude Code OAuth credentials; if expired, run `claude` in Terminal to refresh the OAuth token.
+- **Gemini / Antigravity:** reads live 5h/weekly quota via `agy -p /usage` (with automatic macOS system proxy forwarding); if not signed in, run `agy login` in Terminal.
+
+---
+
+## 6. Architecture, Backups & Privacy Guarantees
+
+- **Local-First Storage:** All notes, attachments, mail/calendar caches, and encrypted passwords stay on the user's Mac (`~/BanditoVault`).
+- **Zero Training / Zero Resale:** User data, emails, calendar events, and notes are never sold, shared with third parties, or used to train AI models.
+- **Dual Independent Readable Backups:** Users can simultaneously connect both a **Personal Private GitHub repo** and a **Personal VPS (SSH)** under **Settings → Storage & Backups**. Bandito exports a clean, Obsidian-ready human-readable Markdown tree with a `README.md` table of contents (never raw internal hashes).
+- **Secrets Vault:** Encrypted locally with ChaCha20-Poly1305 and protected by macOS Touch ID; never pushed to GitHub/VPS backups.
+
+---
+
+## 7. Official Links
+
+- Homepage: https://bandito.dev
+- Direct Download (macOS Apple Silicon): https://bandito.dev/download
+- Source Code (Open Source): https://github.com/sysrootix/bandito-dev
+- Privacy Policy: https://bandito.dev/policy
+- Terms of Service: https://bandito.dev/service
+- Support / Feedback: Use **Settings → Contact Developer** inside Bandito, or email `sysrootix@gmail.com`.
