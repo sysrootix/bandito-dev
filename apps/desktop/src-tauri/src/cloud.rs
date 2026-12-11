@@ -1,5 +1,5 @@
 #[path = "cloud_storage.rs"]
-mod storage;
+pub(super) mod storage;
 
 use super::{with_services, Result, Shared};
 use bandito_cloud::{
@@ -18,10 +18,11 @@ use std::{
 use tauri::State;
 
 const DEFAULT_SERVER: &str = "https://bandito.sysrootix.com";
+pub(super) const CALENDARS: &str = ".kora/calendars.json";
 const SESSION: &str = ".kora/cloud-session.json";
 const SESSION_ERROR: &str = "Не удалось открыть данные входа в облако.";
 const CONFLICT: &str = "Копии памяти различаются. Изменения на этом устройстве и в облаке сохранены. Проверьте обе копии перед синхронизацией.";
-const GIT_ERROR: &str = "Не удалось исключить данные входа из резервной копии Git.";
+const GIT_ERROR: &str = "Не удалось исключить локальные данные доступа из резервной копии Git.";
 const READ_ERROR: &str = "Не удалось прочитать локальную память.";
 const INVALID_COPY: &str = "Не удалось прочитать копию памяти в облаке.";
 
@@ -183,7 +184,7 @@ impl Access {
     }
 }
 
-fn check_git(root: &Path, confirm_ignored: bool) -> Result<()> {
+fn check_git(root: &Path, preparing: bool) -> Result<()> {
     // A vault may itself be inside a larger Git working tree.
     if !root.ancestors().any(|p| p.join(".git").exists()) {
         return Ok(());
@@ -200,15 +201,22 @@ fn check_git(root: &Path, confirm_ignored: bool) -> Result<()> {
         "--cached",
         "--",
         SESSION,
+        CALENDARS,
         ".kora/index.db-cloud-*",
     ])?;
     if !tracked.status.success() || !tracked.stdout.is_empty() {
         return Err(GIT_ERROR.into());
     }
-    if !confirm_ignored {
-        return Ok(());
-    }
-    for path in [SESSION, ".kora/index.db-cloud-lock"] {
+    for (path, owner) in [
+        (SESSION, SESSION),
+        (CALENDARS, CALENDARS),
+        (".kora/index.db-cloud-lock", SESSION),
+    ] {
+        // Older vaults may contain a cloud session but no calendar subscriptions.
+        let owner_path = storage::safe_path(root, Path::new(owner)).map_err(|_| GIT_ERROR)?;
+        if !preparing && !owner_path.try_exists().map_err(|_| GIT_ERROR)? {
+            continue;
+        }
         if !git(&["check-ignore", "--quiet", "--no-index", "--", path])?
             .status
             .success()
@@ -219,12 +227,11 @@ fn check_git(root: &Path, confirm_ignored: bool) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn verify_session_ignored(root: &Path) -> Result<()> {
-    let path = storage::safe_path(root, Path::new(SESSION)).map_err(|_| GIT_ERROR)?;
-    check_git(root, path.try_exists().map_err(|_| GIT_ERROR)?)
+pub(super) fn verify_local_files_ignored(root: &Path) -> Result<()> {
+    check_git(root, false)
 }
 
-fn prepare_ignore(root: &Path) -> Result<()> {
+pub(super) fn prepare_ignore(root: &Path) -> Result<()> {
     // Keep the local rule beside the session so replacing the vault's root
     // .gitignore (for example during a CLI pull) cannot expose the bearer token.
     let ignore = storage::safe_path(root, Path::new(".kora/.gitignore")).map_err(|_| GIT_ERROR)?;
@@ -238,7 +245,11 @@ fn prepare_ignore(root: &Path) -> Result<()> {
     } else {
         "/.gitignore\n".to_owned()
     };
-    for rule in ["/cloud-session.json", "/index.db-cloud-*"] {
+    for rule in [
+        "/cloud-session.json",
+        "/calendars.json",
+        "/index.db-cloud-*",
+    ] {
         if !contents.lines().any(|line| line == rule) {
             additions.push_str(rule);
             additions.push('\n');
@@ -667,6 +678,33 @@ mod tests {
     }
 
     #[test]
+    fn git_checks_support_legacy_sessions_and_keep_ics_links_local() {
+        let (_dir, _, access) = vault();
+        let git = |args: &[&str]| {
+            Command::new("git")
+                .current_dir(&access.root)
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        assert!(git(&["init", "--quiet"]).status.success());
+        fs::write(
+            access.root.join(".kora/.gitignore"),
+            "/cloud-session.json\n/index.db-cloud-*\n",
+        )
+        .unwrap();
+        fs::write(access.root.join(SESSION), "{}").unwrap();
+        verify_local_files_ignored(&access.root).unwrap();
+        prepare_ignore(&access.root).unwrap();
+        fs::write(access.root.join(CALENDARS), "[]").unwrap();
+        assert!(git(&["check-ignore", "--quiet", "--", CALENDARS])
+            .status
+            .success());
+        assert!(git(&["add", "--force", "--", CALENDARS]).status.success());
+        assert!(verify_local_files_ignored(&access.root).is_err());
+    }
+
+    #[test]
     fn session_stays_ignored_and_existing_staged_session_blocks_overwrite() {
         let (_dir, _, access) = vault();
         let git = |args: &[&str]| {
@@ -698,8 +736,8 @@ mod tests {
         assert!(git(&["ls-files", "--", SESSION]).stdout.is_empty());
         assert!(git(&["add", "--force", "--", SESSION]).status.success());
         assert!(access.save(&session).is_err());
-        assert!(verify_session_ignored(&access.root).is_err());
+        assert!(verify_local_files_ignored(&access.root).is_err());
         access.clear().unwrap();
-        assert!(verify_session_ignored(&access.root).is_err());
+        assert!(verify_local_files_ignored(&access.root).is_err());
     }
 }
