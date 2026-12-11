@@ -255,12 +255,13 @@
   min-height: 44px;
   margin: 23px 0 0;
   border-radius: 10px;
-  background: var(--accent);
-  color: #23190f;
-  font-weight: 650;
+  background: #e07a1d;
+  color: #ffffff;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.16);
+  font-weight: 620;
 }
 .auth-submit:hover:not(:disabled) {
-  background: #f49a43;
+  background: #eb8728;
 }
 .auth-spinner {
   animation: auth-spin 0.8s linear infinite;

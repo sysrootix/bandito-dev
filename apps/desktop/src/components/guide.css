@@ -221,14 +221,15 @@
   justify-content: center;
   padding: 8px 13px;
   border-radius: 9px;
-  color: #23170c;
-  background: #eda25a;
+  color: #ffffff;
+  background: #e07a1d;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.16);
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 620;
 }
 
 .tour-next:hover {
-  background: #f7b474;
+  background: #eb8728;
 }
 
 .tour-welcome .tour-next {
