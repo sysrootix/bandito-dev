@@ -24,4 +24,15 @@ CREATE TABLE IF NOT EXISTS vault_snapshots (
     updated_by_device TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS feedback (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_email TEXT,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    app_version TEXT NOT NULL,
+    os_info TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS feedback_created ON feedback(created_at);
 COMMIT;

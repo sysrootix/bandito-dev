@@ -13,13 +13,8 @@ import {
   UserRound,
 } from "lucide-react";
 import { APP_NAME, APP_VERSION } from "../config/brand";
-import { backend } from "../lib/backend";
 import { sections, type SettingsTab } from "../lib/navigation";
-import {
-  buildFeedbackIssueUrl,
-  openChangelogModal,
-  useUpdater,
-} from "../lib/updater";
+import { openChangelogModal, useUpdater } from "../lib/updater";
 import {
   getTypingEnabled,
   getTypingStyle,
@@ -31,6 +26,7 @@ import {
 } from "../lib/sound";
 import { SoundPackSelector } from "./AuthScreen";
 import { BrandIcon } from "./BrandIcons";
+import { FeedbackModal } from "./FeedbackModal";
 import { Toggle } from "./shared";
 import "./settings-view.css";
 
@@ -133,21 +129,17 @@ export function SettingsView({
   const active = tabs.find((item) => item.id === tab)!;
   const updater = useUpdater(APP_VERSION);
   const [manualCheckDone, setManualCheckDone] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
 
   async function handleCheckUpdates() {
+    if (updater.release) {
+      openChangelogModal();
+      return;
+    }
     setManualCheckDone(false);
     const found = await updater.checkNow();
     setManualCheckDone(true);
     if (found) openChangelogModal();
-  }
-
-  async function handleOpenFeedback() {
-    const url = buildFeedbackIssueUrl(APP_VERSION);
-    try {
-      await backend.openExternalUrl(url);
-    } catch {
-      window.open(url, "_blank", "noopener,noreferrer");
-    }
   }
   useEffect(() => {
     try {
@@ -178,34 +170,39 @@ export function SettingsView({
               <span className="settings-version">
                 {APP_NAME} · v{APP_VERSION}
               </span>
-              {updater.release ? (
-                <button
-                  type="button"
-                  className="settings-update-pill"
-                  onClick={openChangelogModal}
-                >
-                  v{updater.release.version}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="settings-footer-action"
-                  disabled={updater.status === "checking"}
-                  onClick={() => void handleCheckUpdates()}
-                >
-                  <RefreshCw
-                    size={12}
-                    className={
-                      updater.status === "checking" ? "settings-spin" : ""
-                    }
-                  />
-                  <span>
-                    {updater.status === "checking"
+            </div>
+            <div className="settings-footer-actions">
+              <button
+                type="button"
+                className={
+                  "settings-footer-action" +
+                  (updater.release ? " settings-footer-update-ready" : "")
+                }
+                disabled={updater.status === "checking"}
+                onClick={() => void handleCheckUpdates()}
+              >
+                <RefreshCw
+                  size={13}
+                  className={
+                    updater.status === "checking" ? "settings-spin" : ""
+                  }
+                />
+                <span>
+                  {updater.release
+                    ? `Доступно v${updater.release.version}`
+                    : updater.status === "checking"
                       ? "Проверяем…"
                       : "Проверить обновления"}
-                  </span>
-                </button>
-              )}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="settings-footer-action"
+                onClick={() => setFeedbackOpen(true)}
+              >
+                <MessageSquarePlus size={13} />
+                <span>Написать разработчику</span>
+              </button>
             </div>
             {manualCheckDone && updater.status === "up-to-date" && (
               <p className="settings-update-note ok" role="status">
@@ -217,14 +214,6 @@ export function SettingsView({
                 {updater.error || "Не удалось проверить обновления"}
               </p>
             )}
-            <button
-              type="button"
-              className="settings-footer-action settings-feedback-btn"
-              onClick={() => void handleOpenFeedback()}
-            >
-              <MessageSquarePlus size={13} />
-              <span>Сообщить о проблеме / Идея</span>
-            </button>
           </div>
         </nav>
         <section
@@ -314,6 +303,9 @@ export function SettingsView({
           )}
         </section>
       </div>
+      {feedbackOpen && (
+        <FeedbackModal onClose={() => setFeedbackOpen(false)} />
+      )}
     </div>
   );
 }

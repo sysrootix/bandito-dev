@@ -1,5 +1,6 @@
 mod auth;
 mod db;
+mod feedback;
 pub mod model;
 pub mod oauth;
 mod sync;
@@ -119,6 +120,7 @@ fn router_with_google(data_dir: &Path, google: Option<oauth::GoogleOAuth>) -> Re
         .route("/oauth/google/config", get(oauth::routes::config))
         .route("/oauth/google/exchange", post(oauth::routes::exchange))
         .route("/oauth/google/refresh", post(oauth::routes::refresh))
+        .route("/feedback", post(feedback::submit))
         .route("/sync/pull", get(sync::pull))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .route(

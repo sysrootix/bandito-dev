@@ -20,13 +20,18 @@ use bandito_core::model::{
 use bandito_core::{NoteEdit, Vault};
 use bandito_secrets::{SecretMeta, SecretVault};
 use bandito_sync::{github_slug, BackupTarget, SyncEngine};
+use serde::{Deserialize, Serialize};
 use std::{
     path::Path,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 use tauri::State;
 
 const DEFAULT_VAULT_DIR: &str = "BanditoVault";
+const DEFAULT_CLOUD_SERVER: &str = "https://api.bandito.dev";
+const GITHUB_RELEASES_URL: &str =
+    "https://api.github.com/repos/sysrootix/bandito-dev/releases?per_page=5";
 
 type Result<T> = std::result::Result<T, String>;
 struct Services {
@@ -483,6 +488,163 @@ async fn set_secret(
     .await
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct UpdateReleaseAsset {
+    name: String,
+    browser_download_url: String,
+    #[serde(default)]
+    size: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct UpdateReleaseInfo {
+    tag_name: String,
+    name: Option<String>,
+    body: Option<String>,
+    html_url: String,
+    published_at: Option<String>,
+    assets: Vec<UpdateReleaseAsset>,
+}
+
+#[derive(Deserialize)]
+struct GitHubReleaseItem {
+    tag_name: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    body: Option<String>,
+    html_url: String,
+    #[serde(default)]
+    published_at: Option<String>,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    assets: Vec<UpdateReleaseAsset>,
+}
+
+#[tauri::command]
+async fn check_for_updates() -> Result<Option<UpdateReleaseInfo>> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .user_agent("Bandito")
+        .build()
+        .map_err(|_| "Не удалось инициализировать проверку обновлений.".to_owned())?;
+
+    let response = client
+        .get(GITHUB_RELEASES_URL)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|_| "Не удалось проверить обновления. Проверьте подключение к сети.".to_owned())?;
+
+    if !response.status().is_success() {
+        return Err(format!(
+            "Не удалось проверить обновления (код {}).",
+            response.status().as_u16()
+        ));
+    }
+
+    let releases: Vec<GitHubReleaseItem> = response
+        .json()
+        .await
+        .map_err(|_| "Не удалось разобрать ответ сервера обновлений.".to_owned())?;
+
+    let latest = releases
+        .into_iter()
+        .find(|item| !item.draft)
+        .map(|item| UpdateReleaseInfo {
+            tag_name: item.tag_name,
+            name: item.name,
+            body: item.body,
+            html_url: item.html_url,
+            published_at: item.published_at,
+            assets: item.assets,
+        });
+
+    Ok(latest)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct FeedbackSubmitResult {
+    ok: bool,
+    id: String,
+}
+
+#[derive(Serialize)]
+struct FeedbackPayload {
+    kind: String,
+    title: String,
+    body: String,
+    app_version: String,
+    os_info: String,
+}
+
+#[tauri::command]
+async fn submit_feedback(
+    state: State<'_, Shared>,
+    kind: String,
+    title: String,
+    body: String,
+    app_version: String,
+) -> Result<FeedbackSubmitResult> {
+    let kind = kind.trim().to_ascii_lowercase();
+    if kind != "bug" && kind != "idea" {
+        return Err("Выберите тип обращения: ошибка или идея.".into());
+    }
+    let title = title.trim().to_owned();
+    if title.is_empty() {
+        return Err("Укажите короткий заголовок.".into());
+    }
+    let body = body.trim().to_owned();
+    if body.is_empty() {
+        return Err("Опишите подробнее проблему или идею.".into());
+    }
+
+    let root = with_services(state, |s| Ok(s.vault.root().to_owned())).await?;
+    let session = tauri::async_runtime::spawn_blocking(move || cloud::google_session(&root))
+        .await
+        .ok()
+        .and_then(|res| res.ok())
+        .flatten();
+
+    let (server_url, token) = match session {
+        Some((url, tok)) => (url, Some(tok)),
+        None => (DEFAULT_CLOUD_SERVER.to_owned(), None),
+    };
+
+    let endpoint = format!("{}/api/v1/feedback", server_url.trim_end_matches('/'));
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .user_agent("Bandito")
+        .build()
+        .map_err(|_| "Не удалось подготовить отправку сообщения.".to_owned())?;
+
+    let mut request = client.post(&endpoint).json(&FeedbackPayload {
+        kind,
+        title,
+        body,
+        app_version: app_version.trim().to_owned(),
+        os_info: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+    });
+    if let Some(tok) = token {
+        request = request.bearer_auth(tok);
+    }
+
+    let response = request
+        .send()
+        .await
+        .map_err(|_| "Не удалось отправить сообщение. Проверьте подключение к сети.".to_owned())?;
+
+    if !response.status().is_success() {
+        return Err("Сервер не принял сообщение. Попробуйте ещё раз чуть позже.".into());
+    }
+
+    response
+        .json::<FeedbackSubmitResult>()
+        .await
+        .map_err(|_| "Не удалось подтвердить отправку сообщения.".into())
+}
+
 pub fn run() {
     let selected = bandito_core::vault_path_from_env()
         .unwrap_or_else(|| Path::new("~").join(DEFAULT_VAULT_DIR));
@@ -584,7 +746,9 @@ pub fn run() {
             passwords::pick_and_import_passwords,
             passwords::open_apple_passwords_app,
             list_secrets,
-            set_secret
+            set_secret,
+            check_for_updates,
+            submit_feedback
         ])
         .build(tauri::generate_context!())
         .expect("Не удалось запустить приложение")

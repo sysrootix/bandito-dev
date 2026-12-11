@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 export const RELEASES_API_URL =
-  "https://api.github.com/repos/sysrootix/bandito-dev/releases/latest";
+  "https://api.github.com/repos/sysrootix/bandito-dev/releases?per_page=5";
 export const ISSUES_NEW_URL =
   "https://github.com/sysrootix/bandito-dev/issues/new";
 export const POLL_INTERVAL_MS = 300_000;
@@ -155,9 +155,18 @@ export function parseRelease(
   payload: unknown,
   currentVersion: string,
 ): UpdateRelease | null {
-  if (!payload || typeof payload !== "object") return null;
-  const data = payload as Partial<GitHubReleaseResponse>;
-  if (data.draft || data.prerelease) return null;
+  let candidate: unknown = payload;
+  if (Array.isArray(payload)) {
+    candidate = payload.find(
+      (item) =>
+        item &&
+        typeof item === "object" &&
+        !(item as Partial<GitHubReleaseResponse>).draft,
+    );
+  }
+  if (!candidate || typeof candidate !== "object") return null;
+  const data = candidate as Partial<GitHubReleaseResponse>;
+  if (data.draft) return null;
   if (typeof data.tag_name !== "string" || typeof data.html_url !== "string") {
     return null;
   }
@@ -250,10 +259,32 @@ export function dismissUpdate(version: string) {
   setState({ dismissedVersion: version });
 }
 
+function friendlyUpdateError(cause: unknown): string {
+  const raw =
+    typeof cause === "string"
+      ? cause
+      : cause instanceof Error
+        ? cause.message
+        : "";
+  const trimmed = raw.trim();
+  if (
+    !trimmed ||
+    /load failed|failed to fetch|networkerror|abort/i.test(trimmed)
+  ) {
+    return "Не удалось проверить обновления. Проверьте подключение к сети.";
+  }
+  return trimmed;
+}
+
+function isTauriDesktop(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
 export async function checkForUpdates(options?: {
   force?: boolean;
   currentVersion?: string;
   fetchImpl?: typeof fetch;
+  desktopCheckImpl?: () => Promise<GitHubReleaseResponse | null>;
 }): Promise<UpdateRelease | null> {
   if (inflight) return inflight;
   const force = options?.force ?? false;
@@ -276,15 +307,23 @@ export async function checkForUpdates(options?: {
 
   inflight = (async () => {
     try {
-      const response = await fetchFn(RELEASES_API_URL, {
-        headers: {
-          Accept: "application/vnd.github+json",
-        },
-      });
-      if (!response.ok) {
-        throw new Error(`GitHub API вернул ${response.status}`);
+      let payload: unknown;
+      if (options?.desktopCheckImpl) {
+        payload = await options.desktopCheckImpl();
+      } else if (!options?.fetchImpl && isTauriDesktop()) {
+        const { backend } = await import("./backend");
+        payload = await backend.checkForUpdates();
+      } else {
+        const response = await fetchFn(RELEASES_API_URL, {
+          headers: {
+            Accept: "application/vnd.github+json",
+          },
+        });
+        if (!response.ok) {
+          throw new Error(`Не удалось проверить обновления (код ${response.status}).`);
+        }
+        payload = (await response.json()) as unknown;
       }
-      const payload = (await response.json()) as unknown;
       const release = parseRelease(payload, currentVersion);
       setState({
         status: release ? "available" : "up-to-date",
@@ -294,10 +333,7 @@ export async function checkForUpdates(options?: {
       });
       return release;
     } catch (cause) {
-      const message =
-        cause instanceof Error
-          ? cause.message
-          : "Не удалось проверить обновления.";
+      const message = friendlyUpdateError(cause);
       setState({
         status: state.release ? "available" : "error",
         error: message,
