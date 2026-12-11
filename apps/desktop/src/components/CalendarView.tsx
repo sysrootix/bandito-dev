@@ -1,4 +1,11 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { listen } from "@tauri-apps/api/event";
 import type { CSSProperties, KeyboardEvent } from "react";
 import {
@@ -6,6 +13,7 @@ import {
   CalendarDays,
   CalendarRange,
   Check,
+  History,
   ListChecks,
   ChevronLeft,
   ChevronRight,
@@ -28,10 +36,22 @@ import {
   localDay,
 } from "../lib/calendarDate";
 import { daySummary, groupCalendarEvents } from "../lib/calendarAgenda";
+import {
+  cacheScopeReady,
+  calendarCacheVersion,
+  clearCalendarJournal,
+  getCalendarJournal,
+  initCalendarRequest,
+  markCalendarJournalRead,
+  readCalendarRange,
+  subscribeCalendarCache,
+  writeCalendarRange,
+  type CalendarChange,
+} from "../lib/calendarCache";
 import { backend, isDesktop } from "../lib/backend";
 import type { CalendarEventItem, Topic } from "../lib/model";
 import { calendarError } from "./CalendarPicker";
-import { IconButton } from "./shared";
+import { IconButton, Modal } from "./shared";
 import "./calendar.css";
 import "./task-row.css";
 
@@ -237,6 +257,105 @@ function countdown(minutes: number) {
     : formatDuration(minutes);
 }
 
+const changeKinds = {
+  added: { label: "Добавлено", color: "#a7daba", background: "#26392d" },
+  moved: { label: "Перенесено", color: "#accfe9", background: "#253442" },
+  updated: { label: "Изменено", color: "#d7c0e8", background: "#362c3e" },
+  removed: { label: "Удалено", color: "#efb5ad", background: "#412d30" },
+};
+
+function CalendarJournal({
+  entries,
+  close,
+}: {
+  entries: CalendarChange[];
+  close: () => void;
+}) {
+  return (
+    <Modal title="Журнал изменений" close={close}>
+      {entries.length ? (
+        <>
+          <button
+            type="button"
+            className="cal-button"
+            onClick={clearCalendarJournal}
+          >
+            <Trash2 size={14} /> Очистить журнал
+          </button>
+          <ol style={{ listStyle: "none", padding: 0 }}>
+            {entries.map((entry) => {
+              const kind = changeKinds[entry.type];
+              const time =
+                entry.type === "moved"
+                  ? [entry.oldTime, entry.newTime].filter(Boolean).join(" → ")
+                  : (entry.newTime ?? entry.oldTime);
+              const stamped = new Date(entry.timestamp);
+              return (
+                <li
+                  key={entry.id}
+                  style={{
+                    display: "grid",
+                    gap: 6,
+                    padding: "12px 0",
+                    borderTop: "1px solid var(--line)",
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: 8,
+                    }}
+                  >
+                    <span
+                      style={{
+                        color: kind.color,
+                        background: kind.background,
+                        borderRadius: 12,
+                        padding: "2px 8px",
+                        fontSize: 11,
+                      }}
+                    >
+                      {kind.label}
+                    </span>
+                    <small>
+                      <time dateTime={stamped.toISOString()}>
+                        {stamped.toLocaleString("ru-RU", {
+                          dateStyle: "short",
+                          timeStyle: "short",
+                        })}
+                      </time>
+                    </small>
+                  </div>
+                  <strong>{entry.title}</strong>
+                  {time && <span style={{ fontSize: 13 }}>{time}</span>}
+                  <small>{entry.calendarName}</small>
+                </li>
+              );
+            })}
+          </ol>
+        </>
+      ) : (
+        <p className="cal-placeholder">Изменений пока нет.</p>
+      )}
+    </Modal>
+  );
+}
+
+function changeSummary(changes: CalendarChange[]) {
+  const counts = { added: 0, moved: 0, updated: 0, removed: 0 };
+  for (const { type } of changes) counts[type]++;
+  const parts = [];
+  for (const type of Object.keys(counts) as CalendarChange["type"][]) {
+    if (!counts[type]) continue;
+    const count = type === "added" ? "+" + counts[type] : counts[type];
+    parts.push(count + " " + changeKinds[type].label.toLowerCase());
+  }
+  return parts.join(", ");
+}
+
 interface CalendarProps {
   topics: Topic[];
   reload: () => Promise<void>;
@@ -268,8 +387,23 @@ export function CalendarView({
   const [composing, setComposing] = useState(false);
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
-  const refreshEvents = useRef<(manual?: boolean) => void>(() => {});
+  const refreshEvents = useRef<() => void>(() => {});
   const [refreshing, setRefreshing] = useState(false);
+  const version = useSyncExternalStore(
+    subscribeCalendarCache,
+    calendarCacheVersion,
+  );
+  const journal = getCalendarJournal();
+  const [journalOpen, setJournalOpen] = useState(false);
+  const [dismissed, setDismissed] = useState("");
+  const latestChange = journal.entries[0]?.id;
+  const openJournal = () => {
+    markCalendarJournalRead();
+    setJournalOpen(true);
+  };
+  useEffect(() => {
+    if (journalOpen && journal.unread) markCalendarJournalRead();
+  }, [journalOpen, journal.unread]);
   const [retry, setRetry] = useState(0);
   const [sourceState, setSourceState] = useState<{
     key: string;
@@ -278,7 +412,6 @@ export function CalendarView({
   } | null>(null);
   const [result, setResult] = useState<{
     key: string;
-    items: CalendarEventItem[];
     error: string;
   } | null>(null);
   const dayGrid = useRef<HTMLDivElement>(null);
@@ -364,55 +497,48 @@ export function CalendarView({
     let active = true;
     let fetching = false;
     let requested = false;
-    let manualStart: number | undefined;
-    let spinnerTimer: number | undefined;
-    setRefreshing(false);
-    // Read one snapshot at a time and replay changes received while it was loading.
-    async function refresh(manual = false) {
-      if (manual) {
-        window.clearTimeout(spinnerTimer);
-        manualStart = performance.now();
-        setRefreshing(true);
-      }
+    // Coalesce focus, polling and provider notifications into one follow-up request.
+    async function refresh() {
       if (fetching) {
         requested = true;
         return;
       }
       fetching = true;
+      setRefreshing(true);
       do {
         requested = false;
         try {
+          await cacheScopeReady;
+          if (!active) return;
+          const accept = initCalendarRequest(startDate, endDate);
           const agenda = await backend.getCalendarAgenda({
             startDate,
             endDate,
           });
-          if (active)
+          if (active && accept()) {
+            writeCalendarRange(
+              startDate,
+              endDate,
+              agenda.events,
+              !agenda.warnings.length,
+            );
             setResult({
               key: agendaKey,
-              items: agenda.events,
               error: agenda.warnings.map(calendarError).join(" · "),
             });
+          }
         } catch (cause) {
           if (active)
-            setResult((previous) => ({
-              key: agendaKey,
-              items: previous?.key === agendaKey ? previous.items : [],
-              error: calendarError(cause),
-            }));
+            setResult({ key: agendaKey, error: calendarError(cause) });
         }
       } while (active && requested);
       fetching = false;
-      if (active && manualStart !== undefined) {
-        const remaining = Math.max(0, 450 - (performance.now() - manualStart));
-        spinnerTimer = window.setTimeout(() => setRefreshing(false), remaining);
-        manualStart = undefined;
-      }
+      if (active) setRefreshing(false);
     }
     refreshEvents.current = refresh;
     void refresh();
     return () => {
       active = false;
-      window.clearTimeout(spinnerTimer);
       refreshEvents.current = () => {};
     };
   }, [startDate, endDate, agendaKey]);
@@ -426,21 +552,20 @@ export function CalendarView({
     }
   }, [selected]);
 
-  const loaded = result?.key === agendaKey;
+  const items = useMemo(
+    () => readCalendarRange(startDate, endDate),
+    [version, startDate, endDate],
+  );
+  const loaded = items !== null || result?.key === agendaKey;
   const error = [
-    loaded && result.error,
+    result?.key === agendaKey && result.error,
     sourceState?.key === sourcesKey && sourceState.error,
   ]
     .filter(Boolean)
     .join(" · ");
   const byDate = useMemo(
-    () =>
-      groupCalendarEvents(
-        result?.key === agendaKey ? result.items : [],
-        startDate,
-        endDate,
-      ),
-    [result, agendaKey, startDate, endDate],
+    () => groupCalendarEvents(items ?? [], startDate, endDate),
+    [items, startDate, endDate],
   );
   const dayEvents = byDate.get(selected) ?? [];
   const detail = dayEvents.find((event) => event.id === eventId);
@@ -849,7 +974,28 @@ export function CalendarView({
         <h1>
           {monthName.format(day)} <span>{day.getFullYear()}</span>
         </h1>
-        <div className="cal-header-actions">
+        <div className="cal-header-actions" style={{ flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className="cal-button"
+            aria-haspopup="dialog"
+            onClick={openJournal}
+          >
+            <History size={15} /> Журнал
+            {journal.unread > 0 && (
+              <span
+                aria-label={`Новых изменений: ${journal.unread}`}
+                style={{
+                  borderRadius: 12,
+                  padding: "1px 6px",
+                  color: "#ffffff",
+                  background: "#eb8728",
+                }}
+              >
+                {journal.unread}
+              </span>
+            )}
+          </button>
           <button type="button" className="cal-button" onClick={configure}>
             <CalendarRange size={15} /> Календари
           </button>
@@ -903,7 +1049,7 @@ export function CalendarView({
           <IconButton
             label="Обновить календарь"
             disabled={refreshing}
-            onClick={() => refreshEvents.current(true)}
+            onClick={() => refreshEvents.current()}
           >
             <RefreshCw
               size={15}
@@ -912,6 +1058,43 @@ export function CalendarView({
           </IconButton>
         </div>
       </div>
+      {journalOpen && (
+        <CalendarJournal
+          entries={journal.entries}
+          close={() => setJournalOpen(false)}
+        />
+      )}
+      {!journalOpen && journal.unread > 0 && latestChange !== dismissed && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 10,
+            marginBottom: 14,
+            padding: "6px 10px",
+            borderRadius: 10,
+            border: "1px solid var(--cal-line)",
+            background: "#1d1d21",
+            fontSize: 13,
+          }}
+        >
+          <span role="status">
+            Обновлено: {changeSummary(journal.entries.slice(0, journal.unread))}
+          </span>
+          <button type="button" className="cal-link" onClick={openJournal}>
+            Открыть журнал <ChevronRight size={13} />
+          </button>
+          <span style={{ marginLeft: "auto" }}>
+            <IconButton
+              label="Скрыть уведомление об изменениях"
+              onClick={() => setDismissed(latestChange ?? "")}
+            >
+              <X size={14} />
+            </IconButton>
+          </span>
+        </div>
+      )}
       {error && (
         <p className="cal-error" role="alert">
           {error}{" "}

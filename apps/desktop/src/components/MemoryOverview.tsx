@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -18,7 +24,16 @@ import {
 import relief from "../assets/memory-relief.png";
 import { backend } from "../lib/backend";
 import { dateKey } from "../lib/calendarDate";
-import { type CalendarEventItem, type Topic } from "../lib/model";
+import {
+  cacheScopeReady,
+  calendarCacheVersion,
+  initCalendarRequest,
+  readCalendarRange,
+  subscribeCalendarCache,
+  writeCalendarRange,
+} from "../lib/calendarCache";
+import { groupCalendarEvents } from "../lib/calendarAgenda";
+import { type Topic } from "../lib/model";
 import { BrandIcon } from "./BrandIcons";
 import { IconButton } from "./shared";
 import { calendarError } from "./CalendarPicker";
@@ -96,7 +111,16 @@ export function MemoryOverview({
   const [day, setDay] = useState(() => new Date());
   const today = dateKey(day);
   const now = day.toTimeString().slice(0, 5);
-  const [events, setEvents] = useState<CalendarEventItem[] | null>(null);
+  const version = useSyncExternalStore(
+    subscribeCalendarCache,
+    calendarCacheVersion,
+  );
+  const events = useMemo(() => {
+    const cached = readCalendarRange(today, today);
+    return (
+      cached && (groupCalendarEvents(cached, today, today).get(today) ?? [])
+    );
+  }, [today, version]);
   const upcoming = events?.filter(
     (event) => event.allDay || !event.endTime || event.endTime > now,
   );
@@ -128,25 +152,24 @@ export function MemoryOverview({
   useEffect(() => {
     if (!active) return;
     let live = true;
-    setEvents(null);
+    const accept = initCalendarRequest(today, today);
     setError("");
-    backend
-      .getCalendarEvents({ startDate: today, endDate: today })
-      .then((items) => {
-        if (live)
-          setEvents(
-            items
-              .filter((item) => item.date === today)
-              .sort(
-                (a, b) =>
-                  Number(b.allDay) - Number(a.allDay) ||
-                  a.startTime.localeCompare(b.startTime),
-              ),
-          );
-      })
-      .catch((cause) => {
+    async function refresh() {
+      try {
+        await cacheScopeReady;
+        if (!live) return;
+        const { events: items, warnings } = await backend.getCalendarAgenda({
+          startDate: today,
+          endDate: today,
+        });
+        if (!live || !accept()) return;
+        writeCalendarRange(today, today, items, warnings.length === 0);
+        setError(warnings.map(calendarError).join(" · "));
+      } catch (cause) {
         if (live) setError(calendarError(cause));
-      });
+      }
+    }
+    void refresh();
     return () => {
       live = false;
     };
@@ -233,7 +256,7 @@ export function MemoryOverview({
               </IconButton>
             </div>
             <h3>Встречи</h3>
-            {error ? (
+            {error && (
               <div className="mh-status" role="status">
                 {error}{" "}
                 <button
@@ -244,36 +267,37 @@ export function MemoryOverview({
                   Повторить
                 </button>
               </div>
-            ) : !upcoming?.length ? (
-              <p className="mh-status">
-                {events
-                  ? "Предстоящих встреч сегодня нет."
-                  : "Загружаю календарь…"}
-              </p>
-            ) : (
-              upcoming.slice(0, 3).map((event) => (
-                <div className="mh-event" key={event.id}>
-                  <time>{event.allDay ? "Весь день" : event.startTime}</time>
-                  <strong>{event.title}</strong>
-                  <button
-                    type="button"
-                    className="mh-link"
-                    disabled={!canPrepare}
-                    onClick={() =>
-                      prepare(
-                        "Помоги подготовиться к встрече «" +
-                          event.title +
-                          "» " +
-                          fullDate.format(day) +
-                          ". Найди связанные заметки и открытые задачи.",
-                      )
-                    }
-                  >
-                    Подготовиться <ArrowRight size={12} />
-                  </button>
-                </div>
-              ))
             )}
+            {!upcoming?.length
+              ? !error && (
+                  <p className="mh-status">
+                    {events
+                      ? "Предстоящих встреч сегодня нет."
+                      : "Загружаю календарь…"}
+                  </p>
+                )
+              : upcoming.slice(0, 3).map((event) => (
+                  <div className="mh-event" key={event.id}>
+                    <time>{event.allDay ? "Весь день" : event.startTime}</time>
+                    <strong>{event.title}</strong>
+                    <button
+                      type="button"
+                      className="mh-link"
+                      disabled={!canPrepare}
+                      onClick={() =>
+                        prepare(
+                          "Помоги подготовиться к встрече «" +
+                            event.title +
+                            "» " +
+                            fullDate.format(day) +
+                            ". Найди связанные заметки и открытые задачи.",
+                        )
+                      }
+                    >
+                      Подготовиться <ArrowRight size={12} />
+                    </button>
+                  </div>
+                ))}
             <div className="mh-task-head">
               <h3>Открытые задачи</h3>
               <button type="button" className="mh-link" onClick={showTasks}>
