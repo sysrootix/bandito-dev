@@ -536,12 +536,10 @@ kbd,
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  border: 1px solid #37302c;
+  border: 1px solid #322d2a;
   border-radius: 15px;
-  background-color: #211e1c;
-  background-image: radial-gradient(#65514665 0.7px, transparent 1px);
-  background-size: 9px 9px;
-  min-height: 220px;
+  background-color: #151517;
+  min-height: 230px;
   display: flex;
   align-items: center;
 }
@@ -552,9 +550,10 @@ kbd,
   z-index: -1;
   background: linear-gradient(
     90deg,
-    #201e1c 3%,
-    #201e1cf5 28%,
-    transparent 73%
+    #151517 4%,
+    rgba(21, 21, 23, 0.9) 34%,
+    rgba(21, 21, 23, 0.28) 58%,
+    transparent 78%
   );
 }
 .hero-text {
@@ -592,12 +591,12 @@ kbd,
 }
 .relief {
   position: absolute;
-  z-index: -1;
-  width: 54%;
-  height: 123%;
-  object-fit: contain;
-  right: -1%;
-  top: -11%;
+  z-index: -2;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 86% center;
   pointer-events: none;
 }
 .starters {

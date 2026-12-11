@@ -62,7 +62,7 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: center 44%;
+  object-position: center 22%;
   animation:
     auth-art-in 1.35s var(--auth-ease) both,
     auth-float 18s ease-in-out 1.35s infinite alternate;
