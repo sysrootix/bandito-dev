@@ -1,3 +1,4 @@
+import { AutoHarvestSettings } from "./AutoHarvestSettings";
 import { SelectDropdown } from "./SelectDropdown";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -201,6 +202,7 @@ export function SettingsView({
             </>
           )}
           {tab === "storage" && storage}
+          {tab === "models" && <AutoHarvestSettings />}
           {tab === "models" && (
             <div className="settings-card settings-models">
               {assistants.map(

@@ -1,3 +1,4 @@
+import { useAutoHarvest } from "./lib/autoHarvest";
 import {
   lazy,
   Suspense,
@@ -512,6 +513,7 @@ function Workspace({
         .sort(),
     };
   });
+  useAutoHarvest(!!snapshot, providers, reload);
   const provider =
     providers.find((p) => p.id === providerId && p.available) ??
     providers.find((p) => p.connected) ??
