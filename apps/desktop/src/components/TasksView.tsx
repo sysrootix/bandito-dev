@@ -8,6 +8,7 @@ import {
 import { marked, Renderer, type Tokens } from "marked";
 import { CheckCheck, ChevronRight, Trash2 } from "lucide-react";
 import { backend } from "../lib/backend";
+import { useI18n } from "../lib/i18n";
 import type { Note, Topic } from "../lib/model";
 import {
   lexNote,
@@ -114,6 +115,7 @@ export function TasksView({
   act: Act;
   busy: boolean;
 }) {
+  const { tr } = useI18n();
   const [notesOnly, setNotesOnly] = useState(false);
   const [showCompleted, setShowCompleted] = useState(false);
   const [lastCompleted, setLastCompleted] = useState("");
@@ -203,7 +205,10 @@ export function TasksView({
         </button>
       ) : (
         <IconButton
-          label={"Удалить задачу «" + row.text + "»"}
+          label={tr(
+            `Удалить задачу «${row.text}»`,
+            `Delete task "${row.text}"`,
+          )}
           disabled={busy}
           onClick={() =>
             void act(() => backend.deleteTask(row.topic.id, row.id))
@@ -222,19 +227,21 @@ export function TasksView({
     .filter(({ rows }) => rows.length);
   return (
     <div className="page topic-page open-tasks">
-      <h1>Открытые задачи</h1>
+      <h1>{tr("Открытые задачи", "Open Tasks")}</h1>
       <button
         className="pill"
         type="button"
         aria-pressed={notesOnly}
         onClick={() => setNotesOnly(!notesOnly)}
       >
-        Только из заметок
+        {tr("Только из заметок", "From notes only")}
       </button>
       {!visible.length && (
         <p className="empty">
           <CheckCheck size={18} />
-          {notesOnly ? "В заметках нет открытых задач" : "Все задачи выполнены"}
+          {notesOnly
+            ? tr("В заметках нет открытых задач", "No open tasks in notes")
+            : tr("Все задачи выполнены", "All tasks are done")}
         </p>
       )}
       {visible.map(({ topic, rows }) => (
@@ -254,20 +261,20 @@ export function TasksView({
           onToggle={(event) => setShowCompleted(event.currentTarget.open)}
         >
           <summary>
-            Выполненные <span>{completed.length}</span>
+            {tr("Выполненные", "Completed")} <span>{completed.length}</span>
           </summary>
           {showCompleted && completed.map(renderRow)}
         </details>
       )}
       {undo && (
         <div className="task-undo">
-          <span role="status">Задача выполнена</span>
+          <span role="status">{tr("Задача выполнена", "Task completed")}</span>
           <button
             type="button"
             disabled={busy}
             onClick={() => void toggle(undo)}
           >
-            Отменить
+            {tr("Отменить", "Undo")}
           </button>
         </div>
       )}

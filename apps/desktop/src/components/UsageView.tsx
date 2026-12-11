@@ -10,7 +10,6 @@ import {
 } from "lucide-react";
 import {
   activeQuotaWindows,
-  getQuotaCountdown,
   fetchUsageReport,
   hasUsageEstimate,
   setUsagePlan,
@@ -23,73 +22,123 @@ import {
   type UsagePlans,
   type UsageReport,
 } from "../lib/usageData";
+import { formatLocaleTag, useI18n, type Locale } from "../lib/i18n";
 import { BrandIcon } from "./BrandIcons";
 import { SelectDropdown } from "./SelectDropdown";
-import { QuotaAuthHint } from "./UsageDock";
+import {
+  formatQuotaCountdown,
+  formatQuotaWindowLabel,
+  QuotaAuthHint,
+} from "./UsageDock";
 import "./usage.css";
 
 type Metric = "cost" | "tokens";
 type Group = "model" | "agent" | "day";
 type Daily = UsageReport["daily"][number];
-const periods: { days: UsageDays; label: string }[] = [
-  { days: 7, label: "7 дней" },
-  { days: 30, label: "30 дней" },
-  { days: null, label: "Всё время" },
-];
-const decimal = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
-const integer = new Intl.NumberFormat("ru-RU");
-const compact = new Intl.NumberFormat("ru-RU", {
-  notation: "compact",
-  maximumFractionDigits: 2,
-});
-const axisValue = new Intl.NumberFormat("ru-RU", {
-  maximumSignificantDigits: 4,
-});
-const currency = new Intl.NumberFormat("ru-RU", {
-  style: "currency",
-  currency: "USD",
-  currencyDisplay: "narrowSymbol",
-});
-const shortDate = new Intl.DateTimeFormat("ru-RU", {
-  day: "numeric",
-  month: "short",
-});
-const date = new Intl.DateTimeFormat("ru-RU", {
-  day: "2-digit",
-  month: "2-digit",
-  year: "numeric",
-});
-const dateTime = new Intl.DateTimeFormat("ru-RU", {
-  day: "2-digit",
-  month: "2-digit",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-});
-const plural = new Intl.PluralRules("ru");
-const cost = (n: number) =>
-  n > 0 && n < 0.005 ? "< 0,01 $" : currency.format(n);
-const percent = (n: number) => decimal.format(n) + " %";
-const tokens = (n: number) =>
-  n < 1000 ? integer.format(n) : compact.format(n);
+
+function createFormatters(locale: Locale) {
+  const tag = formatLocaleTag(locale);
+  const decimal = new Intl.NumberFormat(tag, { maximumFractionDigits: 1 });
+  const integer = new Intl.NumberFormat(tag);
+  const compact = new Intl.NumberFormat(tag, {
+    notation: "compact",
+    maximumFractionDigits: 2,
+  });
+  const axisValue = new Intl.NumberFormat(tag, {
+    maximumSignificantDigits: 4,
+  });
+  const currency = new Intl.NumberFormat(tag, {
+    style: "currency",
+    currency: "USD",
+    currencyDisplay: "narrowSymbol",
+  });
+  const rateNumber = new Intl.NumberFormat(tag, { maximumFractionDigits: 6 });
+  const shortDate = new Intl.DateTimeFormat(tag, {
+    day: "numeric",
+    month: "short",
+  });
+  const date = new Intl.DateTimeFormat(tag, {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+  const dateTime = new Intl.DateTimeFormat(tag, {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const plural = new Intl.PluralRules(locale);
+  const cost = (n: number) =>
+    n > 0 && n < 0.005
+      ? locale === "en"
+        ? "< $0.01"
+        : "< 0,01 $"
+      : currency.format(n);
+  const percent = (n: number) =>
+    locale === "en" ? decimal.format(n) + "%" : decimal.format(n) + " %";
+  const tokens = (n: number) =>
+    n < 1000 ? integer.format(n) : compact.format(n);
+  const sessionCount = (value: number) => {
+    const form = plural.select(value);
+    if (locale === "en") {
+      return `${integer.format(value)} ${form === "one" ? "session" : "sessions"}`;
+    }
+    return (
+      integer.format(value) +
+      " " +
+      (form === "one" ? "сессия" : form === "few" ? "сессии" : "сессий")
+    );
+  };
+  return {
+    decimal,
+    integer,
+    compact,
+    axisValue,
+    currency,
+    rateNumber,
+    shortDate,
+    date,
+    dateTime,
+    cost,
+    percent,
+    tokens,
+    sessionCount,
+  };
+}
+
+const formattersByLocale: Record<
+  Locale,
+  ReturnType<typeof createFormatters>
+> = {
+  ru: createFormatters("ru"),
+  en: createFormatters("en"),
+};
+
 function dayDate(value: string) {
   return new Date(value.length === 10 ? value + "T12:00:00" : value);
 }
-function sessionCount(value: number) {
-  const form = plural.select(value);
-  return (
-    integer.format(value) +
-    " " +
-    (form === "one" ? "сессия" : form === "few" ? "сессии" : "сессий")
-  );
-}
 
-function subscriptionPayback(amount: number | undefined, price: number) {
+function subscriptionPayback(
+  amount: number | undefined,
+  price: number,
+  locale: Locale,
+) {
   if (!hasUsageEstimate(amount))
-    return "Пока нет оценки для сравнения с подпиской";
+    return locale === "en"
+      ? "No API estimate yet to compare with your plan"
+      : "Пока нет оценки для сравнения с подпиской";
   if (amount < price)
-    return `До окупаемости подписки — ещё ${usageDollars(price - amount)}`;
+    return locale === "en"
+      ? `${usageDollars(price - amount)} more to break even`
+      : `До окупаемости подписки — ещё ${usageDollars(price - amount)}`;
   const ratio = Number((amount / price).toFixed(1));
+  if (locale === "en") {
+    return ratio === 1
+      ? "Your subscription has already paid for itself"
+      : `Your subscription has paid for itself ${ratio}× over`;
+  }
   return ratio === 1
     ? "По вашей подписке — уже окупилась"
     : `По вашей подписке — уже окупилась в ${ratio}×`;
@@ -102,12 +151,14 @@ function Plans({
   report: UsageReport | null;
   plans: UsagePlans;
 }) {
+  const { tr, locale } = useI18n();
+  const fmt = formattersByLocale[locale];
   return (
     <details className="usage-plans usage-panel">
       <summary>
         <span>
           <CreditCard size={17} />
-          Ваши планы
+          {tr("Ваши планы", "Your plans")}
         </span>
         <ChevronDown size={15} />
       </summary>
@@ -124,19 +175,20 @@ function Plans({
                 <b>{a.name}</b>
               </div>
               <SelectDropdown
-                label={"План " + a.name}
+                label={tr("План " + a.name, a.name + " plan")}
                 value={price === undefined ? "" : String(price)}
-                placeholder="Выберите план"
+                placeholder={tr("Выберите план", "Choose a plan")}
                 options={[
-                  { value: "", label: "План не выбран" },
+                  { value: "", label: tr("План не выбран", "No plan selected") },
                   ...USAGE_PLAN_OPTIONS[a.id].map((plan) => ({
                     value: String(plan.price),
                     label: plan.price
                       ? plan.label +
                         " · " +
-                        integer.format(plan.price) +
-                        " $/мес."
-                      : "API по факту",
+                        (locale === "en"
+                          ? `$${fmt.integer.format(plan.price)}/mo`
+                          : `${fmt.integer.format(plan.price)} $/мес.`)
+                      : tr("API по факту", "Pay-as-you-go API"),
                   })),
                 ]}
                 onChange={(value) =>
@@ -144,7 +196,9 @@ function Plans({
                 }
               />
               <div className="usage-plan-estimate">
-                <span>Эквивалент API за 30 дней</span>
+                <span>
+                  {tr("Эквивалент API за 30 дней", "30-day API equivalent")}
+                </span>
                 <strong>
                   {hasUsageEstimate(amount) ? usageDollars(amount) : "—"}
                 </strong>
@@ -152,15 +206,16 @@ function Plans({
                   <>
                     {hasUsageEstimate(amount) && (
                       <progress
-                        aria-label={
+                        aria-label={tr(
                           "Стоимость работы по API относительно цены подписки " +
-                          a.name
-                        }
+                            a.name,
+                          `${a.name} API equivalent vs subscription price`,
+                        )}
                         value={Math.min(amount, price)}
                         max={price}
                       />
                     )}
-                    <small>{subscriptionPayback(amount, price)}</small>
+                    <small>{subscriptionPayback(amount, price, locale)}</small>
                   </>
                 )}
               </div>
@@ -183,6 +238,8 @@ function UsageHero({
   days: UsageDays;
   plans: UsagePlans;
 }) {
+  const { tr, locale } = useI18n();
+  const fmt = formattersByLocale[locale];
   const rows = report.agents.map((row) => {
     const known = agents.find((a) => a.id === row.id);
     const price = known && plans[known.id];
@@ -190,11 +247,16 @@ function UsageHero({
       (a) => a.id === row.id,
     )?.costUsd;
     const payback =
-      price && price > 0 ? subscriptionPayback(monthlyCost, price) : undefined;
+      price && price > 0
+        ? subscriptionPayback(monthlyCost, price, locale)
+        : undefined;
     const month =
       days === 30 || !hasUsageEstimate(monthlyCost)
-        ? "За 30 дней"
-        : `За 30 дней · ${usageDollars(monthlyCost)} по API`;
+        ? tr("За 30 дней", "Last 30 days")
+        : tr(
+            `За 30 дней · ${usageDollars(monthlyCost)} по API`,
+            `Last 30 days · ${usageDollars(monthlyCost)} API value`,
+          );
     return { ...row, payback, month };
   });
   const singlePlan = rows.length === 1 && rows[0].payback ? rows[0] : undefined;
@@ -205,14 +267,17 @@ function UsageHero({
         <span className="usage-caption">
           {metric === "cost"
             ? singlePlan
-              ? "Окупаемость подписки · эквивалент API"
-              : "Эквивалент API"
-            : "Токены без чтения из кэша"}
+              ? tr(
+                  "Окупаемость подписки · эквивалент API",
+                  "Subscription value · API equivalent",
+                )
+              : tr("Эквивалент API", "API equivalent")
+            : tr("Токены без чтения из кэша", "Tokens excl. cache reads")}
         </span>
         <strong
           title={
             metric === "tokens"
-              ? integer.format(report.tokensNoCacheRead)
+              ? fmt.integer.format(report.tokensNoCacheRead)
               : undefined
           }
         >
@@ -220,10 +285,12 @@ function UsageHero({
             ? hasEstimate
               ? usageDollars(report.totalCostUsd)
               : "—"
-            : tokens(report.tokensNoCacheRead)}
+            : fmt.tokens(report.tokensNoCacheRead)}
           {metric === "cost" && (
             <small>
-              {hasEstimate ? " по тарифам API" : " Пока нет оценки по API"}
+              {hasEstimate
+                ? tr(" по тарифам API", " at API rates")
+                : tr(" Пока нет оценки по API", " No API estimate yet")}
             </small>
           )}
         </strong>
@@ -235,8 +302,9 @@ function UsageHero({
         )}
         <span className="usage-cache">
           <i />
-          {sessionCount(report.sessionCount)} · {percent(report.cacheHitRate)}{" "}
-          попаданий в кэш
+          {fmt.sessionCount(report.sessionCount)} ·{" "}
+          {fmt.percent(report.cacheHitRate)}{" "}
+          {tr("попаданий в кэш", "cache hit rate")}
         </span>
       </div>
       <div className="usage-agent-breakdown">
@@ -244,7 +312,10 @@ function UsageHero({
           !singlePlan &&
           rows.some((row) => row.payback) && (
             <div className="usage-caption">
-              Окупаемость подписки · эквивалент API
+              {tr(
+                "Окупаемость подписки · эквивалент API",
+                "Subscription value · API equivalent",
+              )}
             </div>
           )}
         {rows.map((a) => (
@@ -257,7 +328,9 @@ function UsageHero({
                 <i className="usage-dot" />
                 {a.name}
               </b>
-              <small>{tokens(a.tokensNoCacheRead)} токенов</small>
+              <small>
+                {fmt.tokens(a.tokensNoCacheRead)} {tr("токенов", "tokens")}
+              </small>
               {metric === "cost" && !singlePlan && a.payback && (
                 <div className="usage-payback">
                   <small>{a.month}</small>
@@ -284,6 +357,8 @@ function Chart({
   metric: Metric;
   rows: { id: string; name: string }[];
 }) {
+  const { tr, locale } = useI18n();
+  const fmt = formattersByLocale[locale];
   const [active, setActive] = useState<number | null>(null);
   const element = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(700);
@@ -338,7 +413,9 @@ function Chart({
     <section className="usage-section usage-chart-card">
       <div className="usage-section-head">
         <h2>
-          {metric === "cost" ? "Эквивалент API по дням" : "Токены по дням"}
+          {metric === "cost"
+            ? tr("Эквивалент API по дням", "Daily API equivalent")
+            : tr("Токены по дням", "Daily tokens")}
         </h2>
         <div className="usage-legend">
           {rows.map((a) => (
@@ -354,8 +431,11 @@ function Chart({
           viewBox={`0 0 ${width} ${height}`}
           aria-label={
             metric === "cost"
-              ? "Эквивалент API по дням, доллары США"
-              : "Токены по дням"
+              ? tr(
+                  "Эквивалент API по дням, доллары США",
+                  "Daily API equivalent, USD",
+                )
+              : tr("Токены по дням", "Daily tokens")
           }
           role="img"
           tabIndex={daily.length ? 0 : undefined}
@@ -395,10 +475,16 @@ function Chart({
                 />
                 <text x={left - 10} y={y + 4} textAnchor="end">
                   {metric === "cost"
-                    ? maxY >= 1000
-                      ? compact.format(tick) + " $"
-                      : axisValue.format(tick) + " $"
-                    : compact.format(tick)}
+                    ? (() => {
+                        const formatted =
+                          maxY >= 1000
+                            ? fmt.compact.format(tick)
+                            : fmt.axisValue.format(tick);
+                        return locale === "en"
+                          ? `$${formatted}`
+                          : `${formatted} $`;
+                      })()
+                    : fmt.compact.format(tick)}
                 </text>
               </g>
             );
@@ -445,7 +531,7 @@ function Chart({
                       step < 55 && index === daily.length - 1 ? "end" : "middle"
                     }
                   >
-                    {shortDate.format(dayDate(day.date))}
+                    {fmt.shortDate.format(dayDate(day.date))}
                   </text>
                 )}
                 <rect
@@ -467,13 +553,13 @@ function Chart({
               left: `clamp(80px, ${(selectedX / width) * 100}%, calc(100% - 80px))`,
             }}
           >
-            <b>{date.format(dayDate(selected.date))}</b>
+            <b>{fmt.date.format(dayDate(selected.date))}</b>
             <span>
               {selected.tokens > 0 && !hasUsageEstimate(selected.costUsd)
-                ? "Пока нет оценки по API"
-                : cost(selected.costUsd)}
+                ? tr("Пока нет оценки по API", "No API estimate yet")
+                : fmt.cost(selected.costUsd)}
               {" · "}
-              {integer.format(selected.tokens)} токенов
+              {fmt.integer.format(selected.tokens)} {tr("токенов", "tokens")}
             </span>
           </div>
         )}
@@ -483,30 +569,40 @@ function Chart({
 }
 
 function Totals({ report }: { report: UsageReport }) {
+  const { tr, locale } = useI18n();
+  const fmt = formattersByLocale[locale];
   const items = [
-    ["Токены без чтения из кэша", report.tokensNoCacheRead],
-    ["Доля попаданий в кэш", percent(report.cacheHitRate)],
-    ["Обработанные токены с кэшем", report.tokensTotalWithCache],
-    ["Входные из кэша", report.inputCachedTokens],
-    ["Входные без кэша", report.inputUncachedTokens],
-    ["Создание кэша", report.cacheWriteTokens],
-    ["Выходные", report.outputTokens],
-    ["Сообщения пользователя", report.userMessages],
-    ["Ответы помощника", report.assistantMessages],
+    [
+      tr("Токены без чтения из кэша", "Tokens excl. cache reads"),
+      report.tokensNoCacheRead,
+    ],
+    [tr("Доля попаданий в кэш", "Cache hit rate"), fmt.percent(report.cacheHitRate)],
+    [
+      tr("Обработанные токены с кэшем", "Total tokens incl. cache"),
+      report.tokensTotalWithCache,
+    ],
+    [tr("Входные из кэша", "Cached input"), report.inputCachedTokens],
+    [tr("Входные без кэша", "Uncached input"), report.inputUncachedTokens],
+    [tr("Создание кэша", "Cache write"), report.cacheWriteTokens],
+    [tr("Выходные", "Output"), report.outputTokens],
+    [tr("Сообщения пользователя", "User messages"), report.userMessages],
+    [tr("Ответы помощника", "Assistant replies"), report.assistantMessages],
   ] as const;
   return (
     <section className="usage-section">
-      <h2>Итого</h2>
+      <h2>{tr("Итого", "Totals")}</h2>
       <dl className="usage-totals usage-panel">
         {items.map(([label, number]) => (
           <div key={label}>
             <dt>{label}</dt>
             <dd
               title={
-                typeof number === "number" ? integer.format(number) : undefined
+                typeof number === "number"
+                  ? fmt.integer.format(number)
+                  : undefined
               }
             >
-              {typeof number === "number" ? tokens(number) : number}
+              {typeof number === "number" ? fmt.tokens(number) : number}
             </dd>
           </div>
         ))}
@@ -516,11 +612,13 @@ function Totals({ report }: { report: UsageReport }) {
 }
 
 function Breakdown({ report }: { report: UsageReport }) {
+  const { tr, locale } = useI18n();
+  const fmt = formattersByLocale[locale];
   const [group, setGroup] = useState<Group>("model");
   const options: [Group, string][] = [
-    ["model", "Модель"],
-    ["agent", "Агент"],
-    ["day", "День"],
+    ["model", tr("Модель", "Model")],
+    ["agent", tr("Агент", "Agent")],
+    ["day", tr("День", "Day")],
   ];
   const rows =
     group === "model"
@@ -529,7 +627,7 @@ function Breakdown({ report }: { report: UsageReport }) {
         ? report.agents.map((a) => ({ ...a, key: a.id, label: a.name }))
         : [...report.daily].reverse().map((d) => ({
             key: d.date,
-            label: date.format(dayDate(d.date)),
+            label: fmt.date.format(dayDate(d.date)),
             brand: null,
             costUsd: d.costUsd,
             tokensNoCacheRead: d.tokens,
@@ -541,8 +639,12 @@ function Breakdown({ report }: { report: UsageReport }) {
   return (
     <section className="usage-section">
       <div className="usage-section-head">
-        <h2>Разбивка</h2>
-        <div className="usage-switch" role="group" aria-label="Группировка">
+        <h2>{tr("Разбивка", "Breakdown")}</h2>
+        <div
+          className="usage-switch"
+          role="group"
+          aria-label={tr("Группировка", "Group by")}
+        >
           {options.map(([key, label]) => (
             <button
               type="button"
@@ -559,11 +661,13 @@ function Breakdown({ report }: { report: UsageReport }) {
         <table>
           <thead>
             <tr>
-              <th scope="col">Название</th>
-              <th scope="col">По тарифам API</th>
-              <th scope="col">Доля, %</th>
-              <th scope="col">Токены</th>
-              <th scope="col">Доля попаданий в кэш</th>
+              <th scope="col">{tr("Название", "Name")}</th>
+              <th scope="col">{tr("По тарифам API", "API equivalent")}</th>
+              <th scope="col">{tr("Доля, %", "Share, %")}</th>
+              <th scope="col">{tr("Токены", "Tokens")}</th>
+              <th scope="col">
+                {tr("Доля попаданий в кэш", "Cache hit rate")}
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -582,14 +686,14 @@ function Breakdown({ report }: { report: UsageReport }) {
                 <td>
                   {hasUsageEstimate(row.costUsd) ||
                   (group === "day" && !row.tokensNoCacheRead)
-                    ? cost(row.costUsd)
+                    ? fmt.cost(row.costUsd)
                     : "—"}
                 </td>
-                <td>{percent(row.sharePercent)}</td>
-                <td title={integer.format(row.tokensNoCacheRead)}>
-                  {tokens(row.tokensNoCacheRead)}
+                <td>{fmt.percent(row.sharePercent)}</td>
+                <td title={fmt.integer.format(row.tokensNoCacheRead)}>
+                  {fmt.tokens(row.tokensNoCacheRead)}
                 </td>
-                <td>{percent(row.cacheHitRate)}</td>
+                <td>{fmt.percent(row.cacheHitRate)}</td>
               </tr>
             ))}
           </tbody>
@@ -600,52 +704,56 @@ function Breakdown({ report }: { report: UsageReport }) {
 }
 
 function About({ report }: { report: UsageReport }) {
+  const { tr, locale } = useI18n();
+  const fmt = formattersByLocale[locale];
   const rate = (n: number | null) =>
-    n === null
-      ? "—"
-      : new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 6 }).format(n);
+    n === null ? "—" : fmt.rateNumber.format(n);
   return (
     <footer className="usage-footer">
       <p>
-        Сбор начат{" "}
+        {tr("Сбор начат", "Tracking since")}{" "}
         {report.collectionStartedAt
-          ? date.format(dayDate(report.collectionStartedAt))
+          ? fmt.date.format(dayDate(report.collectionStartedAt))
           : "—"}{" "}
-        · Обновлено {dateTime.format(new Date(report.updatedAt))}
+        · {tr("Обновлено", "Updated")}{" "}
+        {fmt.dateTime.format(new Date(report.updatedAt))}
       </p>
       <details className="usage-about">
         <summary>
           <Info size={14} />
-          Об этих оценках
+          {tr("Об этих оценках", "About these estimates")}
           <ChevronDown size={13} />
         </summary>
         <p>
-          Оценка рассчитана на этом Mac по локальным журналам Codex, Claude и
-          Gemini. Она показывает, сколько стоила бы та же работа по обычным
-          тарифам API. При подписке вы платите цену своего плана.
+          {tr(
+            "Оценка рассчитана на этом Mac по локальным журналам Codex, Claude и Gemini. Она показывает, сколько стоила бы та же работа по обычным тарифам API. При подписке вы платите цену своего плана.",
+            "Estimated locally on this Mac from Codex, Claude, and Gemini logs. It shows what the same workload would cost at standard API rates. With a subscription, you only pay your plan price.",
+          )}
         </p>
         <p>
-          Для Claude запись кэша на 5 минут стоит 1,25 цены входных токенов, на
-          час — вдвое дороже базового ввода. Если срок в журнале не указан,
-          используется тариф на 5 минут. Для GPT-6 применяется тариф кэша на 30
-          минут. Для Gemini учитываются кэш, токены размышлений и тариф модели
-          на длинные запросы. Для неизвестной версии Gemini ориентиром служит
-          Gemini 2.5 Flash. Для других моделей без тарифа учитываются только
-          токены. Расчёт исключает налоги и наценки за приоритет.
+          {tr(
+            "Для Claude запись кэша на 5 минут стоит 1,25 цены входных токенов, на час — вдвое дороже базового ввода. Если срок в журнале не указан, используется тариф на 5 минут. Для GPT-6 применяется тариф кэша на 30 минут. Для Gemini учитываются кэш, токены размышлений и тариф модели на длинные запросы. Для неизвестной версии Gemini ориентиром служит Gemini 2.5 Flash. Для других моделей без тарифа учитываются только токены. Расчёт исключает налоги и наценки за приоритет.",
+            "For Claude, 5-minute cache writes are billed at 1.25× input tokens and 1-hour cache writes at 2× base input; when no TTL is recorded, the 5-minute rate is used. GPT-6 uses the 30-minute cache rate. Gemini accounts for caching, thinking tokens, and long-context pricing, falling back to Gemini 2.5 Flash for unknown versions. Models without pricing data are counted by tokens only. Taxes and priority surcharges are excluded.",
+          )}
         </p>
         {report.pricing.length > 0 && (
           <>
-            <h3>Тарифы в USD за миллион токенов</h3>
+            <h3>
+              {tr(
+                "Тарифы в USD за миллион токенов",
+                "Rates in USD per million tokens",
+              )}
+            </h3>
             <div className="usage-table-wrap">
               <table>
                 <thead>
                   <tr>
                     {[
-                      "Модель",
-                      "Ввод",
-                      "Чтение кэша",
-                      "Запись кэша",
-                      "Вывод",
+                      tr("Модель", "Model"),
+                      tr("Ввод", "Input"),
+                      tr("Чтение кэша", "Cache read"),
+                      tr("Запись кэша", "Cache write"),
+                      tr("Вывод", "Output"),
                     ].map((label) => (
                       <th scope="col" key={label}>
                         {label}
@@ -684,6 +792,13 @@ export function UsageView({
   dockAgents?: AgentUsageSummary[];
   onQuotaSnapshot?: (snapshot: AgentUsageSummary[]) => void;
 } = {}) {
+  const { tr, locale } = useI18n();
+  const fmt = formattersByLocale[locale];
+  const periods: { days: UsageDays; label: string }[] = [
+    { days: 7, label: tr("7 дней", "7 days") },
+    { days: 30, label: tr("30 дней", "30 days") },
+    { days: null, label: tr("Всё время", "All time") },
+  ];
   const [agent, setAgent] = useState(initialAgent);
   const plans = useUsagePlans();
   useEffect(() => setAgent(initialAgent), [initialAgent]);
@@ -694,7 +809,11 @@ export function UsageView({
     ),
   ];
   const agentOptions = [
-    { value: "all", label: "Все агенты", icon: <Layers size={15} /> },
+    {
+      value: "all",
+      label: tr("Все агенты", "All agents"),
+      icon: <Layers size={15} />,
+    },
     ...availableAgents.map((a) => ({
       value: a.id,
       label: a.name,
@@ -708,7 +827,7 @@ export function UsageView({
     key: string;
     report: UsageReport;
   } | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -759,7 +878,7 @@ export function UsageView({
   useEffect(() => {
     let current = true;
     setLoading(true);
-    setFailure(null);
+    setFailed(false);
     fetchUsageReport(days, agent ?? null)
       .then(
         (report) => {
@@ -769,7 +888,7 @@ export function UsageView({
           }
         },
         () => {
-          if (current) setFailure("Не удалось прочитать локальную статистику.");
+          if (current) setFailed(true);
         },
       )
       .finally(() => {
@@ -782,10 +901,10 @@ export function UsageView({
   return (
     <div className="page usage-page">
       <header className="usage-header">
-        <h1>Использование</h1>
+        <h1>{tr("Использование", "Usage")}</h1>
         <div className="usage-controls">
           <SelectDropdown
-            label="Агент"
+            label={tr("Агент", "Agent")}
             value={agent ?? "all"}
             options={agentOptions}
             onChange={(value) => {
@@ -794,24 +913,28 @@ export function UsageView({
               onAgentChange?.(next);
             }}
           />
-          <div className="usage-switch" role="group" aria-label="Метрика">
+          <div
+            className="usage-switch"
+            role="group"
+            aria-label={tr("Метрика", "Metric")}
+          >
             <button
               type="button"
               aria-pressed={metric === "cost"}
               onClick={() => setMetric("cost")}
             >
-              Эквивалент API
+              {tr("Эквивалент API", "API equivalent")}
             </button>
             <button
               type="button"
               aria-pressed={metric === "tokens"}
               onClick={() => setMetric("tokens")}
             >
-              Токены
+              {tr("Токены", "Tokens")}
             </button>
           </div>
           <SelectDropdown
-            label="Период"
+            label={tr("Период", "Period")}
             className="usage-period"
             value={String(days ?? "all")}
             options={periods.map((p) => ({
@@ -830,8 +953,8 @@ export function UsageView({
             className="usage-refresh"
             onClick={() => setRevision((v) => v + 1)}
             disabled={loading}
-            aria-label="Обновить статистику"
-            title="Обновить статистику"
+            aria-label={tr("Обновить статистику", "Refresh stats")}
+            title={tr("Обновить статистику", "Refresh stats")}
           >
             <RefreshCw size={16} />
           </button>
@@ -842,10 +965,11 @@ export function UsageView({
           key={card.id}
           className="usage-quotas usage-panel"
           data-agent={card.id}
-          aria-label={`Квота ${card.name}`}
+          aria-label={tr(`Квота ${card.name}`, `${card.name} quota`)}
         >
           <h2>
-            <BrandIcon id={card.brand} size={18} /> Квота {card.name}
+            <BrandIcon id={card.brand} size={18} />{" "}
+            {tr(`Квота ${card.name}`, `${card.name} quota`)}
           </h2>
           {card.windows.map((quota, index) => {
             const remaining = Math.max(0, Math.min(100, quota.remainingPercent));
@@ -855,13 +979,18 @@ export function UsageView({
                 : remaining >= 15
                   ? "#eb8728"
                   : "#ef4444";
-            const countdown = getQuotaCountdown(quota, now);
+            const windowLabel = formatQuotaWindowLabel(
+              quota.windowLabel,
+              locale,
+            );
+            const countdown = formatQuotaCountdown(quota, now, locale);
+            const pct = fmt.percent(remaining);
             return (
               <div key={index}>
-                <span>{quota.windowLabel}</span>
+                <span>{windowLabel}</span>
                 <div
                   role="progressbar"
-                  aria-label={`${card.name} · ${quota.windowLabel}`}
+                  aria-label={`${card.name} · ${windowLabel}`}
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-valuenow={Math.round(remaining)}
@@ -883,7 +1012,9 @@ export function UsageView({
                     }}
                   />
                 </div>
-                <strong>Осталось {percent(remaining)}</strong>
+                <strong>
+                  {tr(`Осталось ${pct}`, `${pct} remaining`)}
+                </strong>
                 {countdown && <small>{countdown}</small>}
               </div>
             );
@@ -895,11 +1026,12 @@ export function UsageView({
           key={card.id}
           className="usage-quotas usage-quotas-missing usage-panel"
           data-agent={card.id}
-          aria-label={`Квота ${card.name}`}
+          aria-label={tr(`Квота ${card.name}`, `${card.name} quota`)}
         >
           <div className="usage-quotas-missing-head">
             <h2>
-              <BrandIcon id={card.brand} size={18} /> Квота {card.name}
+              <BrandIcon id={card.brand} size={18} />{" "}
+              {tr(`Квота ${card.name}`, `${card.name} quota`)}
             </h2>
             <button
               type="button"
@@ -911,22 +1043,29 @@ export function UsageView({
                 size={13}
                 className={loading ? "ud-spin" : undefined}
               />
-              Обновить
+              {tr("Обновить", "Refresh")}
             </button>
           </div>
           <QuotaAuthHint agentId={card.id} />
         </section>
       ))}
       <Plans report={report} plans={plans} />
-      {failure && (
+      {failed && (
         <div className="usage-message" role="alert">
-          <b>{failure}</b>
-          <button onClick={() => setRevision((v) => v + 1)}>Повторить</button>
+          <b>
+            {tr(
+              "Не удалось прочитать локальную статистику.",
+              "Could not read local usage statistics.",
+            )}
+          </b>
+          <button onClick={() => setRevision((v) => v + 1)}>
+            {tr("Повторить", "Retry")}
+          </button>
         </div>
       )}
       {!report && loading && (
         <p className="usage-message" role="status">
-          Загружаем статистику…
+          {tr("Загружаем статистику…", "Loading usage stats…")}
         </p>
       )}
       {report && (
@@ -956,14 +1095,22 @@ export function UsageView({
           ) : (
             <div className="usage-empty usage-panel">
               <BarChart3 size={27} />
-              <h2>Пока нет данных</h2>
+              <h2>{tr("Пока нет данных", "No data yet")}</h2>
               <p>
-                За выбранный период на этом устройстве нет записей об
-                использовании{" "}
-                {agent
-                  ? availableAgents.find((a) => a.id === agent)?.name || agent
-                  : "агентов"}
-                .
+                {tr(
+                  `За выбранный период на этом устройстве нет записей об использовании ${
+                    agent
+                      ? availableAgents.find((a) => a.id === agent)?.name ||
+                        agent
+                      : "агентов"
+                  }.`,
+                  `No local usage records for ${
+                    agent
+                      ? availableAgents.find((a) => a.id === agent)?.name ||
+                        agent
+                      : "any agents"
+                  } in the selected period.`,
+                )}
               </p>
             </div>
           )}

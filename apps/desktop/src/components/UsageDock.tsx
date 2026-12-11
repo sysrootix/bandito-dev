@@ -8,6 +8,7 @@ import {
 } from "react";
 import { ArrowRight, Copy, Gauge, RefreshCw } from "lucide-react";
 import { BrandIcon } from "./BrandIcons";
+import { formatLocaleTag, useI18n, type Locale } from "../lib/i18n";
 import {
   activeQuotaWindows,
   fetchQuotaDock,
@@ -15,31 +16,90 @@ import {
   listenQuotaDock,
   usageAgents,
   type AgentUsageSummary,
+  type QuotaSnapshot,
   type UsageAgent,
 } from "../lib/usageData";
 import "./usage-dock.css";
 
-const percent = (value: number) =>
-  Math.round(value).toLocaleString("ru-RU") + " %";
+const percent = (value: number, locale: Locale) => {
+  const formatted = Math.round(value).toLocaleString(formatLocaleTag(locale));
+  return locale === "en" ? `${formatted}%` : `${formatted} %`;
+};
 const clamp = (value: number) => Math.max(0, Math.min(100, value));
 const quotaTone = (remaining: number) =>
   remaining > 40 ? "good" : remaining >= 15 ? "warn" : "low";
 
+export function formatQuotaWindowLabel(label: string, locale: Locale): string {
+  if (locale !== "en") return label;
+  const trimmed = label.trim();
+  if (trimmed === "Неделя") return "Weekly";
+  if (trimmed === "Сутки") return "Daily";
+  if (trimmed === "Лимит" || trimmed === "Лимиты") return "Quota";
+  const hours = trimmed.match(/^(\d+)\s*ч$/i);
+  if (hours) return `${hours[1]}h`;
+  const days = trimmed.match(/^(\d+)\s*д$/i);
+  if (days) return `${days[1]}d`;
+  const minutes = trimmed.match(/^(\d+)\s*мин$/i);
+  if (minutes) return `${minutes[1]}m`;
+  return label;
+}
+
+export function formatQuotaCountdown(
+  quota: QuotaSnapshot,
+  now: number,
+  locale: Locale,
+): string {
+  if (locale !== "en") return getQuotaCountdown(quota, now);
+  const reset = Date.parse(quota.resetsAtIso ?? "");
+  if (!Number.isFinite(reset)) {
+    const raw = quota.resetsInLabel || "";
+    if (!raw) return "";
+    if (raw === "Окно завершилось") return "Window reset";
+    return raw
+      .replace(/^Сброс через\s+/i, "Resets in ")
+      .replace(/(\d+)\s*д\b/g, "$1d")
+      .replace(/(\d+)\s*ч\b/g, "$1h")
+      .replace(/(\d+)\s*мин\b/g, "$1m");
+  }
+  const minutes = Math.ceil((reset - now) / 60_000);
+  if (minutes <= 0) return "Window reset";
+  const hours = Math.floor(minutes / 60);
+  if (hours >= 24)
+    return `Resets in ${Math.floor(hours / 24)}d ${hours % 24}h`;
+  if (hours > 0) return `Resets in ${hours}h ${minutes % 60}m`;
+  return `Resets in ${minutes}m`;
+}
+
 const QUOTA_AUTH_HINTS: Record<
   UsageAgent,
-  { text: string; command: string; subtext?: string }
+  {
+    textRu: string;
+    textEn: string;
+    command: string;
+    subtextRu?: string;
+    subtextEn?: string;
+  }
 > = {
   gemini: {
-    text: "Сессия Antigravity / Gemini CLI не найдена или истекла. Откройте Терминал и выполните:",
+    textRu:
+      "Сессия Antigravity / Gemini CLI не найдена или истекла. Откройте Терминал и выполните:",
+    textEn:
+      "Antigravity / Gemini CLI session not found or expired. Open Terminal and run:",
     command: "agy login",
-    subtext: "Войдите в Google-аккаунт (или выполните gemini), затем нажмите «Обновить».",
+    subtextRu:
+      "Войдите в Google-аккаунт (или выполните gemini), затем нажмите «Обновить».",
+    subtextEn:
+      "Sign in to your Google account (or run gemini), then click Refresh.",
   },
   claude: {
-    text: "Войдите в Claude Code, чтобы видеть 5-часовые и недельные лимиты:",
+    textRu:
+      "Войдите в Claude Code, чтобы видеть 5-часовые и недельные лимиты:",
+    textEn: "Sign in to Claude Code to view 5-hour and weekly limits:",
     command: "claude",
   },
   codex: {
-    text: "Войдите в Codex CLI, чтобы видеть актуальные лимиты:",
+    textRu: "Войдите в Codex CLI, чтобы видеть актуальные лимиты:",
+    textEn: "Sign in to Codex CLI to view live limits:",
     command: "codex login",
   },
 };
@@ -72,6 +132,7 @@ export function QuotaAuthHint({
   agentId: UsageAgent;
   compact?: boolean;
 }) {
+  const { tr } = useI18n();
   const hint = QUOTA_AUTH_HINTS[agentId];
   const [copied, setCopied] = useState(false);
   const timer = useRef<number | undefined>(undefined);
@@ -95,24 +156,35 @@ export function QuotaAuthHint({
     <div
       className={`quota-auth-hint${compact ? " quota-auth-hint--compact" : ""}`}
     >
-      <p className="quota-auth-hint-text">{hint.text}</p>
+      <p className="quota-auth-hint-text">{tr(hint.textRu, hint.textEn)}</p>
       <button
         type="button"
         className={`quota-cmd-pill${copied ? " is-copied" : ""}`}
         onClick={handleCopy}
-        aria-label={`Скопировать команду ${hint.command}`}
-        title={copied ? "Скопировано" : `Скопировать «${hint.command}»`}
+        aria-label={tr(
+          `Скопировать команду ${hint.command}`,
+          `Copy command ${hint.command}`,
+        )}
+        title={
+          copied
+            ? tr("Скопировано", "Copied")
+            : tr(`Скопировать «${hint.command}»`, `Copy "${hint.command}"`)
+        }
       >
         <code className="quota-cmd-code">{hint.command}</code>
         <span className="quota-cmd-action">
           {copied ? (
-            <span>Скопировано ✓</span>
+            <span>{tr("Скопировано ✓", "Copied ✓")}</span>
           ) : (
             <Copy size={12} aria-hidden="true" />
           )}
         </span>
       </button>
-      {hint.subtext && <p className="quota-auth-hint-sub">{hint.subtext}</p>}
+      {hint.subtextRu && hint.subtextEn && (
+        <p className="quota-auth-hint-sub">
+          {tr(hint.subtextRu, hint.subtextEn)}
+        </p>
+      )}
     </div>
   );
 }
@@ -121,16 +193,19 @@ function reading(
   agent: AgentUsageSummary | undefined,
   loading: boolean,
   now: number,
+  locale: Locale,
+  tr: (ru: string, en: string) => string,
 ) {
   const [quota, additional] = activeQuotaWindows(agent, now);
   if (quota) {
     const remaining = clamp(quota.remainingPercent);
+    const pct = percent(remaining, locale);
     return {
       value: remaining,
       tone: quotaTone(remaining),
-      label: quota.windowLabel,
-      detail: `Осталось ${percent(remaining)}`,
-      reset: getQuotaCountdown(quota, now),
+      label: formatQuotaWindowLabel(quota.windowLabel, locale),
+      detail: tr(`Осталось ${pct}`, `${pct} remaining`),
+      reset: formatQuotaCountdown(quota, now, locale),
       additional,
       pending: false,
     };
@@ -139,8 +214,8 @@ function reading(
   return {
     value: null,
     tone: "neutral",
-    label: "Лимиты",
-    detail: pending ? "Загрузка лимитов…" : "",
+    label: tr("Лимиты", "Quotas"),
+    detail: pending ? tr("Загрузка лимитов…", "Loading quotas…") : "",
     reset: "",
     additional: undefined,
     pending,
@@ -227,6 +302,7 @@ export function UsageDock({
   refresh?: () => void | Promise<void>;
   connected?: UsageAgent[];
 }) {
+  const { tr, locale } = useI18n();
   const [hoveredAgentId, setHoveredAgentId] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now);
   const [focusedAgentId, setFocusedAgentId] = useState<string | null>(null);
@@ -243,7 +319,7 @@ export function UsageDock({
         id,
         name: agent?.name || name,
         brand: agent?.brand || brand,
-        ...reading(agent, loading, now),
+        ...reading(agent, loading, now, locale, tr),
       },
     ];
   });
@@ -286,7 +362,10 @@ export function UsageDock({
             <button
               type="button"
               className={`usage-dock-ring ud-${row.tone}`}
-              aria-label={`Использование · ${row.name}`}
+              aria-label={tr(
+                `Использование · ${row.name}`,
+                `Usage · ${row.name}`,
+              )}
               aria-expanded={row.id === activeId}
               aria-controls={row.id === activeId ? panelId : undefined}
               onMouseEnter={() => setHoveredAgentId(row.id)}
@@ -324,7 +403,7 @@ export function UsageDock({
               >
                 <h2 id={panelId + "-heading"}>
                   <Gauge size={16} />
-                  Использование
+                  {tr("Использование", "Usage")}
                 </h2>
                 <div className={`usage-dock-agent ud-${row.tone}`}>
                   <div className="usage-dock-agent-title">
@@ -350,17 +429,22 @@ export function UsageDock({
                           const extraRemaining = clamp(
                             row.additional.remainingPercent,
                           );
-                          const extraReset = getQuotaCountdown(
+                          const extraReset = formatQuotaCountdown(
                             row.additional,
                             now,
+                            locale,
                           );
+                          const extraPct = percent(extraRemaining, locale);
                           return (
                             <div
                               className={`usage-dock-agent ud-${quotaTone(extraRemaining)}`}
                               style={{ marginTop: 10 }}
                             >
                               <span className="usage-dock-window">
-                                {row.additional.windowLabel}
+                                {formatQuotaWindowLabel(
+                                  row.additional.windowLabel,
+                                  locale,
+                                )}
                               </span>
                               <div
                                 className="usage-dock-meter"
@@ -375,7 +459,10 @@ export function UsageDock({
                                 />
                               </div>
                               <div className="usage-dock-detail">
-                                Осталось {percent(extraRemaining)}
+                                {tr(
+                                  `Осталось ${extraPct}`,
+                                  `${extraPct} remaining`,
+                                )}
                               </div>
                               {extraReset && (
                                 <div className="usage-dock-reset">
@@ -401,7 +488,9 @@ export function UsageDock({
                     className="usage-dock-link"
                     onClick={() => navigate(row.id)}
                   >
-                    <span>Подробнее о {row.name}</span>
+                    <span>
+                      {tr(`Подробнее о ${row.name}`, `More about ${row.name}`)}
+                    </span>
                     <ArrowRight size={13} />
                   </button>
                   {refresh && (
@@ -410,14 +499,14 @@ export function UsageDock({
                       className="usage-dock-refresh"
                       onClick={() => void refresh()}
                       disabled={refreshing}
-                      aria-label="Обновить лимиты"
-                      title="Обновить лимиты"
+                      aria-label={tr("Обновить лимиты", "Refresh quotas")}
+                      title={tr("Обновить лимиты", "Refresh quotas")}
                     >
                       <RefreshCw
                         size={12}
                         className={refreshing ? "ud-spin" : undefined}
                       />
-                      <span>Обновить</span>
+                      <span>{tr("Обновить", "Refresh")}</span>
                     </button>
                   )}
                 </div>

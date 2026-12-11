@@ -11,19 +11,48 @@ import {
   Quote,
   X,
 } from "lucide-react";
+import { useI18n } from "../lib/i18n";
 import { pickAttachment } from "../lib/noteAttachments";
 import { MarkdownView } from "./MarkdownView";
 import { errorMessage } from "./shared";
 import "./note-editor.css";
 
 const tools = [
-  { label: "Заголовок H2", Icon: Heading2, prefix: "## ", block: true },
-  { label: "Полужирный", Icon: Bold, prefix: "**" },
-  { label: "Курсив", Icon: Italic, prefix: "*" },
-  { label: "Список", Icon: List, prefix: "- ", block: true },
-  { label: "Чекбокс", Icon: ListChecks, prefix: "- [ ] ", block: true },
-  { label: "Цитата", Icon: Quote, prefix: "> ", block: true },
-  { label: "Код", Icon: Code2, prefix: "`" },
+  {
+    key: "h2",
+    ru: "Заголовок H2",
+    en: "Heading 2",
+    Icon: Heading2,
+    prefix: "## ",
+    block: true,
+  },
+  { key: "bold", ru: "Полужирный", en: "Bold", Icon: Bold, prefix: "**" },
+  { key: "italic", ru: "Курсив", en: "Italic", Icon: Italic, prefix: "*" },
+  {
+    key: "list",
+    ru: "Список",
+    en: "Bullet list",
+    Icon: List,
+    prefix: "- ",
+    block: true,
+  },
+  {
+    key: "check",
+    ru: "Чекбокс",
+    en: "Checkbox",
+    Icon: ListChecks,
+    prefix: "- [ ] ",
+    block: true,
+  },
+  {
+    key: "quote",
+    ru: "Цитата",
+    en: "Quote",
+    Icon: Quote,
+    prefix: "> ",
+    block: true,
+  },
+  { key: "code", ru: "Код", en: "Code", Icon: Code2, prefix: "`" },
 ];
 
 function escapeLabel(label: string) {
@@ -45,6 +74,7 @@ export function NoteEditor({
   disabled?: boolean;
   onPickingChange: (pending: boolean) => void;
 }) {
+  const { tr } = useI18n();
   const textarea = useRef<HTMLTextAreaElement>(null);
   const [preview, setPreview] = useState(false);
   const [link, setLink] = useState<{
@@ -87,7 +117,7 @@ export function NoteEditor({
         formatted.length,
       );
     } else {
-      const inner = selection || "текст";
+      const inner = selection || tr("текст", "text");
       replace(
         start,
         end,
@@ -120,7 +150,12 @@ export function NoteEditor({
       url = new URL(link.url.trim());
       if (!["https:", "http:"].includes(url.protocol)) throw new Error();
     } catch {
-      setError("Введите адрес, который начинается с https:// или http://.");
+      setError(
+        tr(
+          "Введите адрес, который начинается с https:// или http://.",
+          "Enter a URL starting with https:// or http://.",
+        ),
+      );
       return;
     }
     const dest = url.href.replace(/\(/g, "%28").replace(/\)/g, "%29");
@@ -159,23 +194,30 @@ export function NoteEditor({
   return (
     <div className="note-editor">
       <div className="ne-bar">
-        <div className="ne-tools" role="group" aria-label="Форматирование">
-          {tools.map(({ label, Icon, prefix, block }) => (
-            <button
-              key={label}
-              type="button"
-              title={label}
-              aria-label={label}
-              disabled={preview || disabled || !!link}
-              onClick={() => format(prefix, block)}
-            >
-              <Icon size={16} />
-            </button>
-          ))}
+        <div
+          className="ne-tools"
+          role="group"
+          aria-label={tr("Форматирование", "Formatting")}
+        >
+          {tools.map(({ key, ru, en, Icon, prefix, block }) => {
+            const label = tr(ru, en);
+            return (
+              <button
+                key={key}
+                type="button"
+                title={label}
+                aria-label={label}
+                disabled={preview || disabled || !!link}
+                onClick={() => format(prefix, block)}
+              >
+                <Icon size={16} />
+              </button>
+            );
+          })}
           <button
             type="button"
-            title="Ссылка"
-            aria-label="Ссылка"
+            title={tr("Ссылка", "Link")}
+            aria-label={tr("Ссылка", "Link")}
             disabled={preview || disabled}
             aria-expanded={!!link}
             onClick={toggleLink}
@@ -184,19 +226,32 @@ export function NoteEditor({
           </button>
           <button
             type="button"
-            title="Прикрепить файл / фото / видео"
-            aria-label="Прикрепить файл / фото / видео"
+            title={tr(
+              "Прикрепить файл / фото / видео",
+              "Attach file / photo / video",
+            )}
+            aria-label={tr(
+              "Прикрепить файл / фото / видео",
+              "Attach file / photo / video",
+            )}
             disabled={preview || disabled || !!link}
             onClick={attach}
           >
             <Paperclip size={16} />
           </button>
         </div>
-        <div className="ne-modes" role="group" aria-label="Режим заметки">
-          {["Редактор", "Просмотр"].map((name, i) => (
+        <div
+          className="ne-modes"
+          role="group"
+          aria-label={tr("Режим заметки", "Editor mode")}
+        >
+          {[
+            { key: "edit", label: tr("Редактор", "Edit") },
+            { key: "preview", label: tr("Просмотр", "Preview") },
+          ].map(({ key, label }, i) => (
             <button
               type="button"
-              key={name}
+              key={key}
               aria-pressed={preview === Boolean(i)}
               disabled={disabled}
               onClick={() => {
@@ -205,7 +260,7 @@ export function NoteEditor({
                 setError("");
               }}
             >
-              {name}
+              {label}
             </button>
           ))}
         </div>
@@ -229,14 +284,14 @@ export function NoteEditor({
         >
           <input
             autoFocus
-            aria-label="Адрес ссылки"
+            aria-label={tr("Адрес ссылки", "Link URL")}
             placeholder="https://…"
             value={link.url}
             onChange={(e) => setLink({ ...link, url: e.target.value })}
           />
           <input
-            aria-label="Текст ссылки"
-            placeholder="Текст ссылки"
+            aria-label={tr("Текст ссылки", "Link text")}
+            placeholder={tr("Текст ссылки", "Link text")}
             value={link.text}
             onChange={(e) => setLink({ ...link, text: e.target.value })}
           />
@@ -246,11 +301,11 @@ export function NoteEditor({
             disabled={!link.url.trim()}
             onClick={insertLink}
           >
-            Вставить
+            {tr("Вставить", "Insert")}
           </button>
           <button
             type="button"
-            aria-label="Отменить ссылку"
+            aria-label={tr("Отменить ссылку", "Cancel link")}
             onClick={() => {
               setLink(null);
               setError("");
@@ -265,13 +320,18 @@ export function NoteEditor({
           {value.trim() ? (
             <MarkdownView topicId={topicId} markdown={value} />
           ) : (
-            <span className="muted">Здесь появится текст заметки.</span>
+            <span className="muted">
+              {tr(
+                "Здесь появится текст заметки.",
+                "Note preview will appear here.",
+              )}
+            </span>
           )}
         </div>
       ) : (
         <textarea
           ref={textarea}
-          aria-label="Текст заметки"
+          aria-label={tr("Текст заметки", "Note text")}
           autoFocus={autoFocus}
           readOnly={disabled || !!link}
           onKeyDown={(e) => {
@@ -300,7 +360,7 @@ export function NoteEditor({
               if (submit && !submit.disabled) form?.requestSubmit(submit);
             }
           }}
-          placeholder="Текст заметки…"
+          placeholder={tr("Текст заметки…", "Write a note…")}
           value={value}
           onChange={(e) => onChange(e.target.value)}
         />
