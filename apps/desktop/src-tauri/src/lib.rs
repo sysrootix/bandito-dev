@@ -6,12 +6,12 @@ mod folder;
 mod harvest;
 mod speech;
 
-use kora_core::model::{
+use bandito_core::model::{
     Note, SearchHit, SyncStatus, TaskItem, Topic, VaultSettings, VaultSnapshot,
 };
-use kora_core::Vault;
-use kora_secrets::{SecretMeta, SecretVault};
-use kora_sync::SyncEngine;
+use bandito_core::Vault;
+use bandito_secrets::{SecretMeta, SecretVault};
+use bandito_sync::SyncEngine;
 use std::{
     path::Path,
     process::Command,
@@ -28,7 +28,10 @@ struct Services {
 }
 impl Services {
     fn secrets(&self) -> Result<SecretVault> {
-        SecretVault::open(self.vault.root().join(".kora").join("secrets"))
+        let root = self.vault.root();
+        bandito_core::prepare_metadata(root)
+            .and_then(|()| cloud::storage::safe_path(root, Path::new(".bandito/secrets")))
+            .and_then(SecretVault::open)
             .map_err(|_| "Не удалось открыть секреты. Проверьте доступ к папке и ключу.".into())
     }
 }
@@ -380,9 +383,14 @@ async fn set_secret(
 }
 
 pub fn run() {
-    let root = dirs::home_dir()
-        .expect("Домашняя папка недоступна")
-        .join(DEFAULT_VAULT_DIR);
+    let selected = bandito_core::vault_path_from_env()
+        .unwrap_or_else(|| Path::new("~").join(DEFAULT_VAULT_DIR));
+    let root = match selected.strip_prefix("~") {
+        Ok(relative) => dirs::home_dir()
+            .expect("Домашняя папка недоступна")
+            .join(relative),
+        Err(_) => selected,
+    };
     let services = Services {
         vault: Vault::open(&root).expect("Не удалось открыть память"),
         sync: SyncEngine::new(&root),

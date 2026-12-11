@@ -203,20 +203,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "bandito-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "bandito-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
  "bandito-cloud",
+ "bandito-core",
+ "bandito-discover",
+ "bandito-secrets",
+ "bandito-sync",
  "cc",
  "chrono",
  "chrono-tz",
  "dirs 5.0.1",
- "kora-core",
- "kora-discover",
- "kora-secrets",
- "kora-sync",
  "libc",
  "regex",
  "reqwest 0.12.28",
@@ -230,6 +245,49 @@ dependencies = [
  "tokio",
  "wait-timeout",
  "which",
+]
+
+[[package]]
+name = "bandito-discover"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bandito-core",
+ "dirs 5.0.1",
+ "libc",
+ "serde",
+ "serde_json",
+ "shlex 1.3.0",
+ "tempfile",
+ "toml_edit 0.22.27",
+ "wait-timeout",
+ "which",
+]
+
+[[package]]
+name = "bandito-secrets"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "bandito-sync"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bandito-core",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2071,64 +2129,6 @@ checksum = "0fbe853b403ae61a04233030ae8a79d94975281ed9770a1f9e246732b534b28d"
 dependencies = [
  "bitflags",
  "serde",
-]
-
-[[package]]
-name = "kora-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "rusqlite",
- "serde",
- "serde_json",
- "serde_yaml",
- "tempfile",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "kora-discover"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "dirs 5.0.1",
- "kora-core",
- "libc",
- "serde",
- "serde_json",
- "shlex 1.3.0",
- "tempfile",
- "toml_edit 0.22.27",
- "wait-timeout",
- "which",
-]
-
-[[package]]
-name = "kora-secrets"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "chacha20poly1305",
- "rand 0.8.8",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "kora-sync"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "kora-core",
- "serde",
- "tempfile",
- "thiserror 2.0.21",
 ]
 
 [[package]]

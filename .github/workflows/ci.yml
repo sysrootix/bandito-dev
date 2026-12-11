@@ -35,5 +35,5 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile || pnpm install
-      - run: pnpm --filter @kora/desktop typecheck
-      - run: pnpm --filter @kora/desktop build
+      - run: pnpm --filter @bandito/desktop typecheck
+      - run: pnpm --filter @bandito/desktop build

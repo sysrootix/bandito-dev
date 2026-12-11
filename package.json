@@ -1,9 +1,9 @@
 {
-  "name": "kora-monorepo",
+  "name": "bandito",
   "private": true,
   "scripts": {
-    "dev:desktop": "pnpm --filter @kora/desktop dev",
-    "build:desktop": "pnpm --filter @kora/desktop build",
+    "dev:desktop": "pnpm --filter @bandito/desktop dev",
+    "build:desktop": "pnpm --filter @bandito/desktop build",
     "verify": "./scripts/verify.sh"
   }
 }

@@ -1,5 +1,5 @@
 use super::{with_services, Result, Shared};
-use kora_core::Vault;
+use bandito_core::Vault;
 use serde::Serialize;
 use std::{
     collections::HashSet,
@@ -48,11 +48,13 @@ fn pick_folder() -> Result<Option<PathBuf>> {
 }
 
 fn import_folder(vault: &Vault, folder: &Path, topic_id: &str) -> Result<usize> {
+    bandito_core::prepare_metadata(vault.root())
+        .map_err(|_| "Не удалось открыть папку хранилища.")?;
     // create_note locks each write. Serialize the title check and the whole batch
     // across desktop processes as well, so simultaneous imports stay idempotent.
     let lock_path = super::cloud::storage::safe_path(
         vault.root(),
-        Path::new(".kora/index.db-folder-import-lock"),
+        Path::new(".bandito/index.db-folder-import-lock"),
     )
     .map_err(|_| "Не удалось открыть папку хранилища.")?;
     let lock = fs::File::options()

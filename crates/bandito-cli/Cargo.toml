@@ -1,0 +1,21 @@
+[package]
+name = "bandito-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "bandito"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+bandito-core = { path = "../bandito-core" }
+bandito-mcp = { path = "../bandito-mcp" }
+bandito-secrets = { path = "../bandito-secrets" }
+bandito-sync = { path = "../bandito-sync" }
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

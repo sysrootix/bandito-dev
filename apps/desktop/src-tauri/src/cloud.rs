@@ -6,20 +6,20 @@ use bandito_cloud::{
     client::{CloudClient, Error, PushResult},
     model::{Device, Login, Me, Push, Register, SignedIn},
 };
-use kora_core::{model::VaultSnapshot, VaultFileGuard};
+use bandito_core::{model::VaultSnapshot, VaultFileGuard};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{ErrorKind, Write},
+    io::ErrorKind,
     path::{Path, PathBuf},
     process::Command,
 };
 use tauri::State;
 
 const DEFAULT_SERVER: &str = "https://bandito.sysrootix.com";
-pub(super) const CALENDARS: &str = ".kora/calendars.json";
-const SESSION: &str = ".kora/cloud-session.json";
+pub(super) const CALENDARS: &str = ".bandito/calendars.json";
+const SESSION: &str = ".bandito/cloud-session.json";
 const SESSION_ERROR: &str = "Не удалось открыть данные входа в облако.";
 const CONFLICT: &str = "Копии памяти различаются. Изменения на этом устройстве и в облаке сохранены. Проверьте обе копии перед синхронизацией.";
 const GIT_ERROR: &str = "Не удалось исключить локальные данные доступа из резервной копии Git.";
@@ -142,7 +142,8 @@ struct Access {
 
 impl Access {
     fn open(root: PathBuf) -> Result<Self> {
-        let path = storage::safe_path(&root, Path::new(".kora/index.db-cloud-lock"))
+        bandito_core::prepare_metadata(&root).map_err(|_| SESSION_ERROR)?;
+        let path = storage::safe_path(&root, Path::new(".bandito/index.db-cloud-lock"))
             .map_err(|_| SESSION_ERROR)?;
         let file = OpenOptions::new()
             .read(true)
@@ -177,7 +178,9 @@ impl Access {
         let _guard = VaultFileGuard::acquire(&self.root).map_err(|_| SESSION_ERROR)?;
         let path = storage::safe_path(&self.root, Path::new(SESSION)).map_err(|_| SESSION_ERROR)?;
         match fs::remove_file(path) {
-            Ok(()) => storage::sync_dir(&self.root.join(".kora")).map_err(|_| SESSION_ERROR.into()),
+            Ok(()) => {
+                storage::sync_dir(&self.root.join(".bandito")).map_err(|_| SESSION_ERROR.into())
+            }
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
             Err(_) => Err(SESSION_ERROR.into()),
         }
@@ -196,21 +199,26 @@ fn check_git(root: &Path, preparing: bool) -> Result<()> {
             .output()
             .map_err(|_| GIT_ERROR)
     };
-    let tracked = git(&[
+    let exposed = git(&[
         "ls-files",
         "--cached",
+        "--others",
+        "--exclude-standard",
         "--",
         SESSION,
         CALENDARS,
+        ".bandito/index.db-cloud-*",
+        ".kora/cloud-session.json",
+        ".kora/calendars.json",
         ".kora/index.db-cloud-*",
     ])?;
-    if !tracked.status.success() || !tracked.stdout.is_empty() {
+    if !exposed.status.success() || !exposed.stdout.is_empty() {
         return Err(GIT_ERROR.into());
     }
     for (path, owner) in [
         (SESSION, SESSION),
         (CALENDARS, CALENDARS),
-        (".kora/index.db-cloud-lock", SESSION),
+        (".bandito/index.db-cloud-lock", SESSION),
     ] {
         // Older vaults may contain a cloud session but no calendar subscriptions.
         let owner_path = storage::safe_path(root, Path::new(owner)).map_err(|_| GIT_ERROR)?;
@@ -232,43 +240,7 @@ pub(super) fn verify_local_files_ignored(root: &Path) -> Result<()> {
 }
 
 pub(super) fn prepare_ignore(root: &Path) -> Result<()> {
-    // Keep the local rule beside the session so replacing the vault's root
-    // .gitignore (for example during a CLI pull) cannot expose the bearer token.
-    let ignore = storage::safe_path(root, Path::new(".kora/.gitignore")).map_err(|_| GIT_ERROR)?;
-    let contents = match fs::read_to_string(&ignore) {
-        Ok(text) => text,
-        Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
-        Err(_) => return Err(GIT_ERROR.into()),
-    };
-    let mut additions = if ignore.exists() {
-        String::new()
-    } else {
-        "/.gitignore\n".to_owned()
-    };
-    for rule in [
-        "/cloud-session.json",
-        "/calendars.json",
-        "/index.db-cloud-*",
-    ] {
-        if !contents.lines().any(|line| line == rule) {
-            additions.push_str(rule);
-            additions.push('\n');
-        }
-    }
-    if !additions.is_empty() {
-        if !contents.is_empty() && !contents.ends_with('\n') {
-            additions.insert(0, '\n');
-        }
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(ignore)
-            .and_then(|mut f| {
-                f.write_all(additions.as_bytes())?;
-                f.sync_all()
-            })
-            .map_err(|_| GIT_ERROR)?;
-    }
+    bandito_core::prepare_metadata(root).map_err(|_| GIT_ERROR)?;
     check_git(root, true)
 }
 
@@ -505,7 +477,7 @@ pub(super) async fn cloud_sync_now(state: State<'_, Shared>) -> Result<CloudSync
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kora_core::Vault;
+    use bandito_core::Vault;
     use tempfile::TempDir;
 
     fn vault() -> (TempDir, Vault, Access) {
@@ -513,6 +485,87 @@ mod tests {
         let vault = Vault::open(root.path()).unwrap();
         let access = Access::open(vault.root().into()).unwrap();
         (root, vault, access)
+    }
+
+    #[test]
+    fn legacy_desktop_vault_preserves_notes_calendars_session_and_encrypted_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let vault = Vault::open(root).unwrap();
+        let note = vault
+            .create_note("today", "Migration fixture", "An existing note", "test")
+            .unwrap();
+        drop(vault);
+        let old = root.join(".kora");
+        fs::rename(root.join(".bandito"), &old).unwrap();
+        let calendars = br#"[{"id":"work","kind":"ics","name":"Work","enabled":true,"url":"https://example.org/fixture.ics","eventCount":2}]"#;
+        let session = br#"{"server_url":"https://example.org","token":"fixture-token","email":"demo@example.org","display_name":"Demo","last_version":7}"#;
+        fs::write(old.join("calendars.json"), calendars).unwrap();
+        fs::write(old.join("cloud-session.json"), session).unwrap();
+        let secrets = bandito_secrets::SecretVault::open(old.join("secrets")).unwrap();
+        secrets.set("example", "fixture-secret", "test").unwrap();
+        let ciphertext = fs::read(secrets.dir().join("secrets.enc.json")).unwrap();
+        drop(secrets);
+
+        // Cloud can be the first reader, before the desktop opens the vault.
+        let access = Access::open(root.to_owned()).unwrap();
+        let restored = access.load().unwrap().unwrap();
+        assert_eq!(
+            (restored.token.as_str(), restored.last_version),
+            ("fixture-token", 7)
+        );
+        let sources = crate::calendar::sources(root).unwrap();
+        assert_eq!(
+            sources[0].url.as_deref(),
+            Some("https://example.org/fixture.ics")
+        );
+        let services = crate::Services {
+            vault: Vault::open(root).unwrap(),
+            sync: bandito_sync::SyncEngine::new(root),
+        };
+        assert!(services
+            .vault
+            .get_topic("today")
+            .unwrap()
+            .unwrap()
+            .notes
+            .contains(&note));
+        let secrets = services.secrets().unwrap();
+        assert_eq!(
+            secrets.get("example").unwrap().as_deref(),
+            Some("fixture-secret")
+        );
+        assert_eq!(
+            fs::read(secrets.dir().join("secrets.enc.json")).unwrap(),
+            ciphertext
+        );
+        assert_eq!(fs::read(root.join(SESSION)).unwrap(), session);
+        assert_eq!(fs::read(root.join(CALENDARS)).unwrap(), calendars);
+        assert!(!old.exists());
+    }
+
+    #[test]
+    fn migrated_private_files_tracked_at_legacy_paths_still_block_git_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let old = root.join(".kora");
+        fs::create_dir(&old).unwrap();
+        let git = |args: &[&str]| {
+            Command::new("git")
+                .current_dir(root)
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        };
+        assert!(git(&["init", "--quiet"]));
+        fs::write(old.join("calendars.json"), "[]").unwrap();
+        assert!(git(&["add", "--force", "--", ".kora/calendars.json"]));
+        let access = Access::open(root.to_owned()).unwrap();
+        assert!(!old.exists());
+        assert!(prepare_ignore(&access.root).is_err());
+        assert!(verify_local_files_ignored(&access.root).is_err());
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -700,7 +753,7 @@ mod tests {
         };
         assert!(git(&["init", "--quiet"]).status.success());
         fs::write(
-            access.root.join(".kora/.gitignore"),
+            access.root.join(".bandito/.gitignore"),
             "/cloud-session.json\n/index.db-cloud-*\n",
         )
         .unwrap();
@@ -740,7 +793,7 @@ mod tests {
         // A checkout can replace the root rules, including with a negation.
         fs::write(
             access.root.join(".gitignore"),
-            "!.kora/cloud-session.json\n",
+            "!.bandito/cloud-session.json\n",
         )
         .unwrap();
         assert!(git(&["add", "--all"]).status.success());

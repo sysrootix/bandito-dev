@@ -1,6 +1,6 @@
-# Building a Source Plugin for Kora
+# Building a Source Plugin for Bandito
 
-Kora plugins live in `plugins/<plugin-name>/` and follow a tiny, language-agnostic contract so anyone can submit a PR in one evening.
+Bandito plugins live in `plugins/<plugin-name>/` and follow a tiny, language-agnostic contract so anyone can submit a PR in one evening.
 
 ## Plugin Structure
 ```text

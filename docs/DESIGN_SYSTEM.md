@@ -1,4 +1,4 @@
-# Kora Design System — Warm Graphite v1
+# Bandito Design System — Warm Graphite v1
 
 Unified cross-platform design language (macOS first → Windows, Linux, iOS, Android).
 

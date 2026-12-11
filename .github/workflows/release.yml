@@ -42,7 +42,7 @@ jobs:
         with:
           projectPath: apps/desktop
           tagName: ${{ github.ref_name }}
-          releaseName: 'Kora ${{ github.ref_name }}'
+          releaseName: 'Bandito ${{ github.ref_name }}'
           releaseBody: 'See CHANGELOG or commits for details.'
           releaseDraft: true
           prerelease: true

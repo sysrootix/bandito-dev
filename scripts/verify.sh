@@ -15,8 +15,8 @@ cargo test --workspace
 
 if [ -f "apps/desktop/package.json" ]; then
   echo "==> Desktop frontend typecheck & build"
-  pnpm --filter @kora/desktop typecheck
-  pnpm --filter @kora/desktop build
+  pnpm --filter @bandito/desktop typecheck
+  pnpm --filter @bandito/desktop build
 fi
 
 if [ -f "apps/desktop/src-tauri/Cargo.toml" ]; then

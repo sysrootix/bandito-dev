@@ -1,9 +1,9 @@
 use super::{sync_vault, with_services, Result, Shared};
-use kora_core::model::SyncStatus;
-use kora_discover::{DiscoveryEnv, DiscoveryReport, GranolaImportReport};
+use bandito_core::model::SyncStatus;
+use bandito_discover::{DiscoveryEnv, DiscoveryReport, GranolaImportReport};
 use std::{
     io::{Read, Seek},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Duration,
 };
@@ -23,32 +23,43 @@ pub(super) fn executable(name: &str) -> Option<PathBuf> {
     })
 }
 
-fn kora_binary() -> Option<PathBuf> {
-    let sibling = std::env::current_exe()
-        .ok()
-        .map(|path| path.with_file_name("kora"));
-    let home = dirs::home_dir();
-    [
-        sibling,
-        home.as_ref().map(|h| h.join("code/kora/target/debug/kora")),
-        home.as_ref()
-            .map(|h| h.join("code/kora/target/release/kora")),
-    ]
-    .into_iter()
-    .flatten()
-    .find_map(|path| which::which(path).ok())
-    .or_else(|| executable("kora"))
+fn bandito_binary() -> Option<PathBuf> {
+    let name = format!("bandito{}", std::env::consts::EXE_SUFFIX);
+    let desktop = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let mut candidates = vec![desktop.with_file_name(&name)];
+    if cfg!(debug_assertions) {
+        if let Some(workspace) = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(3) {
+            candidates.push(workspace.join("target/debug").join(&name));
+            candidates.push(workspace.join("target/release").join(&name));
+        }
+    }
+    candidates.extend(executable(&name));
+    candidates.into_iter().find_map(|path| {
+        let path = which::which(path).ok()?;
+        if desktop == path.canonicalize().ok()? {
+            return None;
+        }
+        let help = command_stdout(Command::new(&path).arg("--help"))?;
+        (help.contains("Manage your local Bandito memory vault") && help.contains("--vault"))
+            .then_some(path)
+    })
 }
 
 // Discovery returns repo names without visibility. Keep the one-click destination
 // picker private, including a fresh visibility check before the first push.
 fn github_query(args: &[&str]) -> Option<String> {
+    command_stdout(
+        Command::new(executable("gh")?)
+            .args(args)
+            .env("GH_HOST", "github.com")
+            .env("GH_PROMPT_DISABLED", "1")
+            .env("GH_NO_UPDATE_NOTIFIER", "1"),
+    )
+}
+
+fn command_stdout(command: &mut Command) -> Option<String> {
     let mut stdout = tempfile::tempfile().ok()?;
-    let mut child = Command::new(executable("gh")?)
-        .args(args)
-        .env("GH_HOST", "github.com")
-        .env("GH_PROMPT_DISABLED", "1")
-        .env("GH_NO_UPDATE_NOTIFIER", "1")
+    let mut child = command
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(stdout.try_clone().ok()?)
@@ -101,7 +112,14 @@ pub(super) fn verify_private_repo(url: &str) -> Result<()> {
 #[tauri::command]
 pub(super) async fn discover_environment() -> Result<DiscoveryReport> {
     tauri::async_runtime::spawn_blocking(|| {
-        let mut report = DiscoveryEnv::system().discover_all("bandito");
+        let binary = bandito_binary();
+        let env = DiscoveryEnv::system().with_memory_cli(binary.as_deref());
+        if let Some(binary) = binary.as_deref().and_then(Path::to_str) {
+            if env.migrate_mcp_configs(binary).is_err() {
+                eprintln!("Не удалось обновить одно или несколько подключений MCP.");
+            }
+        }
+        let mut report = env.discover_all("bandito");
         if report.github.authenticated {
             let private = github_query(&[
                 "repo",
@@ -134,8 +152,8 @@ pub(super) async fn connect_discovered_tool(
     allowed_topics: Vec<String>,
 ) -> Result<String> {
     with_services(state, move |s| {
-        let binary =
-            kora_binary().ok_or("Для подключения установите команду kora и повторите попытку.")?;
+        let binary = bandito_binary()
+            .ok_or("Для подключения установите команду bandito и повторите попытку.")?;
         let topics = s
             .vault
             .list_topics()
@@ -149,7 +167,7 @@ pub(super) async fn connect_discovered_tool(
         DiscoveryEnv::system()
             .connect_tool(
                 &tool_id,
-                binary.to_str().ok_or("Не удалось открыть kora.")?,
+                binary.to_str().ok_or("Не удалось открыть bandito.")?,
                 s.vault.root(),
                 &allowed_topics,
             )
@@ -167,6 +185,7 @@ pub(super) async fn disconnect_discovered_tool(
 ) -> Result<String> {
     with_services(state, move |_| {
         DiscoveryEnv::system()
+            .with_memory_cli(bandito_binary().as_deref())
             .disconnect_tool(&tool_id)
             .map_err(|_| {
                 "Не удалось отключить приложение. Проверьте доступ к его настройкам.".into()
@@ -211,7 +230,7 @@ pub(super) async fn github_create_repo_and_attach(
     repo_name: String,
 ) -> Result<SyncStatus> {
     with_services(state, move |s| {
-        let url = kora_discover::github_create_private_repo(repo_name.trim())
+        let url = bandito_discover::github_create_private_repo(repo_name.trim())
             .map_err(|_| "Проверьте имя, доступ к GitHub и список репозиториев перед повтором.")?;
         sync_vault(s, Some(&url)).map_err(|_| {
             "Репозиторий создан. Для повторной отправки выберите его в списке существующих.".into()
