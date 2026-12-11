@@ -1,5 +1,9 @@
 import { dateKey } from "./calendarDate";
 import type {
+  ApprovedHarvestItem,
+  HarvestApplyResult,
+  HarvestExtractResult,
+  HarvestSourceInfo,
   CalendarEventItem,
   CalendarSource,
   FolderImportResult,
@@ -703,3 +707,151 @@ export const demoDictation = {
     }
   },
 };
+
+export const demoHarvestSources: HarvestSourceInfo[] = [
+  {
+    id: "codex",
+    name: "Codex",
+    sessionCount: 32,
+    available: true,
+    hint: "Найдено 32 чата · возьмём 20 свежих",
+  },
+  {
+    id: "claude",
+    name: "Claude Code",
+    sessionCount: 12,
+    available: true,
+    hint: "Найдено 12 чатов",
+  },
+  {
+    id: "granola",
+    name: "Granola",
+    sessionCount: 3,
+    available: true,
+    hint: "Найдено 3 заметки",
+  },
+];
+
+export function demoExtractMemories(
+  vault: VaultSnapshot,
+  ids: string[],
+): HarvestExtractResult {
+  const samples = [
+    [
+      "codex",
+      "Сайт мастерской",
+      "Для сайта мастерской готовлю каталог работ. У каждой работы будут фото, размеры и история создания.",
+      "Мои проекты",
+      "Codex · 5 чатов",
+    ],
+    [
+      "codex",
+      "Как показывать макеты",
+      "Мне удобнее сравнивать два варианта на одном примере. После выбора хочу увидеть работающий экран.",
+      "Предпочтения",
+      "Codex · 3 чата",
+    ],
+    [
+      "claude",
+      "Мой рабочий ритм",
+      "Утром выделяю час на работу над личным проектом. Обсуждения с командой планирую после обеда.",
+      "О себе",
+      "Claude Code · 2 чата",
+    ],
+    [
+      "claude",
+      "Подготовить фотографии",
+      "Для каталога нужно выбрать шесть фотографий изделий и подписать материал каждой работы.",
+      "Текущие задачи",
+      "Claude Code · 4 чата",
+    ],
+    [
+      "granola",
+      "Согласовать дату выставки",
+      "На встрече договорились уточнить свободные даты у площадки. После ответа можно готовить приглашения.",
+      "Текущие задачи",
+      "Granola · 1 заметка",
+    ],
+    [
+      "granola",
+      "Формат итогов встреч",
+      "В конце встречи фиксируем решение, ответственного и срок. Итоги храним одной короткой записью.",
+      "Вся моя память",
+      "Granola · 2 заметки",
+    ],
+  ];
+  return {
+    candidates: samples
+      .filter(([source]) => ids.includes(source))
+      .map(([, title, body, suggestedTopicTitle, sourceLabel]) => ({
+        id: "demo-" + title,
+        title,
+        body,
+        suggestedTopicTitle,
+        sourceLabel,
+        selected: true,
+        suggestedTopicId:
+          vault.topics.find(
+            (t) => t.title.toLowerCase() === suggestedTopicTitle.toLowerCase(),
+          )?.id ?? null,
+      })),
+    usedAi: false,
+    providerLabel: "Демо",
+    scannedSessions: demoHarvestSources
+      .filter((s) => ids.includes(s.id))
+      .reduce(
+        (count, s) => count + (s.id === "codex" ? 20 : s.sessionCount),
+        0,
+      ),
+    warning: "В веб-версии показан пример разбора вымышленных чатов.",
+  };
+}
+
+export function demoApplyMemories(
+  vault: VaultSnapshot,
+  items: ApprovedHarvestItem[],
+): HarvestApplyResult {
+  const result = { addedNotes: 0, createdTopics: 0, skippedDuplicates: 0 };
+  // Stage the demo batch so invalid or stale selections leave the preview intact.
+  const next = structuredClone(vault);
+  for (const item of items) {
+    const title = item.title.trim();
+    const body = item.body.trim();
+    if (!title || [...title].length > 90 || !body)
+      throw new Error("Проверьте заголовок и текст каждой карточки.");
+    let topic: Topic | undefined;
+    if (item.topicId) {
+      topic = next.topics.find((t) => t.id === item.topicId);
+      if (!topic) throw new Error("Выбранная тема недоступна.");
+    } else {
+      const name = item.newTopicTitle?.trim();
+      if (!name) throw new Error("Выберите тему для каждой карточки.");
+      topic = next.topics.find(
+        (t) => t.title.trim().toLowerCase() === name.toLowerCase(),
+      );
+      if (!topic) {
+        topic = demoCreateTopic(next, name, "Мои темы", "layers", false);
+        result.createdTopics++;
+      }
+    }
+    if (topic.notes.some((note) => note.title === title)) {
+      result.skippedDuplicates++;
+      continue;
+    }
+    const time = new Date().toISOString();
+    topic.notes.unshift({
+      id: crypto.randomUUID(),
+      topic_id: topic.id,
+      title,
+      body,
+      source: item.sourceLabel,
+      created_at: time,
+      updated_at: time,
+    });
+    topic.updated_at = time;
+    topic.unread++;
+    result.addedNotes++;
+  }
+  vault.topics = next.topics;
+  return result;
+}

@@ -277,7 +277,7 @@ export function SelectDropdown({
               </p>
             )}
           </div>,
-          document.body,
+          trigger.current?.closest("dialog") ?? document.body,
         )}
     </>
   );

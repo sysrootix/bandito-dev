@@ -12,6 +12,7 @@ import {
   Eraser,
   ListChecks,
   MessageCircle,
+  MessagesSquare,
   Mic,
   NotebookPen,
   Paperclip,
@@ -25,6 +26,7 @@ import { APP_NAME } from "../config/brand";
 import type { ChatProvider, MemoryAnswer, Note, Topic } from "../lib/model";
 import { errorMessage, IconButton, Mark, TopicIcon, when } from "./shared";
 import { SelectDropdown } from "./SelectDropdown";
+import { MemoryHarvester } from "./MemoryHarvester";
 import relief from "../assets/memory-relief.png";
 
 interface Exchange {
@@ -72,6 +74,16 @@ export function Memory({
   vaultBusy: boolean;
 }) {
   const [threads, setThreads] = useState<Record<string, Exchange[]>>({});
+  const [harvestOpen, setHarvestOpen] = useState(false);
+  const freshVault =
+    topics.reduce((count, topic) => count + topic.notes.length, 0) < 5;
+  const harvestShortcut = (
+    <button disabled={vaultBusy} onClick={() => setHarvestOpen(true)}>
+      <MessagesSquare />
+      <span>Собрать из чатов</span>
+      <ArrowUpRight />
+    </button>
+  );
   const scopeKey = JSON.stringify([provider.id, provider.allowedTopics]);
   const messages = threads[scopeKey] ?? [];
   const [draft, setDraft] = useState("");
@@ -275,6 +287,65 @@ export function Memory({
                   </p>
                 </div>
               </div>
+              {freshVault && (
+                <section className="harvest-intro">
+                  <div className="harvest-intro-icon">
+                    <MessagesSquare size={22} />
+                  </div>
+                  <div className="harvest-intro-copy">
+                    <h2>Наполнить память из ваших чатов</h2>
+                    <p>
+                      {APP_NAME} аккуратно просмотрит чаты Codex и Claude на
+                      этом Mac, выделит проекты, факты и задачи — а вы сами
+                      выберете, что сохранить.
+                    </p>
+                    <button
+                      className="primary harvest-intro-action"
+                      disabled={vaultBusy}
+                      onClick={() => setHarvestOpen(true)}
+                    >
+                      <Sparkles size={15} /> Собрать память с Mac
+                    </button>
+                  </div>
+                </section>
+              )}
+              <div className="starters harvest-starters">
+                <button
+                  onClick={() => {
+                    setMode("ask");
+                    setAttachment(null);
+                    setDraft(taskPrompt);
+                    input.current?.focus();
+                  }}
+                >
+                  <ListChecks />
+                  <span>Мои задачи</span>
+                  <ArrowUpRight />
+                </button>
+                <button
+                  onClick={() => {
+                    setMode("ask");
+                    setAttachment(null);
+                    setDraft(recentPrompt);
+                    input.current?.focus();
+                  }}
+                >
+                  <History />
+                  <span>Что нового?</span>
+                  <ArrowUpRight />
+                </button>
+                <button
+                  onClick={() => {
+                    setMode("save");
+                    input.current?.focus();
+                  }}
+                >
+                  <SquarePen />
+                  <span>Записать мысль</span>
+                  <ArrowUpRight />
+                </button>
+                {harvestShortcut}
+              </div>
               {!recent.length ? (
                 <section
                   className="first-memory"
@@ -306,92 +377,61 @@ export function Memory({
                   </div>
                 </section>
               ) : (
-                <>
-                  <div className="starters">
-                    <button
-                      onClick={() => {
-                        setMode("ask");
-                        setAttachment(null);
-                        setDraft(taskPrompt);
-                        input.current?.focus();
-                      }}
-                    >
-                      <ListChecks />
-                      <span>Мои задачи</span>
-                      <ArrowUpRight />
-                    </button>
-                    <button
-                      onClick={() => {
-                        setMode("ask");
-                        setAttachment(null);
-                        setDraft(recentPrompt);
-                        input.current?.focus();
-                      }}
-                    >
-                      <History />
-                      <span>Что нового?</span>
-                      <ArrowUpRight />
-                    </button>
-                    <button
-                      onClick={() => {
-                        setMode("save");
-                        input.current?.focus();
-                      }}
-                    >
-                      <SquarePen />
-                      <span>Записать мысль</span>
-                      <ArrowUpRight />
+                <section className="recent">
+                  <div className="section-line">
+                    <h2>Недавние записи</h2>
+                    {topics.some((topic) =>
+                      topic.notes.some((note) => note.source === "Пример"),
+                    ) && (
+                      <button
+                        className="pill clear-samples"
+                        disabled={vaultBusy || busy}
+                        onClick={async () => {
+                          if (await clearSamples()) report("Примеры очищены");
+                        }}
+                      >
+                        <Eraser size={12} /> Очистить примеры
+                      </button>
+                    )}
+                    <button className="subtle" onClick={showSearch}>
+                      Все записи <ArrowUpRight size={13} />
                     </button>
                   </div>
-                  <section className="recent">
-                    <div className="section-line">
-                      <h2>Недавние записи</h2>
-                      {topics.some((topic) =>
-                        topic.notes.some((note) => note.source === "Пример"),
-                      ) && (
-                        <button
-                          className="pill clear-samples"
-                          disabled={vaultBusy || busy}
-                          onClick={async () => {
-                            if (await clearSamples()) report("Примеры очищены");
-                          }}
-                        >
-                          <Eraser size={12} /> Очистить примеры
-                        </button>
-                      )}
-                      <button className="subtle" onClick={showSearch}>
-                        Все записи <ArrowUpRight size={13} />
+                  {recent.map(
+                    ({ topic, note }: { topic: Topic; note: Note }) => (
+                      <button
+                        className="recent-row"
+                        key={topic.id + note.id}
+                        onClick={() => open(topic.id, note.id)}
+                      >
+                        <TopicIcon topic={topic} />
+                        <span className="row-copy">
+                          <strong>{note.title}</strong>
+                          <small>
+                            {topic.title}
+                            <b>·</b>
+                            {note.source}
+                          </small>
+                        </span>
+                        <time>{when(note.updated_at)}</time>
+                        <ArrowUpRight size={14} />
                       </button>
-                    </div>
-                    {recent.map(
-                      ({ topic, note }: { topic: Topic; note: Note }) => (
-                        <button
-                          className="recent-row"
-                          key={topic.id + note.id}
-                          onClick={() => open(topic.id, note.id)}
-                        >
-                          <TopicIcon topic={topic} />
-                          <span className="row-copy">
-                            <strong>{note.title}</strong>
-                            <small>
-                              {topic.title}
-                              <b>·</b>
-                              {note.source}
-                            </small>
-                          </span>
-                          <time>{when(note.updated_at)}</time>
-                          <ArrowUpRight size={14} />
-                        </button>
-                      ),
-                    )}
-                  </section>
-                </>
+                    ),
+                  )}
+                </section>
               )}
             </>
           ) : (
             <div className="thread">
               <div className="section-line">
                 <h2>Разговор с памятью</h2>
+                <button
+                  className="subtle"
+                  disabled={vaultBusy}
+                  onClick={() => setHarvestOpen(true)}
+                >
+                  <MessagesSquare size={14} /> Собрать из чатов
+                </button>
                 <button
                   className="subtle"
                   disabled={busy}
@@ -606,6 +646,14 @@ export function Memory({
           </span>
         </div>
       </div>
+      {harvestOpen && active && (
+        <MemoryHarvester
+          topics={topics}
+          reload={reload}
+          report={report}
+          close={() => setHarvestOpen(false)}
+        />
+      )}
     </div>
   );
 }

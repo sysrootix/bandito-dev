@@ -1,0 +1,356 @@
+.harvest-intro {
+  display: flex;
+  align-items: flex-start;
+  gap: 15px;
+  margin-top: 14px;
+  padding: clamp(16px, 2vw, 24px);
+  border: 1px solid #584432;
+  border-radius: 14px;
+  background: linear-gradient(110deg, #2b241f, #201e1e 80%);
+}
+.harvest-intro-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  color: #efb184;
+  background: #3e3025;
+}
+.harvest-intro-copy {
+  min-width: 0;
+}
+.harvest-intro h2 {
+  font-size: clamp(18px, 1.8vw, 25px);
+  font-weight: 550;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+.harvest-intro p {
+  margin: 6px 0 12px;
+  max-width: 68ch;
+  font-size: 13px;
+  color: #c4b8ad;
+}
+.harvest-intro-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.starters.harvest-starters {
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+}
+.modal:has(> .harvest-body) {
+  width: min(720px, 92vw);
+  max-height: min(86dvh, 820px);
+  overflow: visible;
+  padding: 0;
+  background: var(--surface);
+}
+.modal[open]:has(> .harvest-body) {
+  display: flex;
+  flex-direction: column;
+}
+.modal:has(> .harvest-body) > header {
+  flex: none;
+  margin: 0;
+  padding: 18px clamp(16px, 3vw, 26px);
+  border-bottom: 1px solid var(--line);
+}
+.harvest-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 20px clamp(16px, 3vw, 26px) 24px;
+}
+.harvest-body:focus {
+  outline: none;
+}
+.harvest-body h3 {
+  font-weight: 560;
+  font-size: 16px;
+  letter-spacing: -0.025em;
+}
+.harvest-sources,
+.harvest-privacy,
+.harvest-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--canvas);
+}
+.harvest-sources {
+  margin-top: 12px;
+}
+.harvest-sources:empty {
+  display: none;
+}
+.harvest-source {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+}
+.harvest-source + .harvest-source {
+  border-top: 1px solid var(--line);
+}
+.harvest-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: #2b2521;
+  color: #e0b190;
+}
+.harvest-source > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.harvest-source strong,
+.harvest-card-head strong {
+  font-size: 14px;
+  font-weight: 540;
+}
+.harvest-source small,
+.harvest-card-head small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.harvest-source .switch,
+.harvest-ai .switch {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.harvest-privacy {
+  margin-top: 18px;
+  padding: 15px;
+}
+.harvest-privacy-title,
+.harvest-ai,
+.harvest-summary,
+.harvest-provider,
+.harvest-selection,
+.harvest-notice,
+.harvest-card-head,
+.harvest-footer {
+  display: flex;
+  align-items: center;
+}
+.harvest-privacy-title {
+  gap: 8px;
+  color: #e7bd9d;
+}
+.harvest-privacy-title strong {
+  font-weight: 540;
+}
+.harvest-ai {
+  margin: 14px 0 6px;
+}
+.harvest-body .harvest-muted,
+.harvest-privacy p,
+.harvest-analyzing p {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.harvest-analyzing {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-height: min(310px, 45vh);
+  text-align: center;
+}
+.harvest-pulse {
+  display: grid;
+  place-items: center;
+  width: 62px;
+  height: 62px;
+  margin-bottom: 18px;
+  border-radius: 20px;
+  background: #322920;
+  color: #efb17e;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .harvest-pulse {
+    animation: harvest-breathe 1.7s ease-in-out infinite alternate;
+  }
+  @keyframes harvest-breathe {
+    from {
+      opacity: 0.6;
+      transform: scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1.04);
+    }
+  }
+}
+.harvest-summary {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+}
+.harvest-provider {
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid #ccb0952e;
+  border-radius: 99px;
+  color: #d8bda7;
+  font-size: 11px;
+}
+.harvest-selection {
+  margin: 16px 0 10px;
+  gap: 9px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.harvest-selection button:hover:enabled,
+.harvest-cancel:hover:enabled {
+  color: var(--text);
+}
+.harvest-review {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.harvest-card + .harvest-card {
+  margin-top: 7px;
+}
+.harvest-card {
+  padding: 14px;
+}
+.harvest-card-head {
+  gap: 10px;
+}
+.harvest-card-head input {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
+}
+.harvest-card-head strong {
+  overflow-wrap: anywhere;
+}
+.harvest-card-head small {
+  margin-left: auto;
+}
+.harvest-card[data-selected="false"] .harvest-card-head strong {
+  color: var(--muted);
+}
+.harvest-card .harvest-card-body {
+  margin: 6px 0 0 26px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #c8c6c8;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.harvest-card-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 10px 0 0 26px;
+}
+.harvest-chip,
+.harvest-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.harvest-chip {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 8px;
+}
+.harvest-card-tools .select-trigger {
+  font-size: 11px;
+  padding: 5px 7px;
+  border-radius: 7px;
+}
+.harvest-edit {
+  padding: 5px 0;
+  margin-left: auto;
+}
+.harvest-edit:hover {
+  color: var(--text);
+}
+.harvest-fields {
+  display: grid;
+  gap: 10px;
+  margin: 10px 0 0 26px;
+}
+.harvest-fields label {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.harvest-fields input,
+.harvest-fields textarea {
+  width: 100%;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.harvest-notice {
+  align-items: flex-start;
+  gap: 8px;
+  border-left: 2px solid #aa744d;
+  margin-top: 13px;
+  padding: 5px 10px;
+  color: #e6bd9c;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.harvest-notice svg {
+  margin-top: 2px;
+}
+.harvest-footer {
+  position: sticky;
+  bottom: 0;
+  flex: none;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px clamp(16px, 3vw, 26px);
+  border-radius: 0 0 16px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.harvest-cancel {
+  padding: 8px 0;
+  color: var(--muted);
+}
+.harvest-footer .primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+@media (max-width: 480px) {
+  .harvest-card .harvest-card-body,
+  .harvest-card-tools,
+  .harvest-fields {
+    margin-left: 0;
+  }
+  .harvest-intro {
+    gap: 10px;
+  }
+  .harvest-intro-icon {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+  }
+  .harvest-intro-icon svg {
+    width: 17px;
+  }
+  .starters.harvest-starters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

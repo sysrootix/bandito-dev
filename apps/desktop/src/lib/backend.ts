@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
   makeDemo,
+  demoHarvestSources,
+  demoExtractMemories,
+  demoApplyMemories,
   demoAsk,
   demoDictation,
   demoCalendarSources,
@@ -22,6 +25,10 @@ import {
   demoCloudSync,
 } from "./demo";
 import type {
+  ApprovedHarvestItem,
+  HarvestApplyResult,
+  HarvestExtractResult,
+  HarvestSourceInfo,
   CalendarEventItem,
   CalendarSource,
   FolderImportResult,
@@ -58,6 +65,22 @@ async function call<T>(
 }
 const now = () => new Date().toISOString();
 export const backend = {
+  scanDeviceMemories: () =>
+    call<HarvestSourceInfo[]>(
+      "scan_device_memories",
+      {},
+      () => demoHarvestSources,
+    ),
+  extractDeviceMemories: (sourceIds: string[], useAi: boolean) =>
+    call<HarvestExtractResult>(
+      "extract_device_memories",
+      { sourceIds, useAi },
+      () => demoExtractMemories(demo!, sourceIds),
+    ),
+  applyHarvestedMemories: (items: ApprovedHarvestItem[]) =>
+    call<HarvestApplyResult>("apply_harvested_memories", { items }, () =>
+      demoApplyMemories(demo!, items),
+    ),
   askAiMemory: (args: {
     provider: string;
     question: string;

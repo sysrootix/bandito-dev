@@ -180,3 +180,43 @@ export interface FolderImportResult {
   folderPath?: string;
   importedNotes: number;
 }
+
+export interface HarvestSourceInfo {
+  id: string;
+  name: string;
+  sessionCount: number;
+  available: boolean;
+  hint: string;
+}
+
+export interface HarvestCandidate {
+  id: string;
+  title: string;
+  body: string;
+  suggestedTopicTitle: string;
+  suggestedTopicId: string | null;
+  sourceLabel: string;
+  selected: boolean;
+}
+
+export interface HarvestExtractResult {
+  candidates: HarvestCandidate[];
+  usedAi: boolean;
+  providerLabel: string;
+  scannedSessions: number;
+  warning: string | null;
+}
+
+export interface ApprovedHarvestItem {
+  title: string;
+  body: string;
+  topicId: string | null;
+  newTopicTitle: string | null;
+  sourceLabel: string;
+}
+
+export interface HarvestApplyResult {
+  addedNotes: number;
+  createdTopics: number;
+  skippedDuplicates: number;
+}
