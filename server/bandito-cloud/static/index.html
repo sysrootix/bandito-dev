@@ -1,56 +1,1986 @@
 <!doctype html>
 <html lang="ru">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="color-scheme" content="dark">
-  <meta name="description" content="Bandito собирает заметки, решения и задачи в локальной памяти на вашем Mac.">
-  <link rel="icon" type="image/png" href="/bandito-avatar.png">
-  <title>Bandito — память для ваших AI-инструментов</title>
-  <style>
-    :root { --bg:#141416; --surface:#1d1d20; --line:#343437; --ink:#f4f4f6; --muted:#aaaab2; --accent:#eb8728;
-      font-family:Geist,Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink) }
-    * { box-sizing:border-box }
-    body { max-width:1180px; margin:auto; padding:0 clamp(22px,5vw,72px) }
-    header,footer { display:flex; align-items:center; justify-content:space-between; padding:23px 0; border-bottom:1px solid var(--line) }
-    .brand { display:inline-flex; gap:10px; align-items:center; font-weight:700; font-size:20px; letter-spacing:-.05em }
-    .mark { width:30px; height:30px; border:1px solid var(--line); border-radius:26%; background:var(--surface) }
-    a { color:inherit; text-underline-offset:4px }
-    a:focus-visible,summary:focus-visible { outline:2px solid var(--accent); outline-offset:5px }
-    header a { color:var(--muted); font-size:14px }
-    main { min-height:65vh; display:grid; grid-template-columns:1.2fr 1fr; gap:clamp(28px,6vw,82px); align-items:center; padding:clamp(64px,10vw,145px) 0 }
-    h1 { margin:0; font-weight:550; font-size:clamp(48px,6vw,82px); line-height:1.01; letter-spacing:-.065em }
-    h1 em { color:var(--accent); font-style:normal }
-    .pitch { max-width:40ch; margin:22px 0 30px; color:var(--muted); font-size:18px; line-height:1.5 }
-    .button { display:inline-flex; align-items:center; gap:18px; background:var(--accent); color:#21170f; padding:13px 20px; border-radius:10px; text-decoration:none; font-weight:650 }
-    .button:hover { background:#ffa552 }
-    .notebook { position:relative; isolation:isolate; margin:12px 10px; padding:26px; background:var(--surface); border:1px solid var(--line); border-radius:14px }
-    .notebook::before { content:""; position:absolute; z-index:-1; inset:-9px 10px auto; height:7px; border-radius:10px 10px 0 0; background:#373432 }
-    .notebook h2 { margin:0 0 25px; font-size:13px; color:var(--muted); font-weight:500 }
-    details { border-top:1px solid var(--line); padding:15px 0 }
-    details:last-child { padding-bottom:0 }
-    summary { cursor:pointer; font-weight:550; font-size:17px }
-    summary::marker { color:var(--accent); font-size:.8em }
-    details p { margin:12px 0 0 18px; color:var(--muted); font-size:15px; line-height:1.55 }
-    footer { border-bottom:0; border-top:1px solid var(--line); gap:20px; color:var(--muted); font-size:14px }
-    @media(max-width:740px) { main { grid-template-columns:1fr; padding:50px 0; gap:44px } .notebook { margin:0 } footer { flex-wrap:wrap } }
-  </style>
-</head>
-<body>
-  <header><span class="brand"><img class="mark" src="/bandito-avatar.png" width="30" height="30" alt="">Bandito</span><a href="https://github.com/sysrootix/bandito-dev">GitHub ↗</a></header>
-  <main>
-    <section aria-labelledby="pitch">
-      <h1 id="pitch">Одна память<br>для <em>ваших AI</em></h1>
-      <p class="pitch">Храните заметки, задачи и решения на вашем Mac. Открывайте нужные темы для AI и переносите их между устройствами.</p>
-      <a class="button" href="https://github.com/sysrootix/bandito-dev/releases">Сборки для macOS <span aria-hidden="true">↓</span></a>
-    </section>
-    <section class="notebook" aria-labelledby="notebook-title">
-      <h2 id="notebook-title">Пример блокнота · Поездка</h2>
-      <details open><summary>Маршрут на выходные</summary><p>В субботу утром — поезд до моря. Последний участок пройдём пешком вдоль берега.</p></details>
-      <details><summary>Что взять с собой</summary><p>Скачанная карта, термос и непромокаемая куртка.</p></details>
-      <details><summary>Идея для следующей поездки</summary><p>Остаться на ночь и встретить рассвет у маяка.</p></details>
-    </section>
-  </main>
-  <footer><span lang="en">One local memory for your notes, tasks and AI tools.</span><span>bandito.dev</span></footer>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="Bandito объединяет заметки, чаты нейросетей, почту, календарь и пароли в личной памяти на вашем Mac."
+    />
+    <link rel="icon" href="/bandito-avatar.png" />
+    <title>Bandito — личная память для ваших нейросетей</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0d0d10;
+        --panel: #16161a;
+        --text: #f6f3ee;
+        --muted: #aaa7a5;
+        --accent: #eb8728;
+        --line: #303034;
+        --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+        font-family:
+          Geist,
+          -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          sans-serif;
+        color: var(--text);
+        background: var(--bg);
+        scroll-behavior: smooth;
+        scroll-padding-top: 94px;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      button {
+        font: inherit;
+        color: inherit;
+      }
+      a:focus-visible,
+      button:focus-visible,
+      [role="tabpanel"]:focus-visible {
+        outline: 2px solid #ffbc79;
+        outline-offset: 4px;
+      }
+      .wrap {
+        width: min(1192px, calc(100% - 96px));
+        margin: auto;
+      }
+      .icon {
+        width: 1.25em;
+        height: 1.25em;
+        display: inline-block;
+        flex: none;
+        vertical-align: middle;
+      }
+      .defs {
+        position: absolute;
+        width: 0;
+        height: 0;
+        overflow: hidden;
+      }
+      .skip {
+        position: fixed;
+        top: -80px;
+        z-index: 10;
+        padding: 12px;
+        background: #333;
+      }
+      .skip:focus {
+        top: 10px;
+      }
+      .top {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        border-bottom: 1px solid #ffffff13;
+        background: #101013de;
+        backdrop-filter: blur(20px);
+      }
+      .top-inner,
+      footer .wrap {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+      }
+      .top-inner {
+        height: 70px;
+      }
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        font-size: 24px;
+        font-weight: 680;
+        letter-spacing: -1.4px;
+      }
+      .brand .icon {
+        width: 37px;
+        height: 33px;
+      }
+      nav {
+        display: flex;
+        align-items: center;
+        gap: 25px;
+        font-size: 14px;
+        color: #bebbb8;
+      }
+      nav a:hover,
+      footer a:hover {
+        color: white;
+      }
+      .button,
+      .link-button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        min-height: 47px;
+        padding: 0 21px;
+        border-radius: 10px;
+        font-weight: 650;
+        font-size: 15px;
+      }
+      .button {
+        background: #ab5317;
+        color: white;
+        border: 1px solid #fba155b3;
+        background-image: linear-gradient(145deg, #b75b17, #9c4713);
+        box-shadow: inset 0 1px 0 #ffcd9c35;
+      }
+      .button:hover {
+        background: #ae5619;
+      }
+      .top .button {
+        min-height: 38px;
+        padding: 0 15px;
+        font-size: 13px;
+      }
+      .button .icon {
+        width: 17px;
+        height: 17px;
+      }
+      .link-button {
+        border: 1px solid #484441;
+        background: #1b1a1b;
+      }
+      .link-button:hover {
+        border-color: #796a5c;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 11px;
+      }
+      .hero {
+        position: relative;
+        overflow: hidden;
+        isolation: isolate;
+        background: radial-gradient(
+          ellipse at 77% 50%,
+          #38221660,
+          transparent 42%
+        );
+      }
+      .hero-grid {
+        display: grid;
+        grid-template-columns: 1.28fr 1fr;
+        align-items: center;
+        min-height: 536px;
+        padding: 54px 0 56px;
+        gap: 8px;
+      }
+      .intro {
+        z-index: 1;
+      }
+      .eyebrow,
+      .meta {
+        font: 600 11px/1.4 var(--mono);
+        letter-spacing: 0.13em;
+        text-transform: uppercase;
+        color: #eea569;
+      }
+      .eyebrow {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .eyebrow::before {
+        content: "";
+        width: 23px;
+        height: 1px;
+        background: currentColor;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(49px, 5.2vw, 77px);
+        font-weight: 590;
+        line-height: 1.015;
+        letter-spacing: -0.066em;
+        margin: 20px 0 22px;
+      }
+      h1 span {
+        display: block;
+      }
+      h1 em {
+        color: #f39a4e;
+        font-style: normal;
+      }
+      .pitch {
+        font-size: clamp(16px, 1.3vw, 19px);
+        color: #b6b2b0;
+        line-height: 1.5;
+        max-width: 565px;
+        margin-bottom: 27px;
+      }
+      .sky {
+        width: 100%;
+        position: relative;
+        aspect-ratio: 1.14;
+      }
+      .sky canvas {
+        width: 100%;
+        height: 100%;
+        position: absolute;
+        inset: 0;
+      }
+      .preview {
+        border: 1px solid #403a34;
+        border-radius: 18px;
+        overflow: hidden;
+        background: #18181b;
+        box-shadow: 0 16px 52px #0003;
+      }
+      .titlebar {
+        height: 43px;
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+        padding: 0 17px;
+        border-bottom: 1px solid var(--line);
+        background: #202023;
+        font-size: 12px;
+        color: #c2bfbd;
+      }
+      .lights {
+        display: flex;
+        gap: 6px;
+      }
+      .lights i {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: #e87567;
+      }
+      .lights i:nth-child(2) {
+        background: #e6b35c;
+      }
+      .lights i:nth-child(3) {
+        background: #79b980;
+      }
+      .status {
+        justify-self: end;
+        color: #a3ae9e;
+      }
+      .status::before {
+        content: "";
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #83b99b;
+        margin-right: 7px;
+      }
+      .app {
+        display: grid;
+        grid-template-columns: 186px 1fr;
+        min-height: 306px;
+      }
+      .sidebar {
+        padding: 23px 12px;
+        background: #151518;
+        border-right: 1px solid var(--line);
+      }
+      .side-label,
+      .pane-label {
+        font: 500 10px var(--mono);
+        letter-spacing: 0.13em;
+        color: #99928c;
+        text-transform: uppercase;
+      }
+      .side-label {
+        padding: 0 10px;
+        margin-bottom: 12px;
+      }
+      .tabs {
+        display: grid;
+        gap: 3px;
+      }
+      .tabs button {
+        background: transparent;
+        border: 1px solid transparent;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        cursor: pointer;
+        padding: 9px 10px;
+        text-align: left;
+        color: #aaa7a6;
+        font-size: 13px;
+        border-radius: 7px;
+      }
+      .tabs .icon {
+        width: 16px;
+        height: 16px;
+      }
+      .tabs button[aria-selected="true"] {
+        background: #35271f;
+        border-color: #543b29;
+        color: #ffb779;
+      }
+      .tabs button:hover {
+        background: #2b2624;
+      }
+      .screen {
+        padding: 25px 32px;
+        min-width: 0;
+      }
+      .screen h2 {
+        font-size: 27px;
+        letter-spacing: -0.045em;
+        margin: 5px 0 14px;
+      }
+      .searchbox {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        color: #a7a4a3;
+        background: #202023;
+        border: 1px solid #363539;
+        padding: 9px 12px;
+        border-radius: 7px;
+      }
+      .searchbox .icon {
+        width: 14px;
+      }
+      .items {
+        display: grid;
+        margin-top: 8px;
+      }
+      .item {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        border-bottom: 1px solid #2b2b2e;
+        padding: 10px 0;
+      }
+      .item:last-child {
+        border: 0;
+      }
+      .tile {
+        display: grid;
+        place-items: center;
+        border-radius: 7px;
+        width: 33px;
+        height: 33px;
+        background: #302723;
+        color: #edab76;
+      }
+      .item:nth-child(2) .tile {
+        color: #b3bf9b;
+        background: #282e26;
+      }
+      .item:nth-child(3) .tile {
+        color: #cbb799;
+        background: #302b25;
+      }
+      .tile .icon {
+        width: 17px;
+        height: 17px;
+      }
+      .item b {
+        display: block;
+        font-weight: 520;
+        font-size: 14px;
+      }
+      .item small {
+        display: block;
+        color: #a09c99;
+        font-size: 11px;
+        margin-top: 3px;
+      }
+      .item time {
+        margin-left: auto;
+        white-space: nowrap;
+        color: #aaa29b;
+        font: 11px var(--mono);
+      }
+      .integrations,
+      .features {
+        padding-top: 90px;
+      }
+      .section-heading {
+        font-size: clamp(33px, 4vw, 54px);
+        font-weight: 560;
+        letter-spacing: -0.06em;
+        line-height: 1.08;
+        margin: 13px 0 27px;
+      }
+      .brands {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 9px;
+      }
+      .chip {
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        padding: 10px 14px;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        background: #171719;
+        font-size: 14px;
+      }
+      .chip .icon {
+        width: 20px;
+        height: 20px;
+      }
+      .bento {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+      }
+      .card {
+        position: relative;
+        overflow: hidden;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 22px 23px 25px;
+        isolation: isolate;
+      }
+      .card:before {
+        content: "";
+        inset: 0;
+        position: absolute;
+        pointer-events: none;
+        opacity: 0;
+        background: radial-gradient(
+          250px circle at var(--x, 50%) var(--y, 50%),
+          #eb87281c,
+          transparent
+        );
+        transition: opacity 0.2s;
+        z-index: -1;
+      }
+      .card:hover:before {
+        opacity: 1;
+      }
+      .card h3 {
+        font-size: 23px;
+        line-height: 1.1;
+        letter-spacing: -0.047em;
+        font-weight: 560;
+        margin: 19px 0 9px;
+      }
+      .card p {
+        color: #aaa7a5;
+        font-size: 14px;
+        line-height: 1.5;
+      }
+      .mini {
+        height: 66px;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        color: #e6ac7e;
+      }
+      .mini .token {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 40px;
+        height: 36px;
+        padding: 0 9px;
+        border: 1px solid #584134;
+        background: #2b211c;
+        border-radius: 8px;
+        font: 12px var(--mono);
+      }
+      .mini .line {
+        height: 1px;
+        width: 24px;
+        background: #76533b;
+      }
+      .mini .bars {
+        display: flex;
+        align-items: end;
+        gap: 4px;
+        height: 33px;
+      }
+      .bars i {
+        width: 7px;
+        background: #d68d54;
+        border-radius: 2px;
+      }
+      .privacy {
+        scroll-margin-top: 90px;
+      }
+      footer {
+        margin-top: 83px;
+        border-top: 1px solid var(--line);
+        padding: 28px 0;
+      }
+      footer .brand {
+        font-size: 20px;
+      }
+      footer nav {
+        gap: 18px;
+        font-size: 13px;
+        flex-wrap: wrap;
+      }
+      @media (max-width: 920px) {
+        .wrap {
+          width: calc(100% - 60px);
+        }
+        .hero-grid {
+          grid-template-columns: 1.4fr 1fr;
+          min-height: 480px;
+        }
+        .top nav {
+          gap: 14px;
+        }
+        .top nav a:last-child {
+          display: none;
+        }
+        .bento {
+          grid-template-columns: repeat(2, 1fr);
+        }
+      }
+      @media (max-width: 700px) {
+        .wrap {
+          width: calc(100% - 36px);
+        }
+        .top-inner {
+          height: 59px;
+        }
+        .top nav {
+          display: none;
+        }
+        .brand {
+          font-size: 22px;
+        }
+        .top .button {
+          padding: 0 10px;
+        }
+        .hero-grid {
+          grid-template-columns: 1fr;
+          gap: 0;
+          padding: 38px 0 10px;
+        }
+        .hero h1 {
+          font-size: clamp(44px, 8.6vw, 59px);
+          margin: 17px 0;
+        }
+        .pitch {
+          margin-bottom: 22px;
+        }
+        .sky {
+          max-width: 395px;
+          margin: auto;
+          aspect-ratio: 1.65;
+        }
+        .hero .button,
+        .link-button {
+          min-height: 44px;
+          font-size: 13px;
+          padding: 0 14px;
+        }
+        .app {
+          display: block;
+        }
+        .sidebar {
+          padding: 8px 5px;
+          border-right: 0;
+          border-bottom: 1px solid var(--line);
+        }
+        .side-label {
+          display: none;
+        }
+        .tabs {
+          display: flex;
+          justify-content: space-around;
+          gap: 0;
+        }
+        .tabs button {
+          display: flex;
+          flex-direction: column;
+          font-size: 10px;
+          gap: 4px;
+          padding: 7px 3px;
+          min-width: 0;
+        }
+        .titlebar {
+          height: 35px;
+          font-size: 10px;
+          padding: 0 10px;
+        }
+        .lights i {
+          width: 8px;
+          height: 8px;
+        }
+        .screen {
+          padding: 20px 14px;
+        }
+        .screen h2 {
+          font-size: 24px;
+        }
+        .item {
+          gap: 8px;
+        }
+        .item b {
+          font-size: 12px;
+        }
+        .item small,
+        .item time {
+          font-size: 10px;
+        }
+        .integrations,
+        .features {
+          padding-top: 54px;
+        }
+        .bento {
+          gap: 9px;
+        }
+        .card {
+          padding: 16px;
+        }
+        .card h3 {
+          font-size: 20px;
+        }
+        .card p {
+          font-size: 13px;
+        }
+        footer {
+          margin-top: 48px;
+        }
+        footer .wrap {
+          align-items: start;
+          flex-direction: column;
+        }
+        .chip {
+          font-size: 12px;
+          padding: 8px 10px;
+        }
+      }
+      @media (max-width: 500px) {
+        .bento {
+          grid-template-columns: 1fr;
+        }
+        .mini {
+          height: 46px;
+        }
+        .card h3 {
+          margin-top: 10px;
+        }
+        .sky {
+          aspect-ratio: 1.7;
+        }
+        .item time {
+          max-width: 24%;
+          text-align: right;
+        }
+        .brand .icon {
+          width: 31px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        :root {
+          scroll-behavior: auto;
+        }
+        *,
+        *:before,
+        *:after {
+          transition: none !important;
+          animation: none !important;
+        }
+      }
+      .mobile-links {
+        display: none;
+      }
+      .hero-grid {
+        position: relative;
+        grid-template-columns: 1.1fr 1fr;
+        gap: clamp(26px, 3vw, 44px);
+        min-height: 580px;
+      }
+      .hero .sky {
+        pointer-events: none;
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        right: -12%;
+        width: 74%;
+        height: 100%;
+        max-width: none;
+        z-index: -1;
+        opacity: 0.85;
+      }
+      .hero .preview {
+        background: #18181b;
+        box-shadow:
+          0 18px 65px #0005,
+          0 0 70px #ec813411;
+      }
+      .hero .app {
+        grid-template-columns: 134px 1fr;
+        min-height: 297px;
+      }
+      .hero .screen {
+        padding: 19px 17px;
+      }
+      .hero .sidebar {
+        padding: 20px 7px;
+      }
+      .hero .tabs button {
+        font-size: 12px;
+        gap: 6px;
+      }
+      .window-brand {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+      }
+      .window-brand .icon {
+        width: 16px;
+        height: 14px;
+      }
+      .hero h1 {
+        font-size: clamp(45px, 4.4vw, 68px);
+      }
+      .hero .item b {
+        font-size: 13px;
+      }
+      .hero .item {
+        gap: 8px;
+      }
+      .hero .tile {
+        width: 27px;
+        height: 29px;
+      }
+      .hero .item time {
+        font-size: 9px;
+      }
+      .integrations {
+        border-top: 1px solid var(--line);
+        padding-top: 40px;
+      }
+      .button {
+        background: linear-gradient(130deg, #bd621d, #a54c14);
+      }
+      .privacy,
+      #privacy {
+        scroll-margin-top: 94px;
+      }
+      @media (min-width: 701px) and (max-width: 1040px) {
+        .hero .app {
+          display: block;
+        }
+        .hero .sidebar {
+          border-right: 0;
+          border-bottom: 1px solid var(--line);
+          padding: 5px;
+        }
+        .hero .side-label {
+          display: none;
+        }
+        .hero .tabs {
+          display: flex;
+          justify-content: space-around;
+        }
+        .hero .tabs button {
+          flex-direction: column;
+          font-size: 9px;
+          padding: 6px 1px;
+          gap: 4px;
+        }
+        .hero .screen {
+          padding: 15px;
+        }
+        .hero .item time {
+          display: none;
+        }
+        .hero .item b {
+          font-size: 12px;
+        }
+        .hero .pitch {
+          font-size: 15px;
+        }
+      }
+      @media (max-width: 700px) {
+        .top-inner {
+          gap: 9px;
+        }
+        .mobile-links {
+          display: block;
+          margin-left: auto;
+        }
+        .mobile-links details {
+          position: relative;
+        }
+        .mobile-links summary {
+          list-style: none;
+          cursor: pointer;
+          font-size: 21px;
+          padding: 5px 8px;
+        }
+        .mobile-links summary::-webkit-details-marker {
+          display: none;
+        }
+        .mobile-links details div {
+          position: absolute;
+          right: -30px;
+          top: 40px;
+          display: grid;
+          background: #202023;
+          border: 1px solid var(--line);
+          padding: 5px;
+          border-radius: 9px;
+          box-shadow: 0 10px 25px #0008;
+        }
+        .mobile-links details a {
+          display: block;
+          padding: 9px 14px;
+          font-size: 14px;
+        }
+        .hero-grid {
+          grid-template-columns: 1fr;
+          gap: 26px;
+          min-height: 0;
+          padding: 36px 0;
+        }
+        .hero h1 {
+          font-size: clamp(42px, 8vw, 57px);
+        }
+        .hero .sky {
+          width: 100%;
+          height: 90%;
+          right: -10%;
+          opacity: 0.3;
+        }
+        .hero .app {
+          display: block;
+          min-height: 0;
+        }
+        .hero .sidebar {
+          padding: 6px;
+        }
+        .hero .tabs button {
+          font-size: 10px;
+        }
+        .hero .actions {
+          gap: 7px;
+        }
+        .hero .link-button,
+        .hero .button {
+          padding: 0 11px;
+          font-size: 12px;
+        }
+        .hero .screen {
+          padding: 17px 12px;
+        }
+        .integrations {
+          padding-top: 33px;
+        }
+      }
+
+      @media (max-width: 700px) {
+        .top .button {
+          font-size: 12px;
+          gap: 5px;
+          white-space: nowrap;
+        }
+        .hero .actions {
+          gap: 6px;
+        }
+        .hero .actions a {
+          gap: 6px;
+          padding: 0 10px;
+          white-space: nowrap;
+        }
+      }
+    </style>
+  </head>
+  <body id="top">
+    <a class="skip" href="#main">К содержанию</a>
+    <svg xmlns="http://www.w3.org/2000/svg" class="defs" aria-hidden="true">
+      <defs>
+        <symbol id="i-openai" viewBox="0 0 24 24" fill="currentColor">
+          <path
+            d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"
+          ></path>
+        </symbol>
+        <symbol id="i-claude" viewBox="0 0 24 24" fill="currentColor">
+          <path
+            d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"
+          ></path>
+        </symbol>
+        <symbol id="i-gemini" viewBox="0 0 24 24" fill="currentColor">
+          <path
+            d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"
+          ></path>
+        </symbol>
+        <symbol id="i-cursor" viewBox="0 0 24 24" fill="currentColor">
+          <path
+            d="M22.106 5.68L12.5.135a.998.998 0 00-.998 0L1.893 5.68a.84.84 0 00-.419.726v11.186c0 .3.16.577.42.727l9.607 5.547a.999.999 0 00.998 0l9.608-5.547a.84.84 0 00.42-.727V6.407a.84.84 0 00-.42-.726zm-.603 1.176L12.228 22.92c-.063.108-.228.064-.228-.061V12.34a.59.59 0 00-.295-.51l-9.11-5.26c-.107-.062-.063-.228.062-.228h18.55c.264 0 .428.286.296.514z"
+          ></path>
+        </symbol>
+        <symbol id="i-github" viewBox="0 0 24 24" fill="currentColor">
+          <path
+            d="M12 0c6.63 0 12 5.276 12 11.79-.001 5.067-3.29 9.567-8.175 11.187-.6.118-.825-.25-.825-.56 0-.398.015-1.665.015-3.242 0-1.105-.375-1.813-.81-2.181 2.67-.295 5.475-1.297 5.475-5.822 0-1.297-.465-2.344-1.23-3.169.12-.295.54-1.503-.12-3.125 0 0-1.005-.324-3.3 1.209a11.32 11.32 0 00-3-.398c-1.02 0-2.04.133-3 .398-2.295-1.518-3.3-1.209-3.3-1.209-.66 1.622-.24 2.83-.12 3.125-.765.825-1.23 1.887-1.23 3.169 0 4.51 2.79 5.527 5.46 5.822-.345.294-.66.81-.765 1.577-.69.31-2.415.81-3.495-.973-.225-.354-.9-1.223-1.845-1.209-1.005.015-.405.56.015.781.51.28 1.095 1.327 1.23 1.666.24.663 1.02 1.93 4.035 1.385 0 .988.015 1.916.015 2.196 0 .31-.225.664-.825.56C3.303 21.374-.003 16.867 0 11.791 0 5.276 5.37 0 12 0z"
+          ></path>
+        </symbol>
+        <symbol id="i-apple" viewBox="0 0 24 24" fill="currentColor">
+          <path
+            d="M11.932 6.908c.95 0 2.727-1.291 4.595-1.1.782.032 2.976.316 4.388 2.38-.113.069-2.622 1.528-2.593 4.565.034 3.617 3.166 4.828 3.221 4.85-.029.086-.506 1.723-1.658 3.416-1.002 1.463-2.039 2.919-3.675 2.95-1.606.03-2.125-.955-3.96-.955s-2.409.923-3.931.984c-1.581.06-2.78-1.58-3.79-3.037-2.065-2.98-3.64-8.422-1.527-12.087 1.051-1.824 2.93-2.98 4.969-3.009 1.549-.032 3.011 1.043 3.96 1.043zM16.552 0c.153 1.407-.411 2.817-1.251 3.833-.837 1.013-2.214 1.804-3.555 1.7-.185-1.378.495-2.814 1.27-3.712C13.883.805 15.346.05 16.553 0z"
+          ></path>
+        </symbol>
+        <symbol id="i-gmail" viewBox="52 42 88 66" fill="currentColor">
+          <path fill="#4285f4" d="M58 108h14V74L52 59v43c0 3.32 2.69 6 6 6" />
+          <path fill="#34a853" d="M120 108h14c3.32 0 6-2.69 6-6V59l-20 15" />
+          <path
+            fill="#fbbc04"
+            d="M120 48v26l20-15v-8c0-7.42-8.47-11.65-14.4-7.2"
+          />
+          <path fill="#ea4335" d="M72 74V48l24 18 24-18v26L96 92" />
+          <path
+            fill="#c5221f"
+            d="M52 51v8l20 15V48l-5.6-4.2c-5.94-4.45-14.4-.22-14.4 7.2"
+          />
+        </symbol>
+        <symbol id="i-granola" viewBox="0 0 1350 1350" fill="currentColor">
+          <path
+            fill="currentColor"
+            d="M1033.7697754,1021.5519409c-21.5993652,24.2390747-40.1063843,38.9168091-50.3071899,45.9337769  c-4.7957153,3.1881104-7.7962036,7.6500244-11.9937134,11.4755859  c-22.1997681,19.1352539-46.2614746,24.8300781-63.06073,38.2254639  c-22.7993164,17.8594971-107.9772339,39.0952148-132.1790771,46.5419922  c-40.9568481,9.3083496-87.0346069,12.6678467-137.4344482,10.7545166c-10.9053955,0-20.991272-0.0043945-30.2585449-0.7252197  c-3.7649536-0.2927246-7.5383911,0.675293-11.3141479,0.7230225c-0.1495361,0.0021973-0.2905884,0.0021973-0.4226685,0.0021973  c-0.4011841,0-1.0690918-0.2862549-2.0055542-0.8564453c-1.0635376-0.6470947-2.2635498-1.0601807-3.5089722-1.0601807  c-0.3252563,0-0.6525269-0.0292969-0.9745483-0.0726318c-5.079895-0.6959229-7.78125,1.0863037-9.7347412,2.0770264  c-1.4796143,0.7501221-3.0903931,0.12146-4.4910889-0.7674561c-4.4314575-2.8129883-14.3168945-9.1362305-17.6815796-10.1606445  c-3.3172607-1.0081787-3.6425171,0.3685303-5.4051514,0.6785889c-1.1813965,0.2081299-2.4096069-0.2070312-3.2974854-1.0124512  c-0.9940186-0.9008789-2.0576172-2.2006836-4.4989014-3.4992676c-4.4888306-2.3859863-6.8792114,3.0352783-13.5491943-3.0321045  c-0.9690552-0.8812256-1.5383301-2.6135254-2.845459-2.6959229c-0.3275146-0.0206299-0.5649414-0.0401611-0.8869629-0.1030273  c-6.7153931-1.3029785-18.9173584-3.7995605-27.1170044-6.2895508c-9.6000977-2.5517578-6.6083069-4.4597168-10.8088074-6.3730469  c-56.3989868-21.0496826-136.7931519-62.5150146-166.1929932-91.8565674  c-10.7991943-10.8436279-23.3979187-35.7210083-31.1984558-42.1016846  c-6.0003052-5.1036377-18.0027161-15.3076172-21.0029907-20.4100952c-2.3995667-4.46521-0.0043335-12.7537231-4.2025452-18.4946899  c-5.4000549-7.0169678-16.20224-10.8468628-26.4021149-26.7940674  c-11.3994293-17.859436-17.9988098-41.4598999-29.3980103-65.6978149  C201.9965973,854.911499,175.0002289,786.0202026,175,660.3612671c0-84.1989746,38.999939-200.9341125,55.8001099-216.8802185  c10.7962036-10.2072754,9.5955048-32.528595,17.3930664-43.3721619  c89.0116882-123.7463379,244.8043213-214.7861938,430.2043457-224.3546295  c7.5328979-0.3865662,15.072876-0.6276245,22.6151733-0.7156677c45.7410278-0.5339661,91.583374,4.4694061,136.0370483,15.3110352  c44.4141846,10.8320007,86.8728638,27.7349396,128.2607422,46.9507446c0,0,4.9141846,0.3894501,6.2098389,1.025589  c2.1591797,1.0615234,3.0708008,2.9949188,5.2293091,4.0579529c2.1591797,1.0615234,5.2803345,0.1610107,7.638855,0.6438293  c7.774292,1.5916138,9.1699829,6.2081909,10.6022949,8.0475006c1.7391968,2.2333527,3.8304443,3.0867004,7.7841187,4.2215271  c10.3123169,2.9599457,11.6682129,6.3678436,13.0709839,7.9369965c1.119751,1.2547913,1.607605,2.8812866,2.1669922,4.3390503  c0.567688,1.4821777,1.6954956,2.8354187,3.2773438,3.2061462c3.4158325,0.8006287,8.0632935,4.9833679,9.0244751,10.689209  c0.626709,3.7198792,4.6495361,5.3226929,3.550293,12.3006287c-0.3560791,2.2603149,2.0496826,5.6016541-10.5968628,18.0704041  s-39.1845703,20.3282166-55.3406982,14.1350403c-55.8503418-21.4093018-64.1322632-25.5296631-86.5679932-31.6485291  c-40.9569092-11.1700439-75.8527832-18.759491-118.357605-17.9596558  c-67.8004761,1.2758789-121.2071533,7.6550598-185.40625,29.9805298  c-28.1415405,9.9719849-81.2704468,37.1080322-107.9295349,58.2385254  c-26.6590576,21.1304932-65.2558594,50.3164368-81.1852112,77.333252  c-5.5780029,9.4605408-11.855896,18.4968567-25.0551147,33.1670837  c-19.1992798,21.0486755-41.4223938,81.9349976-48.6236267,111.2775879  c-1.8004761,6.378479,2.9920044,13.3964844,0.5931396,19.776062c-2.4002686,7.0158081-13.8008423,10.2126465-15.0008545,15.9525757  c-4.7991028,20.4112549-3.5990906,46.5614014-3.5990906,68.8848267c0,12.1184082,3.6023254,28.7008667,7.8019104,38.2695923  c2.9993286,6.378479,12.6040039,10.8457642,13.8040161,17.2242432c0.5993347,4.4628906-5.393158,9.5643921-5.3984375,13.3910522  c0,3.18927,5.394104,46.5743408,8.3945923,52.9528198c4.2018738,7.6532593,17.4031372,17.21875,21.0031738,26.1479492  c2.3988953,6.378418-4.2071533,12.7611694,0.5928955,19.1396484c2.9995728,3.8277588,12.6074829,3.8223267,16.2075195,8.9248047  c4.7988892,6.3773804,14.9953308,24.8699341,19.7965393,30.6152954c3.6000366,4.46521,10.2007751,6.3861084,13.2003479,8.2993774  c8.997345,6.378479,1.2043762,12.1140747,9.6021729,21.6806641c26.3995667,29.9800415,67.201355,66.9834595,106.2017517,83.5680542  c6.0163574,2.557251,67.7541504,26.1316528,71.3931885,26.1478882  c86.9951172,12.8286133,184.8383179,11.6269531,269.4393921-35.5750732  c19.8032227-10.8468628,131.9692383-88.8079224,150.5701294-181.2953491  c4.199585-18.4979858,9.5991821-63.1557007,7.1991577-81.0162354  c-9.6012573-66.338501-50.4778442-161.756897-125.4051514-197.0944824  c-39.9141846-18.8244629-70.1998291-18.5001221-77.9994507-17.2241821  c-22.7984009,4.4640503-30.5991821-8.9313354-51.5977783-7.019104  c-64.199707,5.1035767-127.1983032,22.9663086-176.3981323,74.6334229  c-45.0004272,47.8394775-54.0087891,109.0753784-31.208313,147.9856567  c2.4000244,5.1025391,1.2000122,11.4831543-3.6000366,14.6723633c-2.0986328,1.2759399-4.0477295,2.8704834-4.9475098,4.5453491  c-1.7897339,3.3290405,3.3853149,5.1079712,6.9530029,6.3568115c24.9576416,8.7318726,33.9572754,50.8421631,66.9963379,49.0578003  h7.197998c0,0,13.8040771-0.0042725,19.2036743-6.3827515c4.4381104-5.2423706,4.4185791-11.3465576,1.2727051-14.0631104  c-1.402771-1.2108765-3.1762085-1.93396-3.5881348-3.7410278c-0.453186-1.9924316-0.6798096-4.6146851-0.6807251-5.7930298  c0-1.2758789,1.8004761-1.9208984,1.8004761-3.1968384c-0.0032349-3.8255615-4.199585-7.0148315-3.6000366-10.840332  c0.3848877-2.0368652,3.2131348-4.854248,5.2076416-6.9572754c1.515625-1.5979004,1.5371704-3.633667,0.5454102-5.6001587  c-0.0357666-0.0704956-0.0715942-0.1419678-0.1064453-0.2146606c-0.9614868-1.973999-1.1403809-4.317688-0.4866943-6.4130859  c0.3761597-1.2044067,0.8314209-2.4910889,0.8325806-3.7767944c0.5995483-5.7399292-1.7919922-8.2928467-2.3924561-12.7558594  c0-1.5761108,8.5443726-5.3193359,11.559082-7.65979c0.8889771-0.6893921,0.9841919-1.8438721,0.6906128-2.9300537  c-0.6234131-2.3154907-1.4516602-3.0331421-1.4516602-7.2695923c0-1.0189209,0.8607788-2.444458,1.8949585-3.7886353  c2.0835571-2.710083,4.000061-5.5979614,4.940918-8.8847656l1.6586914-5.7875977  c0.692688-2.4196167,2.5321655-4.3448486,4.9182129-5.1459351c4.1344604-1.3908081,2.2167358-8.130249,6.1550903-10.0077515  c1.145874-0.5463867,4.0239258,0.1473999,8.6333618-0.8325806c9.5946045-1.913269,2.9984131-5.1036377,4.7956543-10.2050781  c0.8390503-3.1242065,3.4406738-2.8141479,5.9555664-2.5648193c2.0162964,0.2005615,3.9796753-0.4606934,5.4301147-1.8753662  c1.4275513-1.3908081,2.8681641-3.0212402,4.8108521-3.8494263c2.4325562-1.0341187,8.8131714-1.2336426,13.3790283-1.2715454  c1.8786621-0.0162354,3.7443237-0.2851562,5.6099243-0.505127c5.0961304-0.5994873,12.3264771-0.2439575,15.819397-0.7740479  c4.1973267-0.6395874,6.5961914-4.4662476,10.1941528-4.4672852c3.0007324,0,7.2055664,5.102478,10.2051392,5.102478  c2.9995728-0.0021362,5.9989014-2.5517578,8.9984741-2.5517578c1.7995605,0.0010986,2.4000244,3.1859741,5.3984985,3.1870728  h1.1967773c0,0,27.6039429,0.6352539,56.4033203,18.4936523c19.7999878,12.1194458,34.2044678,41.4663086,34.2044678,41.4663086  c13.7987671,23.6005249-1.5100708,47.8635864-1.5100708,69.5507812c0,8.9302368,2.9960938,16.5846558,1.1967773,24.8774414  c-1.2011719,6.3773804-6.0023804,11.4852905-7.8030396,16.5889893c-1.7973022,4.4640503-1.7949829,10.2061157-7.7909546,18.4935913  c-4.8000488,7.0158081-7.2055664,7.0136719-8.4055786,8.2896118c-1.8004761,1.913269-17.3364258,25.4072266-27.5360718,34.338562  c-27,24.2389526-51.9569092,31.3372803-88.5570679,31.9746704c-16.1987915,0.6384277-17.9992676,3.8320923-20.399292,3.8320923  c-8.4012451,0.6373901-46.7924194-1.2727051-58.7957764-3.1860352c0,0-53.3973389-10.2051392-74.4005127-20.4102173  c-11.3996582-5.1035767-86.4050293-60.6016846-103.2052002-91.857666  c-52.200531-98.2316895-40.1960449-202.8430176,13.8040466-273.0081177  c39.0001831-51.0297852,103.1976013-117.3682556,255.5943298-130.1272583  c77.4008179-6.3784485,146.4083862,3.8309326,200.4093628,29.3458252  c76.1978149,35.7210693,131.9972534,98.868103,166.796936,173.498291  C1154.8005371,743.2822266,1151.369751,887.5991211,1033.7697754,1021.5519409z "
+          />
+        </symbol>
+        <symbol id="i-raccoon" viewBox="360 500 1330 1050" fill="currentColor">
+          <path
+            transform="translate(0,2048) scale(1,-1)"
+            d="M545 1475 c-16 -5 -29 -20 -33 -37 -3 -9 -6 -41 -7 -62 -3 -62 12 -139 40 -211 l7 -16 -4 -5 c-2 -2 -8 -10 -14 -17 -38 -46 -75 -93 -105 -134 -16 -21 -20 -27 -20 -29 0 -3 2 -7 16 -23 9 -10 29 -33 44 -51 38 -44 60 -69 92 -104 47 -52 63 -68 76 -77 18 -12 76 -39 172 -79 17 -8 48 -21 69 -30 83 -36 106 -44 133 -46 36 -3 58 4 156 46 21 9 52 22 69 30 96 40 154 67 172 79 13 9 29 25 76 77 32 35 54 60 92 104 15 18 35 41 44 51 14 16 16 20 16 23 0 5 -63 88 -125 163 -6 7 -12 15 -14 17 l-4 5 7 16 c28 72 43 149 40 211 -1 21 -4 53 -7 62 -4 15 -14 28 -28 35 -10 5 -22 6 -37 2 -18 -5 -78 -26 -108 -39 -47 -19 -88 -46 -140 -93 -8 -7 -16 -14 -16 -14 -1 0 -8 2 -16 4 -111 32 -220 32 -331 0 -8 -2 -15 -4 -16 -4 0 0 -8 7 -16 14 -52 47 -93 74 -140 93 -29 13 -87 33 -107 39 -11 3 -25 3 -33 0z m55 -91 c23 -8 68 -29 91 -43 21 -12 49 -32 64 -45 l3 -3 -18 -14 c-64 -51 -129 -99 -131 -98 -2 3 -11 36 -17 67 -9 41 -12 70 -12 107 0 26 0 26 3 29 4 4 6 4 17 0z m862 0 c4 -3 4 -3 3 -29 0 -37 -3 -66 -12 -107 -6 -31 -15 -64 -17 -67 -2 -1 -67 47 -131 98 l-18 14 3 3 c15 13 43 33 64 45 30 18 92 46 102 46 2 0 4 -1 6 -3z m-671 -273 c12 -4 11 -4 95 -56 19 -12 43 -27 53 -34 40 -25 48 -31 51 -47 6 -21 -4 -52 -24 -71 -26 -26 -97 -76 -156 -112 -28 -17 -34 -19 -53 -18 -12 0 -16 0 -24 2 -44 12 -104 49 -175 106 -34 27 -65 56 -68 63 -4 7 -2 9 51 53 116 97 129 106 156 113 14 3 82 4 94 1z m550 0 c27 -4 42 -13 125 -82 92 -77 93 -77 89 -85 -3 -7 -34 -36 -68 -63 -71 -57 -131 -94 -175 -106 -8 -2 -12 -2 -23 -2 -20 -1 -26 1 -54 18 -59 36 -130 86 -156 112 -20 19 -30 50 -24 71 3 16 11 22 51 47 10 7 34 22 53 34 90 56 85 53 101 57 8 1 68 1 81 -1z m-264 -329 c21 -5 32 -21 25 -39 -2 -7 -13 -21 -31 -40 -33 -36 -51 -40 -78 -19 -15 12 -46 49 -50 59 -6 16 2 32 21 38 7 2 28 3 69 2 28 0 39 0 44 -1z"
+            fill="#F5F2EC"
+            fill-rule="evenodd"
+          />
+          <path
+            d="M736 1036 L826 1097 L736 1158"
+            fill="none"
+            stroke="#F5F2EC"
+            stroke-width="34"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <path
+            class="cursor"
+            d="M1208 1147 H1320"
+            fill="none"
+            stroke="#F5F2EC"
+            stroke-width="36"
+            stroke-linecap="round"
+          />
+          <circle class="dot" cx="1606" cy="600" r="38" fill="#FF8A1F" />
+        </symbol>
+        <symbol id="i-Notes" viewBox="0 0 96 96">
+          <path
+            d="M34.2,6.6c1.1,0,2.1,0,3.2,0c2.2,0,4.5,0,6.7,0c3.4,0,6.8,0,10.2,0c2.1,0,4.3,0,6.5,0c1,0,2,0,3,0C72,6.7,79,8,85,14c5.2,7.4,5.2,15.1,5.2,23.9c0,.4,0,.4,0,2.5c0,1.8,0,3.5,0,5.3c0,2.6,0,5.2,0,7.9c.1,24.2,.1,24.2-5.6,30.9c-6.3,5.9-14.3,6.1-22.5,6c-1.2,0-2.3,0-3.4,0c-2.4,0-4.7,0-7.1,0c-3.6,0-7.2,0-10.8,0c-2.3,0-4.6,0-6.9,0c-.5,0-.5,0-3.2,.1c-6.6-.1-12-1.1-17.7-4.6c-2.4-2.5-2.4-2.5-4-5c-.4-.6-.8-1.2-1.2-1.8c-2.2-6.1-2-13-2-19.3c0-.9,0-1.7,0-2.6c0-1.8,0-3.6,0-5.4c0-2.7,0-5.4,0-8.1c-.1-24.2-.1-24.2,7-32.1c6.6-4.9,13.5-5.1,21.4-5.1ZM26,8c0,.3,0,.7,0,1C40.7,9,55.3,9,70,9c0-.3,0-.7,0-1C55.3,8,40.7,8,26,8Z"
+            fill="#EFEFEE"
+          />
+          <path
+            d="M34.2,6.6c1.1,0,2.1,0,3.2,0c2.2,0,4.5,0,6.7,0c3.4,0,6.8,0,10.2,0c2.1,0,4.3,0,6.5,0c1,0,2,0,3,0C72,6.7,79,8,85,14c5.2,7.4,5.2,15.1,5.2,23.9c0,.4,0,.4,0,2.5c0,1.8,0,3.5,0,5.3c0,2.6,0,5.2,0,7.9c.1,24.2,.1,24.2-5.6,30.9c-6.3,5.9-14.3,6.1-22.5,6c-1.2,0-2.3,0-3.4,0c-2.4,0-4.7,0-7.1,0c-3.6,0-7.2,0-10.8,0c-2.3,0-4.6,0-6.9,0c-.5,0-.5,0-3.2,.1c-6.6-.1-12-1.1-17.7-4.6c-2.4-2.5-2.4-2.5-4-5c-.4-.6-.8-1.2-1.2-1.8c-2.2-6.1-2-13-2-19.3c0-.9,0-1.7,0-2.6c0-1.8,0-3.6,0-5.4c0-2.7,0-5.4,0-8.1c-.1-24.2-.1-24.2,7-32.1c6.6-4.9,13.5-5.1,21.4-5.1Zm-19.3,6c-.2,.3-.2,.3-1.3,1.7c-.5,.6-.9,1.1-1.4,1.7C8.6,22,8.7,28,8.7,34.8c0,1.1,0,2.1,0,3.2c0,2.2,0,4.4,0,6.6c0,3.3,0,6.7-.1,10c0,2.2,0,4.3,0,6.4c0,1,0,2,0,3c.1,7.2,1,12.1,5.7,17.8c6.5,5.3,12.4,5.7,20.6,5.6c1,0,2,0,3.1,0c2.2,.1,4.4,.1,6.5,0c3.4,0,6.7,.1,10,.1c2.1,0,4.2,0,6.4,0c.9,0,1.9,0,2.9,0c6.4,0,11.7-1,17.2-4.5c6.2-6.5,6.1-13.1,6.1-21.7c0-.8,0-1.6,0-2.5c0-3,0-6.1,0-9.1C87,42.8,87,35.9,87,29c-25.3,0-50.7,0-76,0c2.6-11.5,2.6-11.5,4-14c2.5-1.2,2.5-1.2,5-2c.7-.3,1.3-.7,2-1c1.6-.1,3.2-.2,4.8-.2c.5,0,.5,0,3-.1c1.1,0,2.2,0,3.3,0c.6,0,.6,0,3.4-.1c3.5,0,7.1-.1,10.6-.2c2.4,0,4.8,0,7.2-.1c5.9-.1,11.8-.2,17.7-.3c0-.7,0-1.3,0-2c-2.3-1.1-3.6-1.1-6.1-1.2c-.4,0-.4,0-2.6,0c-.9,0-1.9,0-2.8,0c-1,0-1.9,0-2.9,0c-2,0-4,0-6.1,0c-3,0-6.1-.1-9.2-.1c-1.9,0-3.9,0-5.9,0c-.9,0-1.8-.1-2.7-.1c-6.7,.1-13.4,.9-18.8,5Z"
+            fill="#FDD423"
+          />
+          <path
+            d="M34.2,6.6c1.1,0,2.1,0,3.2,0c2.2,0,4.5,0,6.7,0c3.4,0,6.8,0,10.2,0c2.1,0,4.3,0,6.5,0c1,0,2,0,3,0C72,6.7,79,8,85,14c5.2,7.4,5.2,15.1,5.2,23.9c0,.4,0,.4,0,2.5c0,1.8,0,3.5,0,5.3c0,2.6,0,5.2,0,7.9c.1,24.2,.1,24.2-5.6,30.9c-6.3,5.9-14.3,6.1-22.5,6c-1.2,0-2.3,0-3.4,0c-2.4,0-4.7,0-7.1,0c-3.6,0-7.2,0-10.8,0c-2.3,0-4.6,0-6.9,0c-.5,0-.5,0-3.2,.1c-6.6-.1-12-1.1-17.7-4.6c-2.4-2.5-2.4-2.5-4-5c-.4-.6-.8-1.2-1.2-1.8c-2.2-6.1-2-13-2-19.3c0-.9,0-1.7,0-2.6c0-1.8,0-3.6,0-5.4c0-2.7,0-5.4,0-8.1c-.1-24.2-.1-24.2,7-32.1c6.6-4.9,13.5-5.1,21.4-5.1Zm-19.3,6c-.2,.3-.2,.3-1.3,1.7c-.5,.6-.9,1.1-1.4,1.7C8.6,22,8.7,28,8.7,34.8c0,1.1,0,2.1,0,3.2c0,2.2,0,4.4,0,6.6c0,3.3,0,6.7-.1,10c0,2.2,0,4.3,0,6.4c0,1,0,2,0,3c.1,7.2,1,12.1,5.7,17.8c6.5,5.3,12.4,5.7,20.6,5.6c1,0,2,0,3.1,0c2.2,.1,4.4,.1,6.5,0c3.4,0,6.7,.1,10,.1c2.1,0,4.2,0,6.4,0c.9,0,1.9,0,2.9,0c6.4,0,11.7-1,17.2-4.5c4.8-5,6.1-9.8,6.2-16.8c0-.9,0-1.8,0-2.7c0-1,0-2,0-3c0-1,0-2,0-3.1c0-2.1,0-4.3,0-6.4c0-3.3,.1-6.6,.1-9.8c0-2.1,0-4.2,0-6.3c0-.5,0-.5,.1-3c-.1-7.2-1-12.9-5.7-18.8C78.8,10.9,76.5,9.9,73,9c-1-.3-2-.7-3-1c-1.4-.1-2.8-.1-4.2-.2c-.9,0-1.7,0-2.6,0c-.9,0-1.9,0-2.8,0c-1,0-1.9,0-2.9,0c-2,0-4,0-6,0c-3.1,0-6.2-.1-9.2-.1c-2,0-3.9,0-5.9,0c-.5,0-.5,0-2.7-.1c-6.7,.1-13.4,.9-18.8,5Z"
+            fill="#000000"
+          />
+          <path
+            d="M35.1,8.8c.5,0,.5,0,3.2,0c3.4,0,6.7,0,10.1,.1c2.3,0,4.5,0,6.8,0C60.8,8.9,66.4,9,72,9c0,.7,0,1.3,0,2c-.6,0-1.2,0-1.9,0c-6.4,.1-12.8,.2-19.2,.3c-2.4,0-4.8,0-7.2,0c-3.4,.1-6.8,.1-10.3,.2c-.5,0-.5,0-3.2,0c-5.3,.1-8.9,.2-13.2,3.5c-.7,0-1.3,0-2,0c-3.5,7.8-4.3,15.8-4.4,24.3c0,.9-.1,1.9-.1,2.8c0,3-.1,6-.1,9c-.1,2-.1,4-.1,6.1c-.1,4.9-.2,9.9-.3,14.8c-.3,0-.7,0-1,0c-.1-6.7-.1-13.4-.2-20.1c0-2.2,0-4.5,0-6.8c-.1-3.3-.1-6.5-.1-9.8c0-.5,0-.5,0-3.1c0-6.3,.2-12.7,4.6-17.7c6.5-5.9,13.5-5.8,21.8-5.7Z"
+            fill="#FDD423"
+          />
+          <path
+            d="M24,11c-6.7,4-6.7,4-9,4c-3.5,7.8-4.3,15.8-4.4,24.3c0,.9-.1,1.9-.1,2.8c0,3-.1,6-.1,9c-.1,2-.1,4-.1,6.1c-.1,4.9-.2,9.9-.3,14.8c-.3,0-.7,0-1,0c-.1-6.7-.1-13.4-.2-20.1c0-2.2,0-4.5,0-6.8c-.1-3.3-.1-6.5-.1-9.8c0-.5,0-.5,0-3.1c0-6.3,.2-12.8,4.8-17.8C17.2,11.2,19.2,9.6,24,11ZM40,29c7.3,0,14.7,0,22,0c.3,1,.7,2,1,3c-.7,0-1.3,0-2,0c0-.7,0-1.3,0-2c-.7,0-1.3,0-2,0c0,.7,0,1.3,0,2c-1.6-.7-3.3-1.3-5-2c0,.7,0,1.3,0,2c-.7,0-1.3,0-2,0c0-.7,0-1.3,0-2c-1,0-2,0-3,0c0,.7,0,1.3,0,2c-.7,0-1.3,0-2,0c0-.7,0-1.3,0-2c-1,0-2,0-3,0c0,.7,0,1.3,0,2c-.7,0-1.3,0-2,0c0-.7,0-1.3,0-2c-.7-.3-1.3-.7-2-1Zm24,0c6.3,0,12.7,0,19,0c0,1,0,2,0,3c-1,0-2,0-3,0c0-.7,0-1.3,0-2c-.7,0-1.3,0-2,0c0,.7,0,1.3,0,2c-.7,0-1.3,0-2,0c0-.7,0-1.3,0-2c-1,0-2,0-3,0c0,.7,0,1.3,0,2c-.7,0-1.3,0-2,0c0-.7,0-1.3,0-2c-1,0-2,0-3,0c0,.7,0,1.3,0,2c-.7,0-1.3,0-2,0c0-.7,0-1.3,0-2c-.7-.3-1.3-.7-2-1Z"
+            fill="#EFEFEE"
+          />
+          <path
+            d="M24,11c-1.5,.9-2.9,1.7-4.4,2.6c-.4,.2-.4,.2-2.4,1.4c-.8,.3-1.5,.7-2.2,1c-.7-.3-1.3-.7-2-1c6.5-5.3,6.5-5.3,11-4Z"
+            fill="#FDD423"
+          />
+          <path
+            d="M82,78c.3,1,.7,2,1,3c-.8,.5-.8,.5-5,3c1.2-2.5,2-4,4-6Z"
+            fill="#EFEFEE"
+          />
+        </symbol>
+        <symbol id="i-Calendar" viewBox="0 0 96 96">
+          <path
+            d="M34.2,6.6c1.1,0,2.1,0,3.2,0c2.2,0,4.5,0,6.7,0c3.4,0,6.8,0,10.2,0c2.1,0,4.3,0,6.5,0c1,0,2,0,3,0C72,6.7,79,8,85,14c5.2,7.4,5.2,15.1,5.2,23.9c0,.4,0,.4,0,2.5c0,1.8,0,3.5,0,5.3c0,2.6,0,5.2,0,7.9c.1,24.2,.1,24.2-5.6,30.9c-6.3,5.9-14.3,6.1-22.5,6c-1.2,0-2.3,0-3.4,0c-2.4,0-4.7,0-7.1,0c-3.6,0-7.2,0-10.8,0c-2.3,0-4.6,0-6.9,0c-.5,0-.5,0-3.2,.1c-6.6-.1-12-1.1-17.7-4.6c-2.4-2.5-2.4-2.5-4-5c-.4-.6-.8-1.2-1.2-1.8c-2.2-6.1-2-13-2-19.3c0-.9,0-1.7,0-2.6c0-1.8,0-3.6,0-5.4c0-2.7,0-5.4,0-8.1c-.1-24.2-.1-24.2,7-32.1c6.6-4.9,13.5-5.1,21.4-5.1ZM26,8c0,.3,0,.7,0,1C40.7,9,55.3,9,70,9c0-.3,0-.7,0-1C55.3,8,40.7,8,26,8Z"
+            fill="#EEEDED"
+          />
+          <path
+            d="M34.2,6.6c1.1,0,2.1,0,3.2,0c2.2,0,4.5,0,6.7,0c3.4,0,6.8,0,10.2,0c2.1,0,4.3,0,6.5,0c1,0,2,0,3,0C72,6.7,79,8,85,14c5.2,7.4,5.2,15.1,5.2,23.9c0,.4,0,.4,0,2.5c0,1.8,0,3.5,0,5.3c0,2.6,0,5.2,0,7.9c.1,24.2,.1,24.2-5.6,30.9c-6.3,5.9-14.3,6.1-22.5,6c-1.2,0-2.3,0-3.4,0c-2.4,0-4.7,0-7.1,0c-3.6,0-7.2,0-10.8,0c-2.3,0-4.6,0-6.9,0c-.5,0-.5,0-3.2,.1c-6.6-.1-12-1.1-17.7-4.6c-2.4-2.5-2.4-2.5-4-5c-.4-.6-.8-1.2-1.2-1.8c-2.2-6.1-2-13-2-19.3c0-.9,0-1.7,0-2.6c0-1.8,0-3.6,0-5.4c0-2.7,0-5.4,0-8.1c-.1-24.2-.1-24.2,7-32.1c6.6-4.9,13.5-5.1,21.4-5.1Zm-19.3,6c-.2,.3-.2,.3-1.3,1.7c-.5,.6-.9,1.1-1.4,1.7C8.6,22,8.7,28,8.7,34.8c0,1.1,0,2.1,0,3.2c0,2.2,0,4.4,0,6.6c0,3.3,0,6.7-.1,10c0,2.2,0,4.3,0,6.4c0,1,0,2,0,3c.1,7.2,1,12.1,5.7,17.8c6.5,5.3,12.4,5.7,20.6,5.6c1,0,2,0,3.1,0c2.2,.1,4.4,.1,6.5,0c3.4,0,6.7,.1,10,.1c2.1,0,4.2,0,6.4,0c.9,0,1.9,0,2.9,0c6.4,0,11.7-1,17.2-4.5c6.2-6.5,6.1-13.1,6.1-21.7c0-.8,0-1.6,0-2.5c0-3,0-6.1,0-9.1C87,42.8,87,35.9,87,29c-25.3,0-50.7,0-76,0c2.3-10.4,2.3-10.4,7-15c1-.3,2-.7,3-1c0-.7,0-1.3,0-2c18,0,36,0,54,0c0-.7,0-1.3,0-2c-4.9-1.3-9.8-1.2-14.8-1.2c-.9,0-1.9,0-2.9,0c-2,0-4,0-6,0c-3,0-6.1-.1-9.1-.1c-2,0-3.9,0-5.9,0c-.9,0-1.8-.1-2.7-.1c-6.7,.1-13.3,.9-18.7,5Z"
+            fill="#FE424B"
+          />
+          <path
+            d="M34.2,6.6c1.1,0,2.1,0,3.2,0c2.2,0,4.5,0,6.7,0c3.4,0,6.8,0,10.2,0c2.1,0,4.3,0,6.5,0c1,0,2,0,3,0C72,6.7,79,8,85,14c5.2,7.4,5.2,15.1,5.2,23.9c0,.4,0,.4,0,2.5c0,1.8,0,3.5,0,5.3c0,2.6,0,5.2,0,7.9c.1,24.2,.1,24.2-5.6,30.9c-6.3,5.9-14.3,6.1-22.5,6c-1.2,0-2.3,0-3.4,0c-2.4,0-4.7,0-7.1,0c-3.6,0-7.2,0-10.8,0c-2.3,0-4.6,0-6.9,0c-.5,0-.5,0-3.2,.1c-6.6-.1-12-1.1-17.7-4.6c-2.4-2.5-2.4-2.5-4-5c-.4-.6-.8-1.2-1.2-1.8c-2.2-6.1-2-13-2-19.3c0-.9,0-1.7,0-2.6c0-1.8,0-3.6,0-5.4c0-2.7,0-5.4,0-8.1c-.1-24.2-.1-24.2,7-32.1c6.6-4.9,13.5-5.1,21.4-5.1Zm-19.3,6c-.2,.3-.2,.3-1.3,1.7c-.5,.6-.9,1.1-1.4,1.7C8.6,22,8.7,28,8.7,34.8c0,1.1,0,2.1,0,3.2c0,2.2,0,4.4,0,6.6c0,3.3,0,6.7-.1,10c0,2.2,0,4.3,0,6.4c0,1,0,2,0,3c.1,7.2,1,12.1,5.7,17.8c6.5,5.3,12.4,5.7,20.6,5.6c1,0,2,0,3.1,0c2.2,.1,4.4,.1,6.5,0c3.4,0,6.7,.1,10,.1c2.1,0,4.2,0,6.4,0c.9,0,1.9,0,2.9,0c6.4,0,11.7-1,17.2-4.5c4.8-5,6.1-9.8,6.2-16.8c0-.9,0-1.8,0-2.7c0-1,0-2,0-3c0-1,0-2,0-3.1c0-2.1,0-4.3,0-6.4c0-3.3,.1-6.6,.1-9.8c0-2.1,0-4.2,0-6.3c0-.5,0-.5,.1-3c-.1-7.2-1-12.9-5.7-18.8C78.8,10.9,76.5,9.9,73,9c-1-.3-2-.7-3-1c-1.4-.1-2.8-.1-4.2-.2c-.9,0-1.7,0-2.6,0c-.9,0-1.9,0-2.8,0c-1,0-1.9,0-2.9,0c-2,0-4,0-6,0c-3.1,0-6.2-.1-9.2-.1c-2,0-3.9,0-5.9,0c-.5,0-.5,0-2.7-.1c-6.7,.1-13.4,.9-18.8,5Z"
+            fill="#000000"
+          />
+          <path
+            d="M28.8,8.9c1-.1,1.9-.1,2.9-.1c.5,0,.5,0,3.1,0c1,0,2.1,0,3.2,0c2.2,0,4.4,0,6.6,0c3.5,0,6.9,0,10.3,0c2.1,0,4.3,0,6.4,0c.6,0,.6,0,3.1-.1c1,.1,1.9,.1,2.9,.1c.9,0,1.7,0,2.5,0C72,9,72,9,75,11c-18,0-36,0-54,0c0,.7,0,1.3,0,2c-.4,.2-.4,.2-2.2,1.3c-3.5,2.1-4.9,4.1-6.8,7.7c-.7,3.9-.7,3.9-1,7c-.7,0-1.3,0-2,0c.3-6.1,.9-10.2,5-15c5-3.8,8.6-5.1,14.8-5.1ZM54,58c4.7,.7,4.7,.7,6,2c.1,2.5,.1,2.5,0,5c-1,1-1,1-3.4,1.2C54,66,54,66,52,64c.6-4.6,.6-4.6,2-6Z"
+            fill="#FE424B"
+          />
+          <path
+            d="M39,40c.7,0,1.3,0,2,0c0,1,0,2,0,3c-1,0-2,0-3,0c.3-1,.7-2,1-3Zm8,0c1,.3,2,.7,3,1c0,.7,0,1.3,0,2c-1.3,0-2.6,0-4,0c.3-1,.7-2,1-3Zm8,0c1,.3,2,.7,3,1c0,.7,0,1.3,0,2c-1,0-2,0-3,0c0-1,0-2,0-3Zm8,0c1,0,2,0,3,0c0,1,0,2,0,3c-1,0-2,0-3,0c0-1,0-2,0-3Zm9,0c.7,0,1.3,0,2,0c0,1,0,2,0,3c-1,0-2,0-3,0c.3-1,.7-2,1-3ZM22,51c1,0,2,0,3,0c-.3,1-.7,2-1,3c-.7,0-1.3,0-2,0c0-1,0-2,0-3Zm8,0c1,0,2,0,3,0c0,1,0,2,0,3c-1-.3-2-.7-3-1c0-.7,0-1.3,0-2Zm8,0c1,0,2,0,3,0c0,1,0,2,0,3c-1-.3-2-.7-3-1c0-.7,0-1.3,0-2Zm8,0c1.3,0,2.6,0,4,0c-.3,1-.7,2-1,3c-1-.3-2-.7-3-1c0-.7,0-1.3,0-2Zm9,0c1,0,2,0,3,0c-.3,1-.7,2-1,3c-.7,0-1.3,0-2,0c0-1,0-2,0-3Zm16,0c1,0,2,0,3,0c0,1,0,2,0,3c-1-.3-2-.7-3-1c0-.7,0-1.3,0-2ZM22,61c1,0,2,0,3,0c0,1,0,2,0,3c-1,0-2,0-3,0c0-1,0-2,0-3Zm8,0c1,0,2,0,3,0c0,1,0,2,0,3c-1,0-2,0-3,0c0-1,0-2,0-3Zm8,0c1,0,2,0,3,0c0,1,0,2,0,3c-1,0-2,0-3,0c0-1,0-2,0-3Zm25,0c1,0,2,0,3,0c0,1,0,2,0,3c-1,0-2,0-3,0c0-1,0-2,0-3Zm8,0c1,0,2,0,3,0c0,1,0,2,0,3c-1,0-2,0-3,0c0-1,0-2,0-3ZM22,71c1,0,2,0,3,0c0,1,0,2,0,3c-1,0-2,0-3,0c0-1,0-2,0-3Zm8,0c1,0,2,0,3,0c0,1,0,2,0,3c-1,0-2,0-3,0c0-1,0-2,0-3Zm9,0c.7,0,1.3,0,2,0c0,1,0,2,0,3c-1,0-2,0-3,0c.3-1,.7-2,1-3Zm8,0c1,.3,2,.7,3,1c0,.7,0,1.3,0,2c-1.3,0-2.6,0-4,0c.3-1,.7-2,1-3Zm8,0c1,.3,2,.7,3,1c0,.7,0,1.3,0,2c-1,0-2,0-3,0c0-1,0-2,0-3Z"
+            fill="#2A2A2A"
+          />
+        </symbol>
+        <symbol id="i-memory" viewBox="0 0 24 24">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+            d="M4 5.5c3-1.2 5-1.2 8 .5 3-1.7 5-1.7 8-.5v13c-3-1.2-5-1.2-8 .5-3-1.7-5-1.7-8-.5z M12 6v13"
+          />
+        </symbol>
+        <symbol id="i-mail" viewBox="0 0 24 24">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+            d="M3 5h18v14H3z M3 6l9 7 9-7"
+          />
+        </symbol>
+        <symbol id="i-calendar" viewBox="0 0 24 24">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+            d="M4 6h16v15H4z M4 11h16 M8 3v5 M16 3v5"
+          />
+        </symbol>
+        <symbol id="i-lock" viewBox="0 0 24 24">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+            d="M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3"
+          />
+        </symbol>
+        <symbol id="i-usage" viewBox="0 0 24 24">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+            d="M4 20V5 M4 20h17 M8 16v-4 M13 16V7 M18 16v-6"
+          />
+        </symbol>
+        <symbol id="i-search" viewBox="0 0 24 24">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+            d="M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0"
+          />
+        </symbol>
+        <symbol id="i-doc" viewBox="0 0 24 24">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+            d="M5 3h9l5 5v13H5z M14 3v6h5 M8 13h8 M8 17h6"
+          />
+        </symbol>
+        <symbol id="i-chat" viewBox="0 0 24 24">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+            d="M3 4h18v13H9l-6 4z M7 9h10 M7 12h7"
+          />
+        </symbol>
+        <symbol id="i-arrow" viewBox="0 0 24 24">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+            d="M6 18L18 6 M6 6h12v12"
+          />
+        </symbol>
+        <symbol id="i-sync" viewBox="0 0 24 24">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+            d="M3 8h17l-4-4 M21 16H4l4 4"
+          />
+        </symbol>
+        <symbol id="i-key" viewBox="0 0 24 24">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+            d="M13 11l-9 9H2v-4l9-9 M21 7a5 5 0 1 1-10 0 5 5 0 0 1 10 0"
+          />
+        </symbol>
+        <symbol id="i-shield" viewBox="0 0 24 24">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+            d="M12 2l8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5z M8 12l3 3 5-6"
+          />
+        </symbol>
+        <symbol id="i-folder" viewBox="0 0 24 24">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+            d="M3 5h7l2 3h9v12H3z"
+          />
+        </symbol>
+        <symbol id="i-brain" viewBox="0 0 24 24">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+            d="M7 5c-3 0-4 3-3 5-3 2-2 6 1 7 0 3 4 5 7 2 3 3 7 1 7-2 3-1 4-5 1-7 1-2 0-5-3-5-1-3-4-3-5 0-1-3-4-3-5 0z M12 5v14"
+          />
+        </symbol>
+      </defs>
+    </svg>
+    <header class="top">
+      <div class="wrap top-inner">
+        <a class="brand" href="#top" aria-label="Bandito, в начало">
+          <svg class="icon" aria-hidden="true"><use href="#i-raccoon" /></svg>
+          Bandito
+        </a>
+        <nav aria-label="Основная навигация">
+          <a href="#features">Возможности</a>
+          <a href="#integrations">Интеграции</a>
+          <a href="#privacy">Приватность</a>
+          <a href="https://github.com/sysrootix/bandito-dev">GitHub ↗</a>
+        </nav>
+        <div class="mobile-links">
+          <details>
+            <summary aria-label="Навигация">☰</summary>
+            <div>
+              <a href="#features">Возможности</a>
+              <a href="#integrations">Интеграции</a>
+              <a href="#privacy">Приватность</a>
+              <a href="https://github.com/sysrootix/bandito-dev">GitHub ↗</a>
+            </div>
+          </details>
+        </div>
+        <a
+          class="button"
+          href="https://github.com/sysrootix/bandito-dev/releases"
+        >
+          <svg class="icon" aria-hidden="true"><use href="#i-apple" /></svg>
+          Скачать для macOS
+        </a>
+      </div>
+    </header>
+    <main id="main">
+      <section class="hero" aria-labelledby="headline">
+        <div class="wrap hero-grid">
+          <div class="intro">
+            <span class="eyebrow">Личная память для macOS</span>
+            <h1 id="headline">
+              <span>Одна личная память</span>
+              <span>для всех ваших</span>
+              <em>нейросетей</em>
+            </h1>
+            <p class="pitch">
+              Заметки, чаты Codex, Claude и Gemini, Gmail, календарь, встречи
+              Granola и шифрованный сейф паролей — локально на вашем Mac и
+              синхронно на всех устройствах.
+            </p>
+            <div class="actions">
+              <a
+                class="button"
+                href="https://github.com/sysrootix/bandito-dev/releases"
+              >
+                <svg class="icon" aria-hidden="true">
+                  <use href="#i-apple" />
+                </svg>
+                Скачать для macOS
+              </a>
+              <a
+                class="link-button"
+                href="https://github.com/sysrootix/bandito-dev"
+              >
+                <svg class="icon" aria-hidden="true">
+                  <use href="#i-github" />
+                </svg>
+                Открыть GitHub ↗
+              </a>
+            </div>
+          </div>
+          <div class="sky" aria-hidden="true"><canvas></canvas></div>
+          <section
+            class="preview"
+            aria-label="Интерактивный пример Bandito для macOS"
+          >
+            <div class="titlebar">
+              <div class="lights" aria-hidden="true">
+                <i></i>
+                <i></i>
+                <i></i>
+              </div>
+              <span class="window-brand">
+                <svg class="icon" aria-hidden="true">
+                  <use href="#i-raccoon" />
+                </svg>
+                Bandito
+              </span>
+              <span class="status">На этом Mac</span>
+            </div>
+            <div class="app">
+              <div class="sidebar">
+                <div class="side-label">Рабочее место</div>
+                <div
+                  role="tablist"
+                  class="tabs"
+                  aria-label="Разделы приложения"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    id="tab-memory"
+                    aria-controls="pane-memory"
+                    aria-selected="true"
+                    tabindex="0"
+                  >
+                    <svg class="icon" aria-hidden="true">
+                      <use href="#i-memory" />
+                    </svg>
+                    Память
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    id="tab-mail"
+                    aria-controls="pane-mail"
+                    aria-selected="false"
+                    tabindex="-1"
+                  >
+                    <svg class="icon" aria-hidden="true">
+                      <use href="#i-mail" />
+                    </svg>
+                    Почта
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    id="tab-calendar"
+                    aria-controls="pane-calendar"
+                    aria-selected="false"
+                    tabindex="-1"
+                  >
+                    <svg class="icon" aria-hidden="true">
+                      <use href="#i-calendar" />
+                    </svg>
+                    Календарь
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    id="tab-lock"
+                    aria-controls="pane-lock"
+                    aria-selected="false"
+                    tabindex="-1"
+                  >
+                    <svg class="icon" aria-hidden="true">
+                      <use href="#i-lock" />
+                    </svg>
+                    Пароли
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    id="tab-usage"
+                    aria-controls="pane-usage"
+                    aria-selected="false"
+                    tabindex="-1"
+                  >
+                    <svg class="icon" aria-hidden="true">
+                      <use href="#i-usage" />
+                    </svg>
+                    Использование
+                  </button>
+                </div>
+              </div>
+              <section
+                class="screen"
+                role="tabpanel"
+                id="pane-memory"
+                aria-labelledby="tab-memory"
+                tabindex="0"
+              >
+                <span class="pane-label">Личное пространство</span>
+                <h2>Память</h2>
+                <div class="searchbox">
+                  <svg class="icon" aria-hidden="true">
+                    <use href="#i-search" />
+                  </svg>
+                  Найти в личной памяти
+                </div>
+                <div class="items">
+                  <div class="item">
+                    <span class="tile">
+                      <svg class="icon" aria-hidden="true">
+                        <use href="#i-doc" />
+                      </svg>
+                    </span>
+                    <div>
+                      <b>План запуска</b>
+                      <small>Заметка · Brain</small>
+                    </div>
+                    <time>Сегодня</time>
+                  </div>
+                  <div class="item">
+                    <span class="tile">
+                      <svg class="icon" aria-hidden="true">
+                        <use href="#i-chat" />
+                      </svg>
+                    </span>
+                    <div>
+                      <b>Решения по проекту</b>
+                      <small>Чат · Claude</small>
+                    </div>
+                    <time>Вчера</time>
+                  </div>
+                  <div class="item">
+                    <span class="tile">
+                      <svg class="icon" aria-hidden="true">
+                        <use href="#i-calendar" />
+                      </svg>
+                    </span>
+                    <div>
+                      <b>Встреча команды</b>
+                      <small>Конспект · Granola</small>
+                    </div>
+                    <time>Вчера</time>
+                  </div>
+                </div>
+              </section>
+              <section
+                class="screen"
+                role="tabpanel"
+                id="pane-mail"
+                aria-labelledby="tab-mail"
+                tabindex="0"
+                hidden
+              >
+                <span class="pane-label">Личное пространство</span>
+                <h2>Почта</h2>
+                <div class="searchbox">
+                  <svg class="icon" aria-hidden="true">
+                    <use href="#i-search" />
+                  </svg>
+                  Поиск по письмам
+                </div>
+                <div class="items">
+                  <div class="item">
+                    <span class="tile">
+                      <svg class="icon" aria-hidden="true">
+                        <use href="#i-mail" />
+                      </svg>
+                    </span>
+                    <div>
+                      <b>Материалы к встрече</b>
+                      <small>Входящие · Gmail</small>
+                    </div>
+                    <time>09:41</time>
+                  </div>
+                  <div class="item">
+                    <span class="tile">
+                      <svg class="icon" aria-hidden="true">
+                        <use href="#i-doc" />
+                      </svg>
+                    </span>
+                    <div>
+                      <b>Макеты для обсуждения</b>
+                      <small>Входящие · Gmail</small>
+                    </div>
+                    <time>Вчера</time>
+                  </div>
+                  <div class="item">
+                    <span class="tile">
+                      <svg class="icon" aria-hidden="true">
+                        <use href="#i-mail" />
+                      </svg>
+                    </span>
+                    <div>
+                      <b>Итоги недели</b>
+                      <small>Архив · Gmail</small>
+                    </div>
+                    <time>Пятница</time>
+                  </div>
+                </div>
+              </section>
+              <section
+                class="screen"
+                role="tabpanel"
+                id="pane-calendar"
+                aria-labelledby="tab-calendar"
+                tabindex="0"
+                hidden
+              >
+                <span class="pane-label">Личное пространство</span>
+                <h2>Календарь</h2>
+                <div class="searchbox">
+                  <svg class="icon" aria-hidden="true">
+                    <use href="#i-search" />
+                  </svg>
+                  События из Apple и Google
+                </div>
+                <div class="items">
+                  <div class="item">
+                    <span class="tile">
+                      <svg class="icon" aria-hidden="true">
+                        <use href="#i-calendar" />
+                      </svg>
+                    </span>
+                    <div>
+                      <b>Планирование недели</b>
+                      <small>Apple Calendar</small>
+                    </div>
+                    <time>10:00</time>
+                  </div>
+                  <div class="item">
+                    <span class="tile">
+                      <svg class="icon" aria-hidden="true">
+                        <use href="#i-calendar" />
+                      </svg>
+                    </span>
+                    <div>
+                      <b>Обсуждение макетов</b>
+                      <small>Google Calendar</small>
+                    </div>
+                    <time>12:30</time>
+                  </div>
+                  <div class="item">
+                    <span class="tile">
+                      <svg class="icon" aria-hidden="true">
+                        <use href="#i-chat" />
+                      </svg>
+                    </span>
+                    <div>
+                      <b>Встреча с командой</b>
+                      <small>Google Calendar</small>
+                    </div>
+                    <time>15:00</time>
+                  </div>
+                </div>
+              </section>
+              <section
+                class="screen"
+                role="tabpanel"
+                id="pane-lock"
+                aria-labelledby="tab-lock"
+                tabindex="0"
+                hidden
+              >
+                <span class="pane-label">Личное пространство</span>
+                <h2>Пароли</h2>
+                <div class="searchbox">
+                  <svg class="icon" aria-hidden="true">
+                    <use href="#i-search" />
+                  </svg>
+                  Записи в шифрованном сейфе
+                </div>
+                <div class="items">
+                  <div class="item">
+                    <span class="tile">
+                      <svg class="icon" aria-hidden="true">
+                        <use href="#i-key" />
+                      </svg>
+                    </span>
+                    <div>
+                      <b>GitHub</b>
+                      <small>Личный аккаунт</small>
+                    </div>
+                    <time>••••••••</time>
+                  </div>
+                  <div class="item">
+                    <span class="tile">
+                      <svg class="icon" aria-hidden="true">
+                        <use href="#i-lock" />
+                      </svg>
+                    </span>
+                    <div>
+                      <b>Рабочая почта</b>
+                      <small>Работа</small>
+                    </div>
+                    <time>••••••••</time>
+                  </div>
+                  <div class="item">
+                    <span class="tile">
+                      <svg class="icon" aria-hidden="true">
+                        <use href="#i-shield" />
+                      </svg>
+                    </span>
+                    <div>
+                      <b>Резервный ключ</b>
+                      <small>Хранилище</small>
+                    </div>
+                    <time>••••••••</time>
+                  </div>
+                </div>
+              </section>
+              <section
+                class="screen"
+                role="tabpanel"
+                id="pane-usage"
+                aria-labelledby="tab-usage"
+                tabindex="0"
+                hidden
+              >
+                <span class="pane-label">Личное пространство</span>
+                <h2>Использование</h2>
+                <div class="searchbox">
+                  <svg class="icon" aria-hidden="true">
+                    <use href="#i-search" />
+                  </svg>
+                  Активность за неделю
+                </div>
+                <div class="items">
+                  <div class="item">
+                    <span class="tile">
+                      <svg class="icon" aria-hidden="true">
+                        <use href="#i-openai" />
+                      </svg>
+                    </span>
+                    <div>
+                      <b>Codex</b>
+                      <small>Рабочие диалоги</small>
+                    </div>
+                    <time>12 чатов</time>
+                  </div>
+                  <div class="item">
+                    <span class="tile">
+                      <svg class="icon" aria-hidden="true">
+                        <use href="#i-claude" />
+                      </svg>
+                    </span>
+                    <div>
+                      <b>Claude</b>
+                      <small>Рабочие диалоги</small>
+                    </div>
+                    <time>8 чатов</time>
+                  </div>
+                  <div class="item">
+                    <span class="tile">
+                      <svg class="icon" aria-hidden="true">
+                        <use href="#i-gemini" />
+                      </svg>
+                    </span>
+                    <div>
+                      <b>Gemini</b>
+                      <small>Рабочие диалоги</small>
+                    </div>
+                    <time>4 чата</time>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </section>
+        </div>
+      </section>
+      <div class="wrap">
+        <section class="integrations" id="integrations">
+          <span class="eyebrow">Интеграции</span>
+          <h2 class="section-heading">Ваши привычные инструменты</h2>
+          <div class="brands">
+            <span class="chip">
+              <svg class="icon" aria-hidden="true">
+                <use href="#i-openai" />
+              </svg>
+              OpenAI / Codex
+            </span>
+            <span class="chip">
+              <svg class="icon" aria-hidden="true">
+                <use href="#i-claude" />
+              </svg>
+              Claude
+            </span>
+            <span class="chip">
+              <svg class="icon" aria-hidden="true">
+                <use href="#i-gemini" />
+              </svg>
+              Gemini
+            </span>
+            <span class="chip">
+              <svg class="icon" aria-hidden="true">
+                <use href="#i-cursor" />
+              </svg>
+              Cursor
+            </span>
+            <span class="chip">
+              <svg class="icon" aria-hidden="true">
+                <use href="#i-github" />
+              </svg>
+              GitHub
+            </span>
+            <span class="chip">
+              <svg class="icon" aria-hidden="true"><use href="#i-gmail" /></svg>
+              Gmail
+            </span>
+            <span class="chip">
+              <svg class="icon" aria-hidden="true">
+                <use href="#i-Calendar" />
+              </svg>
+              Apple Calendar
+            </span>
+            <span class="chip">
+              <svg class="icon" aria-hidden="true">
+                <use href="#i-granola" />
+              </svg>
+              Granola
+            </span>
+            <span class="chip">
+              <svg class="icon" aria-hidden="true"><use href="#i-Notes" /></svg>
+              Apple Notes
+            </span>
+          </div>
+        </section>
+        <section class="features" id="features">
+          <span class="eyebrow">Возможности</span>
+          <h2 class="section-heading">Всё в одном пространстве</h2>
+          <div class="bento">
+            <article class="card">
+              <div class="mini" aria-hidden="true">
+                <span class="token">.md</span>
+                <span class="line"></span>
+                <span class="token">
+                  <svg class="icon" aria-hidden="true">
+                    <use href="#i-brain" />
+                  </svg>
+                </span>
+              </div>
+              <h3>Память в Markdown</h3>
+              <p>
+                Соберите заметки в Brain, находите нужное поиском и разбирайте
+                записи свайпами.
+              </p>
+            </article>
+            <article class="card">
+              <div class="mini" aria-hidden="true">
+                <span class="token">
+                  <svg class="icon" aria-hidden="true">
+                    <use href="#i-chat" />
+                  </svg>
+                </span>
+                <span class="line"></span>
+                <span class="bars">
+                  <i style="height: 8px"></i>
+                  <i style="height: 16px"></i>
+                  <i style="height: 12px"></i>
+                  <i style="height: 23px"></i>
+                  <i style="height: 20px"></i>
+                  <i style="height: 32px"></i>
+                  <i style="height: 26px"></i>
+                </span>
+              </div>
+              <h3>Чаты и использование</h3>
+              <p>
+                Передавайте контекст через MCP и проверяйте текущие лимиты
+                Codex, Claude и Gemini в одном месте.
+              </p>
+            </article>
+            <article class="card">
+              <div class="mini" aria-hidden="true">
+                <span class="token">
+                  <svg class="icon" aria-hidden="true">
+                    <use href="#i-github" />
+                  </svg>
+                </span>
+                <svg class="icon" aria-hidden="true">
+                  <use href="#i-sync" />
+                </svg>
+                <span class="token">
+                  <svg class="icon" aria-hidden="true">
+                    <use href="#i-folder" />
+                  </svg>
+                </span>
+              </div>
+              <h3>Brain и Obsidian</h3>
+              <p>
+                Синхронизируйте Markdown в обе стороны через GitHub. Правки из
+                Obsidian появятся в Brain.
+              </p>
+            </article>
+            <article class="card">
+              <div class="mini" aria-hidden="true">
+                <span class="token">
+                  <svg class="icon" aria-hidden="true">
+                    <use href="#i-gmail" />
+                  </svg>
+                </span>
+                <span class="line"></span>
+                <span class="token">
+                  <svg class="icon" aria-hidden="true">
+                    <use href="#i-calendar" />
+                  </svg>
+                </span>
+              </div>
+              <h3>Почта и календарь</h3>
+              <p>
+                Подключите несколько аккаунтов Gmail. Письма и события из
+                календарей Apple и Google будут в одном окне.
+              </p>
+            </article>
+            <article class="card" id="privacy">
+              <div class="mini" aria-hidden="true">
+                <span class="token">
+                  <svg class="icon" aria-hidden="true">
+                    <use href="#i-lock" />
+                  </svg>
+                </span>
+                <span class="line"></span>
+                <span class="token">Touch ID</span>
+              </div>
+              <h3>Шифрованный сейф</h3>
+              <p>
+                ChaCha20-Poly1305 защищает пароли. Открывайте сейф с Touch ID и
+                управляйте доступом через MCP.
+              </p>
+            </article>
+            <article class="card">
+              <div class="mini" aria-hidden="true">
+                <span class="token">
+                  <svg class="icon" aria-hidden="true">
+                    <use href="#i-key" />
+                  </svg>
+                </span>
+                <span class="line"></span>
+                <span class="token">Mac</span>
+              </div>
+              <h3>Ключи у вас</h3>
+              <p>
+                Ключ шифрования хранится локально на вашем Mac. Вы выбираете,
+                что синхронизировать и каким инструментам открыть доступ.
+              </p>
+            </article>
+          </div>
+        </section>
+      </div>
+    </main>
+    <footer>
+      <div class="wrap">
+        <a class="brand" href="#top" aria-label="Bandito, в начало">
+          <svg class="icon" aria-hidden="true"><use href="#i-raccoon" /></svg>
+          Bandito
+        </a>
+        <nav aria-label="Ссылки в подвале">
+          <a href="/policy">Политика конфиденциальности</a>
+          <a href="/service">Условия использования</a>
+          <a href="https://github.com/sysrootix/bandito-dev">GitHub ↗</a>
+          <a href="mailto:sysrootix@gmail.com">sysrootix@gmail.com</a>
+        </nav>
+      </div>
+    </footer>
+    <script>
+      const tabs = [...document.querySelectorAll("[role=tab]")];
+      function selectTab(index) {
+        tabs.forEach((tab, position) => {
+          const active = position === index;
+          tab.setAttribute("aria-selected", String(active));
+          tab.tabIndex = active ? 0 : -1;
+          document.getElementById(tab.getAttribute("aria-controls")).hidden =
+            !active;
+        });
+      }
+      tabs.forEach((tab, index) => {
+        tab.addEventListener("click", () => selectTab(index));
+        tab.addEventListener("keydown", (event) => {
+          const next = {
+            ArrowRight: index + 1,
+            ArrowDown: index + 1,
+            ArrowLeft: index - 1,
+            ArrowUp: index - 1,
+            Home: 0,
+            End: tabs.length - 1,
+          }[event.key];
+          if (next == null) return;
+          event.preventDefault();
+          const target = (next + tabs.length) % tabs.length;
+          selectTab(target);
+          tabs[target].focus();
+        });
+      });
+      const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+      for (const card of document.querySelectorAll(".card")) {
+        card.addEventListener("pointermove", (event) => {
+          if (reducedMotion.matches || event.pointerType === "touch") return;
+          const rect = card.getBoundingClientRect();
+          card.style.setProperty("--x", event.clientX - rect.left + "px");
+          card.style.setProperty("--y", event.clientY - rect.top + "px");
+        });
+      }
+      const canvas = document.querySelector("canvas");
+      const context = canvas.getContext("2d");
+      if (context) {
+        const hero = document.querySelector(".hero");
+        const points = Array.from({ length: 72 }, (_, i) => {
+          const random = (n) => {
+            const v = Math.sin(i * 54.3 + n * 97.1) * 983.17;
+            return v - Math.floor(v);
+          };
+          return {
+            x: random(1),
+            y: random(2),
+            radius: 0.4 + random(3) * 1.2,
+            phase: random(4) * Math.PI * 2,
+          };
+        });
+        let width,
+          height,
+          frame,
+          visible = true,
+          aimX = 0,
+          aimY = 0,
+          offsetX = 0,
+          offsetY = 0;
+        function draw(time) {
+          frame = 0;
+          const still = reducedMotion.matches;
+          const t = still ? 0 : time / 1000;
+          offsetX = still ? 0 : offsetX + (aimX - offsetX) * 0.065;
+          offsetY = still ? 0 : offsetY + (aimY - offsetY) * 0.065;
+          context.clearRect(0, 0, width, height);
+          const scale = Math.min(width / 470, height / 354);
+          context.save();
+          context.translate(width / 2, height / 2);
+          context.scale(scale, scale);
+          context.translate(offsetX, offsetY);
+          for (let i = 0; i < 4; i++) {
+            context.beginPath();
+            context.ellipse(
+              0,
+              0,
+              174 + i * 13,
+              72 + i * 15,
+              -0.44 + i * 0.04,
+              0,
+              2 * Math.PI,
+            );
+            context.strokeStyle = i === 1 ? "#99674066" : "#80634e40";
+            context.setLineDash(i === 3 ? [1, 6] : []);
+            context.stroke();
+          }
+          context.setLineDash([]);
+          for (const p of points) {
+            const x = (p.x - 0.5) * 470,
+              y = (p.y - 0.5) * 340;
+            context.beginPath();
+            context.arc(x, y, p.radius, 0, Math.PI * 2);
+            context.fillStyle =
+              "rgba(249,186,128," +
+              (0.36 + 0.24 * Math.sin(t * 0.55 + p.phase)) +
+              ")";
+            context.fill();
+            if (p.radius > 1.44) {
+              for (const q of points) {
+                const dx = (q.x - p.x) * 470,
+                  dy = (q.y - p.y) * 340;
+                if (dx * dx + dy * dy > 1750) continue;
+                context.beginPath();
+                context.moveTo(x, y);
+                context.lineTo(x + dx, y + dy);
+                context.strokeStyle = "#b07c4f36";
+                context.stroke();
+              }
+            }
+          }
+          for (let i = 0; i < 4; i++) {
+            const a = 0.32 + (i * Math.PI) / 2 + t * 0.045;
+            context.save();
+            context.rotate(-0.4);
+            const x = Math.cos(a) * 187,
+              y = Math.sin(a) * 87;
+            context.fillStyle = "#ffd1a0";
+            context.shadowColor = "#ff9c47";
+            context.shadowBlur = 12;
+            context.beginPath();
+            context.arc(x, y, i % 2 ? 2 : 3, 0, 2 * Math.PI);
+            context.fill();
+            context.restore();
+          }
+          context.restore();
+          if (!still && visible && !document.hidden)
+            frame = requestAnimationFrame(draw);
+        }
+        function refresh() {
+          cancelAnimationFrame(frame);
+          const rect = canvas.getBoundingClientRect(),
+            density = Math.min(devicePixelRatio || 1, 2);
+          width = rect.width;
+          height = rect.height;
+          canvas.width = Math.round(width * density);
+          canvas.height = Math.round(height * density);
+          context.setTransform(density, 0, 0, density, 0, 0);
+          draw(performance.now());
+        }
+        hero.addEventListener("pointermove", (event) => {
+          if (reducedMotion.matches || event.pointerType === "touch") return;
+          const rect = hero.getBoundingClientRect();
+          aimX = (event.clientX / rect.width - 0.5) * 24;
+          aimY = ((event.clientY - rect.top) / rect.height - 0.5) * 18;
+        });
+        hero.addEventListener("pointerleave", () => {
+          aimX = aimY = 0;
+        });
+        new ResizeObserver(refresh).observe(canvas);
+        new IntersectionObserver((entries) => {
+          visible = entries[0].isIntersecting;
+          refresh();
+        }).observe(canvas);
+        document.addEventListener("visibilitychange", refresh);
+        reducedMotion.addEventListener("change", refresh);
+      }
+      const menu = document.querySelector(".mobile-links details");
+      menu.addEventListener("click", (event) => {
+        if (event.target.closest("a")) menu.open = false;
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && menu.open) {
+          menu.open = false;
+          menu.querySelector("summary").focus();
+        }
+      });
+    </script>
+  </body>
 </html>

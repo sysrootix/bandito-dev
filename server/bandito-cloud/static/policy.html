@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Privacy Policy · Bandito</title>
+  <link rel="icon" href="/bandito-avatar.png" type="image/png">
+  <link rel="stylesheet" href="/legal.css">
+</head>
+<body>
+<header>
+  <a href="/" class="brand"><img src="/bandito-avatar.png" alt="" width="32" height="32">Bandito</a>
+  <nav aria-label="Document language"><a href="#en" lang="en" hreflang="en">English</a><a href="#ru" lang="ru" hreflang="ru">Русский</a></nav>
+</header>
+<main>
+<article lang="en" id="en" aria-labelledby="en-title">
+<h1 class="title" id="en-title">Privacy Policy</h1>
+<p class="date"><time datetime="2026-12-12">Effective December 12, 2026</time></p>
+<p>Bandito stores notes on your device. You choose whether to connect Google, sync notes to Bandito Cloud or give an AI tool access to a topic.</p>
+<section>
+<h2>What connecting Google allows</h2>
+<p>When you connect an account, Bandito requests the following permissions together. You can use local notes without connecting Google.</p>
+<ul>
+<li><strong>Account identity.</strong> <code>openid</code>, <code>email</code> and <code>profile</code> let Bandito identify each connected account by email and receive its name and profile picture URL when available.</li>
+<li><strong>Gmail.</strong> <code>gmail.modify</code> lets Bandito find and display messages and threads, including headers, snippets, bodies and attachment details, and mark mail as read. <code>gmail.send</code> lets you send messages and replies from that account.</li>
+<li><strong>Google Calendar.</strong> <code>calendar.readonly</code> lets you choose calendars and see events in your agenda, including titles, dates, times, descriptions, locations and meeting links. Bandito cannot change Google events with this permission.</li>
+</ul>
+</section>
+<section>
+<h2>Where Google data goes</h2>
+<p>Your desktop app requests mail and calendar data directly from Google over HTTPS. With the hosted connection, Bandito Cloud exchanges the authorization code and renews access with Google. It temporarily handles codes, tokens and account profile details for that purpose. The broker does not save these to its database or receive mailbox or event contents during these requests.</p>
+<p>On your device, Bandito keeps account details and calendar settings locally. It encrypts saved Google access and refresh tokens with ChaCha20-Poly1305. The local secret store is excluded from Bandito sync. Notes are ordinary Markdown files, including any email text you choose to save as a note.</p>
+</section>
+<section>
+<h2>Cloud sync and connected tools</h2>
+<p>If you use Bandito Cloud, the service stores your account email, display name, password hash and device session information. Sync uploads a snapshot of your notes, topics and portable settings. Saved email text is included when it is part of a synced note. The service can read the snapshot.</p>
+<p>If you allow a connected AI tool to read a topic, the tool can receive the notes in that topic, including Google content you saved there. Review the tool’s own terms before sharing. Sending mail also delivers your message to the recipients you choose.</p>
+</section>
+<section>
+<h2>Google data and Limited Use</h2>
+<p>Bandito’s use of information received from Google APIs, including any transfer to another app, follows the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a> and its Limited Use requirements. The <a href="https://developers.google.com/workspace/workspace-api-user-data-developer-policy">Google Workspace API user data policy</a> also applies.</p>
+<p>Bandito uses Google data to provide the features you request. We do not sell it, use it for advertising or use it to train AI models. We limit transfers to those needed for a feature you authorize, for security or to comply with the law. Staff may read identifiable Google content only with your specific permission, when necessary to investigate abuse or security incidents, or when required by law.</p>
+</section>
+<section>
+<h2>Retention, revocation and deletion</h2>
+<p>Disconnecting Google in Bandito removes the locally saved account entry and tokens. To revoke Bandito’s authorization with Google, remove it from <a href="https://myaccount.google.com/connections">your Google Account connections</a>. Disconnecting leaves your original mail and events in Google.</p>
+<p>Notes you saved remain until you remove them. Delete saved copies on your devices, sync the deletion if you use Cloud, and remove copies from any separate exports or backups you keep. The cloud service retains the latest synced snapshot and account records until replaced or deleted. To request deletion of your cloud account and snapshot, contact <a href="mailto:sysrootix@gmail.com">sysrootix@gmail.com</a> from your account email. You can also write there with privacy questions.</p>
+</section>
+</article>
+<article lang="ru" id="ru" aria-labelledby="ru-title">
+<h2 class="title" id="ru-title">Политика конфиденциальности</h2>
+<p class="date"><time datetime="2026-12-12">Действует с 12 декабря 2026 года</time></p>
+<p>Bandito хранит заметки на вашем устройстве. Вы решаете, подключать ли Google, синхронизировать ли заметки с Bandito Cloud и какие темы открывать AI-инструментам.</p>
+<section>
+<h3>Что разрешает подключение Google</h3>
+<p>При подключении аккаунта Bandito запрашивает перечисленные ниже разрешения вместе. Локальными заметками можно пользоваться без Google.</p>
+<ul>
+<li><strong>Профиль.</strong> Разрешения <code>openid</code>, <code>email</code> и <code>profile</code> позволяют Bandito различать подключённые аккаунты по адресу почты и получать имя и ссылку на фото профиля, если они указаны.</li>
+<li><strong>Gmail.</strong> Разрешение <code>gmail.modify</code> позволяет искать и открывать письма и переписки, читать заголовки, фрагменты, текст и сведения о вложениях, отмечать письма прочитанными. С разрешением <code>gmail.send</code> вы можете отправлять письма и ответы со своего адреса.</li>
+<li><strong>Google Календарь.</strong> Разрешение <code>calendar.readonly</code> позволяет выбрать календари и видеть в расписании названия событий, даты, время, описания, места и ссылки на встречи. Изменить события Google с этим разрешением нельзя.</li>
+</ul>
+</section>
+<section>
+<h3>Куда попадают данные Google</h3>
+<p>Приложение на компьютере запрашивает письма и события напрямую у Google по HTTPS. При подключении через Bandito Cloud сервис обменивает код авторизации и обновляет доступ у Google. Для этого через сервис временно проходят коды, токены и данные профиля. Он не сохраняет их в своей базе и при этих запросах не получает содержимое почты и событий.</p>
+<p>Сведения об аккаунтах и настройки календарей хранятся на устройстве. Bandito шифрует сохранённые токены доступа и обновления Google с помощью ChaCha20-Poly1305. Хранилище секретов исключено из синхронизации Bandito. Заметки — обычные файлы Markdown. Это относится и к тексту писем, которые вы сохранили как заметки.</p>
+</section>
+<section>
+<h3>Синхронизация и доступ AI</h3>
+<p>Если вы пользуетесь Bandito Cloud, сервис хранит адрес электронной почты, имя профиля, хеш пароля и сведения о сеансах на устройствах. При синхронизации в облако передаётся снимок заметок, тем и переносимых настроек. Если вы сохранили текст письма в заметке, он тоже попадёт в снимок. Сервис может прочитать его содержимое.</p>
+<p>Если вы разрешили AI-инструменту читать тему, он получит доступ к её заметкам, в том числе к сохранённым в них данным Google. Перед подключением ознакомьтесь с условиями этого инструмента. При отправке письма его текст получат выбранные вами адресаты.</p>
+</section>
+<section>
+<h3>Правила использования данных Google</h3>
+<p>Bandito использует полученные через Google API данные и передаёт их другим приложениям в соответствии с <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, включая требования Limited Use об ограниченном использовании. Также действует <a href="https://developers.google.com/workspace/workspace-api-user-data-developer-policy">политика Google Workspace API</a>.</p>
+<p>Bandito использует данные Google для функций, которые вы запускаете. Мы не продаём эти данные, не используем их для рекламы и не обучаем на них модели AI. Передача возможна для работы разрешённой вами функции, обеспечения безопасности или выполнения требований закона. Сотрудники могут читать данные Google, относящиеся к конкретному пользователю, только с его отдельного согласия, при необходимости расследовать злоупотребление или инцидент безопасности либо по требованию закона.</p>
+</section>
+<section>
+<h3>Срок хранения, отзыв доступа и удаление</h3>
+<p>При отключении Google в Bandito приложение удаляет локальную запись об аккаунте и его токены. Чтобы отозвать разрешение на стороне Google, удалите Bandito в <a href="https://myaccount.google.com/connections">настройках связей аккаунта Google</a>. Исходные письма и события останутся в Google.</p>
+<p>Сохранённые заметки остаются у вас до удаления. Удалите нужные копии на устройствах и синхронизируйте изменения, если пользуетесь облаком. Отдельно удалите копии из своих экспортов и резервных архивов. Облако хранит последний снимок и записи аккаунта до обновления или удаления. Для удаления облачного аккаунта и снимка напишите с адреса своего аккаунта на <a href="mailto:sysrootix@gmail.com">sysrootix@gmail.com</a>. Туда же можно направить вопросы о конфиденциальности.</p>
+</section>
+</article>
+</main>
+<footer><a href="/">Bandito</a><nav aria-label="Legal"><a href="/policy">Privacy</a><a href="/service">Terms</a><a href="/policy#ru" lang="ru">Конфиденциальность</a><a href="/service#ru" lang="ru">Условия</a></nav></footer>
+</body>
+</html>

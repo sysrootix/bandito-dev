@@ -136,6 +136,11 @@ fn router_with_google(data_dir: &Path, google: Option<oauth::GoogleOAuth>) -> Re
         ));
     Ok(Router::new()
         .route("/", get(|| async { Html(include_str!("../static/index.html")) }))
+        .route("/policy", get(|| async { Html(include_str!("../static/policy.html")) }))
+        .route("/service", get(|| async { Html(include_str!("../static/service.html")) }))
+        .route("/legal.css", get(|| async {
+            ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], include_str!("../static/legal.css"))
+        }))
         .route("/bandito-avatar.png", get(|| async {
             ([(header::CONTENT_TYPE, "image/png")], include_bytes!("../static/bandito-avatar.png").as_slice())
         }))

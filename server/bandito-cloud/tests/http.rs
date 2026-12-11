@@ -260,6 +260,51 @@ async fn decoded_payload_limit_includes_exact_boundary() {
 }
 
 #[tokio::test]
+async fn website_pages_are_public_html() {
+    let s = Server::new().await;
+    for (path, markers) in [
+        (
+            "/",
+            &[
+                "github.com/sysrootix/bandito-dev/releases",
+                "href=\"/policy\"",
+                "href=\"/service\"",
+            ][..],
+        ),
+        (
+            "/policy",
+            &["Privacy Policy", "sysrootix@gmail.com", "Limited Use"][..],
+        ),
+        ("/service", &["Terms of Service", "sysrootix@gmail.com"][..]),
+    ] {
+        let response = s
+            .http
+            .get(format!("{}{path}", s.origin))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(
+            response.headers()["content-type"],
+            "text/html; charset=utf-8"
+        );
+        let html = response.text().await.unwrap();
+        for marker in markers {
+            assert!(html.contains(marker), "{path} is missing {marker}");
+        }
+    }
+    let css = s
+        .http
+        .get(format!("{}/legal.css", s.origin))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(css.status(), StatusCode::OK);
+    assert_eq!(css.headers()["content-type"], "text/css; charset=utf-8");
+    assert!(!css.bytes().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn public_routes_and_json_errors() {
     let s = Server::new().await;
     let health = check(s.http.get(format!("{}/health", s.origin)), StatusCode::OK).await;
@@ -267,13 +312,6 @@ async fn public_routes_and_json_errors() {
         health,
         json!({"ok":true,"service":"bandito-cloud","version":"0.1.0"})
     );
-    let page = s.http.get(&s.origin).send().await.unwrap();
-    assert_eq!(page.status(), StatusCode::OK);
-    assert!(page
-        .text()
-        .await
-        .unwrap()
-        .contains("github.com/sysrootix/bandito-dev/releases"));
     let logo = s
         .http
         .get(format!("{}/bandito-avatar.png", s.origin))

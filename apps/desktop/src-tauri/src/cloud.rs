@@ -17,7 +17,7 @@ use std::{
 };
 use tauri::State;
 
-const DEFAULT_SERVER: &str = "https://bandito.sysrootix.com";
+const DEFAULT_SERVER: &str = "https://api.bandito.dev";
 pub(super) const CALENDARS: &str = ".bandito/calendars.json";
 pub(super) const GOOGLE_ACCOUNTS: &str = ".bandito/google-accounts.json";
 const SESSION: &str = ".bandito/cloud-session.json";
@@ -525,6 +525,7 @@ mod tests {
         // Cloud can be the first reader, before the desktop opens the vault.
         let access = Access::open(root.to_owned()).unwrap();
         let restored = access.load().unwrap().unwrap();
+        assert_eq!(restored.server_url, "https://example.org");
         assert_eq!(
             (restored.token.as_str(), restored.last_version),
             ("fixture-token", 7)
