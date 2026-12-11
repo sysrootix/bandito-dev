@@ -84,6 +84,20 @@ const providers: Provider[] = [
     descriptionEn: "Memory topics in your code editor",
   },
   {
+    id: "windsurf",
+    settingsId: "windsurf",
+    name: "Windsurf",
+    descriptionRu: "Темы памяти в редакторе Windsurf",
+    descriptionEn: "Memory topics in Windsurf editor",
+  },
+  {
+    id: "antigravity",
+    settingsId: "antigravity",
+    name: "Antigravity (agy)",
+    descriptionRu: "Агентная среда Google Antigravity",
+    descriptionEn: "Google Antigravity agent workspace",
+  },
+  {
     id: "ollama",
     settingsId: "local",
     name: "Ollama",
