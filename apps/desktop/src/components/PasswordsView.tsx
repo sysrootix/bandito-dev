@@ -12,6 +12,7 @@ import {
   ArrowUpRight,
   CircleAlert,
   FileSpreadsheet,
+  FolderOpen,
   Globe2,
   Shield,
   Copy,
@@ -27,6 +28,7 @@ import {
   Search,
   ShieldCheck,
   Trash2,
+  X,
 } from "lucide-react";
 import { APP_NAME } from "../config/brand";
 import { backend, isDesktop } from "../lib/backend";
@@ -57,6 +59,7 @@ type Imported = {
   importedCount: number;
   skippedDuplicates: number;
   failedRows: number;
+  failedFiles?: number;
 };
 
 const t = (ru: string, en: string) =>
@@ -79,8 +82,8 @@ const filters = [
   ["all", t("Все", "All")],
   ["website", categories.website.plural],
   ["server", categories.server.plural],
-  ["api", categories.api.plural],
-  ["agents", t("Доступно агентам", "Agent access")],
+  ["api", t("Ключи", "Keys")],
+  ["agents", t("Для AI", "For AI")],
 ] as const;
 const accessTitle = t("Доступ для AI-агентов (MCP)", "AI agent access (MCP)");
 const accessDescription = t(
@@ -180,6 +183,16 @@ const sources = {
       t(
         "Для ключей Brain нужен установленный brain-secret. Чтобы увидеть .env в Finder, нажмите ⌘⇧.",
         "Brain keys require the installed brain-secret tool. Press ⌘⇧. in Finder to show .env files.",
+      ),
+    ],
+  },
+  folder: {
+    icon: FolderOpen,
+    label: t("Папка экспортов", "Export folder"),
+    steps: [
+      t(
+        "Выберите папку с экспортами паролей CSV или JSON. В импорт войдут и файлы из подпапок.",
+        "Choose a folder of CSV or JSON password exports. Files in subfolders are included.",
       ),
     ],
   },
@@ -556,7 +569,7 @@ function ImportDialog({
       }
     } catch (error) {
       setError(
-        typeof error === "string" && source === "env" ? error : t(
+        typeof error === "string" && (source === "env" || source === "folder") ? error : t(
           "Не удалось импортировать файл. Проверьте формат экспорта и повторите попытку.",
           "Could not import the file. Check its format and try again.",
         ),
@@ -589,6 +602,9 @@ function ImportDialog({
                   result.skippedDuplicates,
                 ],
                 [t("Строк с ошибками", "Invalid rows"), result.failedRows],
+                ...(result.failedFiles === undefined ? [] : [
+                  [t("Файлов с ошибками", "Invalid files"), result.failedFiles],
+                ]),
               ].map(([label, count]) => (
                 <div key={label}>
                   <dt>{label}</dt>
@@ -647,7 +663,7 @@ function ImportDialog({
             )}
           </>
         )}
-        {source !== "env" && (
+        {source !== "env" && source !== "folder" && (
           <p className="pw-warning">
             <CircleAlert size={16} />
             {t(
@@ -674,7 +690,9 @@ function ImportDialog({
             <FileInput size={16} />
             {busy
               ? t("Импортируем…", "Importing…")
-              : t("Выбрать файл и импортировать", "Choose file and import")}
+              : source === "folder"
+                ? t("Выбрать папку (с подпапками)", "Choose folder (including subfolders)")
+                : t("Выбрать файл и импортировать", "Choose file and import")}
           </button>
         )}
       </div>
@@ -1267,6 +1285,7 @@ export default function PasswordsView({
   const emptyLabel = items.length
     ? t("Ничего не найдено", "No matching entries")
     : t("Пока нет паролей", "No passwords yet");
+  const searchInput = useRef<HTMLInputElement>(null);
   const searchLabel = t(
     "Поиск по сайту, сервису или логину…",
     "Search by site, service or username…",
@@ -1278,32 +1297,32 @@ export default function PasswordsView({
       <aside className="pw-sidebar">
         <div className="pw-sidebar-head">
           <div className="pw-section-icon">
-            <KeyRound size={19} />
+            <KeyRound size={15} />
           </div>
           <h1>{t("Пароли", "Passwords")}</h1>
           <span className="pw-count">{items.length}</span>
-        </div>
-        <div className="pw-toolbar">
-          <button
-            className="pw-btn primary"
-            disabled={!isDesktop}
-            onClick={() => setDialog("add")}
-          >
-            <Plus size={15} />
-            {t("Добавить", "Add")}
-          </button>
-          <button
-            className="pw-btn"
-            disabled={!isDesktop}
-            onClick={() => setDialog("import")}
-          >
-            <FileInput size={15} />
-            {t("Импорт", "Import")}
-          </button>
+          <div className="pw-toolbar">
+            <button
+              className="pw-btn primary"
+              disabled={!isDesktop}
+              onClick={() => setDialog("add")}
+            >
+              <Plus size={15} />
+              {t("Добавить", "Add")}
+            </button>
+            <button
+              className="pw-btn"
+              disabled={!isDesktop}
+              onClick={() => setDialog("import")}
+            >
+              {t("Импорт", "Import")}
+            </button>
+          </div>
         </div>
         <div className="pw-search">
           <Search size={16} />
           <input
+            ref={searchInput}
             type="search"
             aria-label={searchLabel}
             placeholder={searchLabel}
@@ -1314,6 +1333,20 @@ export default function PasswordsView({
               setQuery(e.target.value);
             }}
           />
+          {query && (
+            <button
+              className="pw-search-clear"
+              aria-label={t("Очистить поиск", "Clear search")}
+              disabled={bulkBusy}
+              onClick={() => {
+                setChecked(new Set());
+                setQuery("");
+                searchInput.current?.focus();
+              }}
+            >
+              <X size={14} />
+            </button>
+          )}
         </div>
         <div
           className="pw-filters"
@@ -1369,6 +1402,43 @@ export default function PasswordsView({
                 {t("Выбрать все", "Select all")}
               </label>
             )}
+            {checked.length > 0 && (
+              <div className="pw-bulk">
+                <strong>
+                  {t("Выбрано", "Selected")} · {checked.length}
+                </strong>
+                <button
+                  disabled={bulkBusy}
+                  className="pw-action"
+                  onClick={() => setChecked(new Set())}
+                >
+                  {t("Снять выбор", "Clear")}
+                </button>
+                <div>
+                  <button
+                    disabled={bulkBusy}
+                    className="pw-btn"
+                    onClick={() => setBulkAction("allow_agents")}
+                  >
+                    {t("Доступ агентам", "Allow agents")}
+                  </button>
+                  <button
+                    disabled={bulkBusy}
+                    className="pw-btn"
+                    onClick={() => void applyBulk("deny_agents")}
+                  >
+                    {t("Закрыть доступ", "Deny agents")}
+                  </button>
+                  <IconButton
+                    disabled={bulkBusy}
+                    label={t("Удалить выбранные", "Delete selected")}
+                    onClick={() => setBulkAction("delete")}
+                  >
+                    <Trash2 size={16} />
+                  </IconButton>
+                </div>
+              </div>
+            )}
             <div
               className={"pw-list" + (checked.length ? " selecting" : "")}
               aria-label={t("Записи", "Entries")}
@@ -1418,43 +1488,6 @@ export default function PasswordsView({
                 <p className="pw-list-status">{emptyLabel}</p>
               )}
             </div>
-            {checked.length > 0 && (
-              <div className="pw-bulk">
-                <strong>
-                  {t("Выбрано", "Selected")} · {checked.length}
-                </strong>
-                <button
-                  disabled={bulkBusy}
-                  className="pw-action"
-                  onClick={() => setChecked(new Set())}
-                >
-                  {t("Снять выбор", "Clear")}
-                </button>
-                <div>
-                  <button
-                    disabled={bulkBusy}
-                    className="pw-btn"
-                    onClick={() => setBulkAction("allow_agents")}
-                  >
-                    {t("Доступ агентам", "Allow agents")}
-                  </button>
-                  <button
-                    disabled={bulkBusy}
-                    className="pw-btn"
-                    onClick={() => void applyBulk("deny_agents")}
-                  >
-                    {t("Закрыть доступ", "Deny agents")}
-                  </button>
-                  <IconButton
-                    disabled={bulkBusy}
-                    label={t("Удалить выбранные", "Delete selected")}
-                    onClick={() => setBulkAction("delete")}
-                  >
-                    <Trash2 size={16} />
-                  </IconButton>
-                </div>
-              </div>
-            )}
             {bulkError && (
               <p className="pw-error" role="alert">
                 {bulkError}

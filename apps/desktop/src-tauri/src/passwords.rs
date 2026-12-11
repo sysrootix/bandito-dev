@@ -145,6 +145,8 @@ pub(super) struct ImportReport {
     imported_count: usize,
     skipped_duplicates: usize,
     failed_rows: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failed_files: Option<usize>,
 }
 
 fn read_export(path: &Path, hint: &str) -> Result<import::Parsed> {
@@ -194,7 +196,83 @@ fn import_parsed(
         imported_count,
         skipped_duplicates,
         failed_rows: parsed.failed,
+        failed_files: None,
     })
+}
+
+fn import_export_folder(store: &SecretVault, root: &Path) -> Result<ImportReport> {
+    const MAX_BYTES: u64 = 64 * 1024 * 1024;
+    let mut folders = vec![(root.to_owned(), 0)];
+    let mut parsed = import::Parsed {
+        format: "CSV / JSON",
+        inputs: Vec::new(),
+        failed: 0,
+    };
+    let mut failed_files = 0;
+    let mut visited = 0;
+    let mut total_bytes = 0;
+    while let Some((folder, depth)) = folders.pop() {
+        let entries =
+            std::fs::read_dir(folder).map_err(|_| "Не удалось прочитать папку экспорта.")?;
+        for entry in entries {
+            visited += 1;
+            if visited > 10000 {
+                return Err("В папке больше 10 000 объектов. Выберите меньшую папку.".into());
+            }
+            let entry = entry.map_err(|_| "Не удалось проверить содержимое папки.")?;
+            let kind = entry
+                .file_type()
+                .map_err(|_| "Не удалось проверить тип файла.")?;
+            let path = entry.path();
+            if kind.is_dir() {
+                if matches!(
+                    path.file_name().and_then(|name| name.to_str()),
+                    Some(".git" | "node_modules" | "target")
+                ) {
+                    continue;
+                }
+                if depth >= 16 {
+                    return Err("Слишком много уровней вложенности. Выберите подпапку.".into());
+                }
+                folders.push((path, depth + 1));
+                continue;
+            }
+            if !kind.is_file()
+                || !path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| {
+                        ext.eq_ignore_ascii_case("csv") || ext.eq_ignore_ascii_case("json")
+                    })
+            {
+                continue;
+            }
+            let size = entry
+                .metadata()
+                .map_err(|_| "Не удалось проверить размер файла.")?
+                .len();
+            if size > MAX_BYTES {
+                failed_files += 1;
+                continue;
+            }
+            total_bytes += size;
+            if total_bytes > MAX_BYTES {
+                return Err(
+                    "Общий размер экспортов превышает 64 МБ. Выберите меньшую папку.".into(),
+                );
+            }
+            match read_export(&path, "generic") {
+                Ok(file) => {
+                    parsed.failed += file.failed;
+                    parsed.inputs.extend(file.inputs);
+                }
+                Err(_) => failed_files += 1,
+            }
+        }
+    }
+    let mut report = import_parsed(store, parsed, false)?;
+    report.failed_files = Some(failed_files);
+    Ok(report)
 }
 
 #[tauri::command]
@@ -211,6 +289,16 @@ pub(super) async fn pick_and_import_passwords(
     source_hint: String,
 ) -> Result<Option<ImportReport>> {
     let dialog = rfd::AsyncFileDialog::new().set_title("Импортировать пароли");
+    if source_hint == "folder" {
+        let Some(folder) = dialog.pick_folder().await else {
+            return Ok(None);
+        };
+        return with_services(state, move |s| {
+            authorize(s, authenticate)?;
+            import_export_folder(&s.secrets()?, folder.path()).map(Some)
+        })
+        .await;
+    }
     let dialog = if matches!(source_hint.as_str(), "env" | "brain") {
         match dirs::home_dir()
             .map(|home| home.join("brain"))
@@ -326,6 +414,32 @@ mod tests {
                 .password,
             "example"
         );
+    }
+
+    #[test]
+    fn folder_import_skips_duplicates_across_nested_exports_and_retries() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SecretVault::open(dir.path().join("storage")).unwrap();
+        let root = dir.path().join("exports");
+        let nested = root.join("one/two");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::create_dir(root.join(".git")).unwrap();
+        let export = "title,username,password\nExample,test,fixture\n";
+        std::fs::write(root.join("first.csv"), export).unwrap();
+        std::fs::write(nested.join("another.csv"), export).unwrap();
+        std::fs::write(nested.join("invalid.json"), [0xff]).unwrap();
+        std::fs::write(root.join(".git/ignored.csv"), export).unwrap();
+        let report = import_export_folder(&store, &root).unwrap();
+        assert_eq!(
+            (
+                report.imported_count,
+                report.skipped_duplicates,
+                report.failed_files
+            ),
+            (1, 1, Some(1))
+        );
+        let retry = import_export_folder(&store, &root).unwrap();
+        assert_eq!((retry.imported_count, retry.skipped_duplicates), (0, 2));
     }
 
     #[test]
