@@ -278,8 +278,35 @@ fn authenticate() -> Result<()> {
         if unsafe { bandito_authenticate() } == 1 {
             return Ok(());
         }
+        Err("Подтвердите доступ с помощью Touch ID на этом Mac.".into())
     }
-    Err("Подтвердите доступ с помощью Touch ID на этом Mac.".into())
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+struct PlatformInfo {
+    os: String,
+    arch: String,
+    supports_biometrics: bool,
+    supports_apple_calendar: bool,
+    supports_apple_notes: bool,
+    supports_dictation: bool,
+}
+
+#[tauri::command]
+fn get_platform_info() -> PlatformInfo {
+    let is_macos = cfg!(target_os = "macos");
+    PlatformInfo {
+        os: std::env::consts::OS.to_owned(),
+        arch: std::env::consts::ARCH.to_owned(),
+        supports_biometrics: is_macos,
+        supports_apple_calendar: is_macos,
+        supports_apple_notes: is_macos,
+        supports_dictation: is_macos,
+    }
 }
 
 #[tauri::command]
@@ -490,11 +517,11 @@ async fn set_secret(
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct UpdateReleaseAsset {
-    name: String,
-    browser_download_url: String,
+pub(crate) struct UpdateReleaseAsset {
+    pub(crate) name: String,
+    pub(crate) browser_download_url: String,
     #[serde(default)]
-    size: Option<u64>,
+    pub(crate) size: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -553,13 +580,16 @@ async fn check_for_updates() -> Result<Option<UpdateReleaseInfo>> {
     let latest = releases
         .into_iter()
         .find(|item| !item.draft)
-        .map(|item| UpdateReleaseInfo {
-            tag_name: item.tag_name,
-            name: item.name,
-            body: item.body,
-            html_url: item.html_url,
-            published_at: item.published_at,
-            assets: item.assets,
+        .map(|mut item| {
+            updater::prioritize_assets_for_current_platform(&mut item.assets);
+            UpdateReleaseInfo {
+                tag_name: item.tag_name,
+                name: item.name,
+                body: item.body,
+                html_url: item.html_url,
+                published_at: item.published_at,
+                assets: item.assets,
+            }
         });
 
     Ok(latest)
@@ -750,6 +780,7 @@ pub fn run() {
             set_secret,
             check_for_updates,
             updater::install_app_update,
+            get_platform_info,
             submit_feedback
         ])
         .build(tauri::generate_context!())

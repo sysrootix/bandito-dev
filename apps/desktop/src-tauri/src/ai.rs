@@ -300,7 +300,12 @@ fn isolate_codex(cmd: &mut Command, isolated_home: &Path) -> std::io::Result<()>
         #[cfg(unix)]
         std::os::unix::fs::symlink(auth, isolated_config.join("auth.json"))?;
         #[cfg(windows)]
-        std::os::windows::fs::symlink_file(auth, isolated_config.join("auth.json"))?;
+        {
+            let dest = isolated_config.join("auth.json");
+            if std::os::windows::fs::symlink_file(&auth, &dest).is_err() {
+                std::fs::copy(&auth, &dest)?;
+            }
+        }
     }
     cmd.env("HOME", isolated_home)
         .env("USERPROFILE", isolated_home)
@@ -405,6 +410,11 @@ fn configure_gemini(
     for key in [
         "PATH",
         "SystemRoot",
+        "WINDIR",
+        "COMSPEC",
+        "PATHEXT",
+        "APPDATA",
+        "LOCALAPPDATA",
         "NODE_EXTRA_CA_CERTS",
         "HTTPS_PROXY",
         "HTTP_PROXY",
@@ -434,18 +444,21 @@ fn configure_gemini(
             std::env::join_paths(paths).map_err(std::io::Error::other)?,
         );
     }
+    let tmp_dir = home.join("tmp");
     cmd.env("HOME", home)
         .env("USERPROFILE", home)
         .env("GEMINI_CLI_HOME", home)
         .env("NO_BROWSER", "1")
-        .env("TMPDIR", home.join("tmp"))
+        .env("TMPDIR", &tmp_dir)
+        .env("TMP", &tmp_dir)
+        .env("TEMP", &tmp_dir)
         // Only this newly created, empty session directory is trusted.
         .arg("--skip-trust")
         .arg("--admin-policy")
         .arg(policy)
         .args(["--output-format", "text", "-p", "Выполни запрос из stdin."])
         .stdin(prompt_file(&prompt.replace('@', r"\u0040"))?);
-    std::fs::create_dir(home.join("tmp"))
+    std::fs::create_dir(&tmp_dir)
 }
 
 pub(super) fn harvest_answer(name: &str, prompt: &str, options: &ModelOptions) -> Option<String> {
@@ -556,6 +569,11 @@ fn cli_answer(
     std::fs::create_dir(&work_dir)?;
     let output = workspace.path().join("answer");
     let mut cmd = Command::new(binary);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
     let mut diagnostics = tempfile::tempfile()?;
     cmd.current_dir(&work_dir).stderr(diagnostics.try_clone()?);
     match provider {

@@ -680,10 +680,28 @@ pub(super) async fn open_external_url(url: String) -> Result<()> {
         .await
         .map_err(|_| "Не удалось открыть браузер.")?
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(target_os = "windows")]
+    {
+        tauri::async_runtime::spawn_blocking(move || {
+            use std::os::windows::process::CommandExt;
+            let opened = std::process::Command::new("rundll32.exe")
+                .args(["url.dll,FileProtocolHandler", url.as_str()])
+                .creation_flags(0x08000000)
+                .spawn()
+                .is_ok();
+            if opened {
+                Ok(())
+            } else {
+                Err("Не удалось открыть ссылку в браузере.".to_owned())
+            }
+        })
+        .await
+        .map_err(|_| "Не удалось открыть браузер.")?
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         let _ = url;
-        Err("Открытие браузера доступно на macOS и Linux.".into())
+        Err("Открытие браузера недоступно на этой системе.".into())
     }
 }
 

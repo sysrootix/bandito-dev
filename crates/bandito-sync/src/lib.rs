@@ -59,6 +59,11 @@ const PRIVATE_PATHS: &[&str] = &[
 
 fn git() -> Command {
     let mut cmd = Command::new("git");
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
     if std::env::var_os("GIT_SSH_COMMAND").is_none() && std::env::var_os("GIT_SSH").is_none() {
         cmd.env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes -oConnectTimeout=10");
     }
@@ -88,7 +93,11 @@ fn value(out: Output) -> Result<String> {
 // Existing system helpers still run first. No token enters argv or local maps.
 pub fn github_credentials(cmd: &mut Command, gh: Option<&Path>) {
     if let Some(path) = gh.and_then(Path::to_str) {
-        let quoted = path.replace("'", "'\\''");
+        #[cfg(target_os = "windows")]
+        let normalized = path.replace('\\', "/");
+        #[cfg(not(target_os = "windows"))]
+        let normalized = path;
+        let quoted = normalized.replace('\'', "'\\''");
         cmd.args([
             "-c",
             &format!(

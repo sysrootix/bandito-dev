@@ -140,14 +140,33 @@ fn find_agy(home: &Path) -> Option<PathBuf> {
     if let Ok(path) = which::which("agy") {
         return Some(path);
     }
-    [
-        PathBuf::from("/opt/homebrew/bin/agy"),
-        PathBuf::from("/usr/local/bin/agy"),
+    let mut candidates = vec![
         home.join(".local/bin/agy"),
         home.join(".gemini/antigravity-cli/bin/agy"),
-    ]
-    .into_iter()
-    .find(|p| p.is_file())
+    ];
+    #[cfg(target_os = "macos")]
+    {
+        candidates.insert(0, PathBuf::from("/opt/homebrew/bin/agy"));
+        candidates.insert(1, PathBuf::from("/usr/local/bin/agy"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        candidates.insert(0, PathBuf::from("/usr/local/bin/agy"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        candidates.extend([
+            home.join(".local/bin/agy.exe"),
+            home.join(".local/bin/agy.cmd"),
+            home.join(".gemini/antigravity-cli/bin/agy.exe"),
+            home.join(".gemini/antigravity-cli/bin/agy.cmd"),
+        ]);
+        if let Some(cfg) = dirs::config_dir() {
+            candidates.push(cfg.join("npm/agy.cmd"));
+            candidates.push(cfg.join("npm/agy.exe"));
+        }
+    }
+    candidates.into_iter().find(|p| p.is_file())
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -245,6 +264,11 @@ fn macos_system_proxy() -> &'static ProxyEnv {
 
 fn fetch_agy(agy_path: &Path) -> Option<QuotaSnapshot> {
     let mut cmd = Command::new(agy_path);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
     cmd.args(["-p", "/usage"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

@@ -44,7 +44,9 @@ fn pick_folder() -> Result<Option<PathBuf>> {
 
 #[cfg(not(target_os = "macos"))]
 fn pick_folder() -> Result<Option<PathBuf>> {
-    Err("Выбор папки для импорта доступен на macOS.".into())
+    Ok(rfd::FileDialog::new()
+        .set_title("Выберите папку Brain, Obsidian или любую папку с заметками")
+        .pick_folder())
 }
 
 fn import_folder(vault: &Vault, folder: &Path, topic_id: &str) -> Result<usize> {

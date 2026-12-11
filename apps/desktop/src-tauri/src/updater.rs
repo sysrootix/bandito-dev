@@ -1,3 +1,4 @@
+use crate::UpdateReleaseAsset;
 use serde::Serialize;
 use std::{
     io::Write,
@@ -23,7 +24,74 @@ fn emit_progress(app: &tauri::AppHandle, stage: &'static str, percent: u8) {
     let _ = app.emit(PROGRESS_EVENT_NAME, UpdateProgressEvent { stage, percent });
 }
 
+fn asset_rank(name: &str, os: &str, arch: &str) -> Option<u8> {
+    let lower = name.to_ascii_lowercase();
+    match os {
+        "macos" => {
+            if !lower.ends_with(".dmg") {
+                return None;
+            }
+            let arch_match = match arch {
+                "aarch64" => lower.contains("aarch64") || lower.contains("arm64"),
+                "x86_64" => lower.contains("x64") || lower.contains("x86_64"),
+                _ => false,
+            };
+            if arch_match {
+                Some(0)
+            } else if lower.contains("universal") {
+                Some(1)
+            } else {
+                Some(2)
+            }
+        }
+        "windows" => {
+            if lower.ends_with("-setup.exe") {
+                Some(0)
+            } else if lower.ends_with(".exe") {
+                Some(1)
+            } else if lower.ends_with(".msi") {
+                Some(2)
+            } else {
+                None
+            }
+        }
+        "linux" => {
+            if lower.ends_with(".appimage") {
+                Some(0)
+            } else if lower.ends_with(".deb") {
+                Some(1)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn select_asset_for_platform<'a>(
+    assets: &'a [UpdateReleaseAsset],
+    os: &str,
+    arch: &str,
+) -> Option<&'a UpdateReleaseAsset> {
+    assets
+        .iter()
+        .filter_map(|asset| asset_rank(&asset.name, os, arch).map(|rank| (rank, asset)))
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(_, asset)| asset)
+}
+
+pub(crate) fn prioritize_assets_for_current_platform(assets: &mut [UpdateReleaseAsset]) {
+    let os = std::env::consts::OS;
+    let arch = std::env::consts::ARCH;
+    assets.sort_by_key(|asset| asset_rank(&asset.name, os, arch).unwrap_or(u8::MAX));
+}
+
 pub(crate) fn validate_update_url(raw: &str) -> Result<tauri::Url> {
+    validate_update_url_for_os(raw, std::env::consts::OS)
+}
+
+pub(crate) fn validate_update_url_for_os(raw: &str, os: &str) -> Result<tauri::Url> {
     if raw.is_empty()
         || raw.chars().any(|ch| ch.is_control() || ch.is_whitespace())
         || !raw.starts_with(ALLOWED_DOWNLOAD_PREFIX)
@@ -69,9 +137,25 @@ pub(crate) fn validate_update_url(raw: &str) -> Result<tauri::Url> {
         || tag == ".."
         || filename == "."
         || filename == ".."
-        || !filename.to_ascii_lowercase().ends_with(".dmg")
     {
-        return Err("Ожидался установщик формата .dmg из релизов Bandito.".to_owned());
+        return Err("Недопустимый адрес загрузки обновления.".to_owned());
+    }
+
+    let lower = filename.to_ascii_lowercase();
+    let valid_ext = match os {
+        "macos" => lower.ends_with(".dmg"),
+        "windows" => lower.ends_with(".exe") || lower.ends_with(".msi"),
+        "linux" => lower.ends_with(".appimage") || lower.ends_with(".deb"),
+        _ => false,
+    };
+    if !valid_ext {
+        let msg = match os {
+            "macos" => "Ожидался установщик формата .dmg из релизов Bandito.",
+            "windows" => "Ожидался установщик формата .exe или .msi из релизов Bandito.",
+            "linux" => "Ожидался пакет формата .AppImage или .deb из релизов Bandito.",
+            _ => "Автоматическое обновление не поддерживается на этой системе.",
+        };
+        return Err(msg.to_owned());
     }
 
     Ok(url)
@@ -255,82 +339,129 @@ fn spawn_relaunch(target_app: &Path) -> Result<()> {
     Ok(())
 }
 
+async fn download_update_to_writer<W: Write>(
+    app: &tauri::AppHandle,
+    url: tauri::Url,
+    writer: &mut W,
+) -> Result<()> {
+    emit_progress(app, "downloading", 0);
+
+    let client = reqwest::Client::builder()
+        .user_agent("Bandito")
+        .connect_timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(600))
+        .build()
+        .map_err(|_| "Не удалось подготовить загрузку обновления.".to_owned())?;
+
+    let mut response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|_| "Не удалось скачать обновление. Проверьте подключение к сети.".to_owned())?;
+
+    if !response.status().is_success() {
+        return Err(format!(
+            "Сервер вернул ошибку при загрузке обновления (код {}).",
+            response.status().as_u16()
+        ));
+    }
+
+    let total_bytes = response.content_length();
+    let mut downloaded: u64 = 0;
+    let mut last_percent: u8 = 0;
+    let mut last_emit = Instant::now();
+
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Загрузка обновления прервалась. Попробуйте ещё раз.".to_owned())?
+    {
+        writer
+            .write_all(&chunk)
+            .map_err(|_| "Не удалось сохранить загруженные данные на диск.".to_owned())?;
+        downloaded = downloaded.saturating_add(chunk.len() as u64);
+
+        let percent = match total_bytes {
+            Some(total) if total > 0 => ((downloaded.saturating_mul(100)) / total).min(100) as u8,
+            _ => ((downloaded / (512 * 1024)).min(95)) as u8,
+        };
+
+        if percent != last_percent
+            && (percent == 100 || last_emit.elapsed() >= Duration::from_millis(80))
+        {
+            last_percent = percent;
+            last_emit = Instant::now();
+            emit_progress(app, "downloading", percent);
+        }
+    }
+
+    writer
+        .flush()
+        .map_err(|_| "Не удалось завершить запись файла обновления.".to_owned())?;
+
+    if last_percent < 100 {
+        emit_progress(app, "downloading", 100);
+    }
+
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn replace_appimage(downloaded_path: &Path, target_appimage: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let parent = target_appimage
+        .parent()
+        .ok_or_else(|| "Не удалось определить папку текущего AppImage.".to_owned())?;
+    let file_name = target_appimage
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("Bandito.AppImage");
+    let staging = parent.join(format!(".{file_name}.updating"));
+    if staging.exists() {
+        let _ = std::fs::remove_file(&staging);
+    }
+    std::fs::copy(downloaded_path, &staging)
+        .map_err(|_| "Не удалось подготовить новый файл AppImage.".to_owned())?;
+    std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o755))
+        .map_err(|_| "Не удалось выставить права запуска на AppImage.".to_owned())?;
+    std::fs::rename(&staging, target_appimage).map_err(|err| {
+        let _ = std::fs::remove_file(&staging);
+        format!("Не удалось заменить текущий AppImage: {err}")
+    })?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn spawn_relaunch_appimage(appimage_path: &Path) -> Result<()> {
+    use std::process::{Command, Stdio};
+
+    let target_str = appimage_path
+        .to_str()
+        .ok_or_else(|| "Некорректный путь к AppImage.".to_owned())?;
+    Command::new("sh")
+        .args(["-c", "sleep 0.6 && \"$1\" >/dev/null 2>&1 &", "_", target_str])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "Обновление установлено, но не удалось перезапустить приложение.".to_owned())?;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn install_app_update(app: tauri::AppHandle, download_url: String) -> Result<()> {
     let url = validate_update_url(&download_url)?;
 
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (app, url);
-        return Err("Автоматическое обновление поддерживается только на macOS.".to_owned());
-    }
-
     #[cfg(target_os = "macos")]
     {
-        emit_progress(&app, "downloading", 0);
-
-        let client = reqwest::Client::builder()
-            .user_agent("Bandito")
-            .connect_timeout(Duration::from_secs(20))
-            .timeout(Duration::from_secs(600))
-            .build()
-            .map_err(|_| "Не удалось подготовить загрузку обновления.".to_owned())?;
-
-        let mut response = client
-            .get(url)
-            .send()
-            .await
-            .map_err(|_| "Не удалось скачать обновление. Проверьте подключение к сети.".to_owned())?;
-
-        if !response.status().is_success() {
-            return Err(format!(
-                "Сервер вернул ошибку при загрузке обновления (код {}).",
-                response.status().as_u16()
-            ));
-        }
-
-        let total_bytes = response.content_length();
         let mut temp_file = tempfile::Builder::new()
             .prefix("bandito-update-")
             .suffix(".dmg")
             .tempfile()
             .map_err(|_| "Не удалось создать временный файл для загрузки.".to_owned())?;
 
-        let mut downloaded: u64 = 0;
-        let mut last_percent: u8 = 0;
-        let mut last_emit = Instant::now();
-
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| "Загрузка обновления прервалась. Попробуйте ещё раз.".to_owned())?
-        {
-            temp_file
-                .write_all(&chunk)
-                .map_err(|_| "Не удалось сохранить загруженные данные на диск.".to_owned())?;
-            downloaded = downloaded.saturating_add(chunk.len() as u64);
-
-            let percent = match total_bytes {
-                Some(total) if total > 0 => ((downloaded.saturating_mul(100)) / total).min(100) as u8,
-                _ => ((downloaded / (512 * 1024)).min(95)) as u8,
-            };
-
-            if percent != last_percent
-                && (percent == 100 || last_emit.elapsed() >= Duration::from_millis(80))
-            {
-                last_percent = percent;
-                last_emit = Instant::now();
-                emit_progress(&app, "downloading", percent);
-            }
-        }
-
-        temp_file
-            .flush()
-            .map_err(|_| "Не удалось завершить запись файла обновления.".to_owned())?;
-
-        if last_percent < 100 {
-            emit_progress(&app, "downloading", 100);
-        }
+        download_update_to_writer(&app, url, &mut temp_file).await?;
 
         let dmg_temp_path = temp_file.into_temp_path();
         emit_progress(&app, "installing", 100);
@@ -354,21 +485,217 @@ pub async fn install_app_update(app: tauri::AppHandle, download_url: String) -> 
 
         Ok(())
     }
+
+    #[cfg(target_os = "windows")]
+    {
+        let filename = url
+            .path_segments()
+            .and_then(|mut s| s.next_back())
+            .unwrap_or("Bandito-setup.exe")
+            .to_owned();
+        let installer_path = std::env::temp_dir().join(format!("bandito-update-{filename}"));
+        let mut file = std::fs::File::create(&installer_path)
+            .map_err(|_| "Не удалось создать временный файл для установщика.".to_owned())?;
+
+        download_update_to_writer(&app, url, &mut file).await?;
+        drop(file);
+
+        emit_progress(&app, "installing", 100);
+        let lower = filename.to_ascii_lowercase();
+        let mut cmd = if lower.ends_with(".msi") {
+            let mut c = std::process::Command::new("msiexec");
+            c.arg("/i").arg(&installer_path);
+            c
+        } else {
+            std::process::Command::new(&installer_path)
+        };
+        cmd.spawn()
+            .map_err(|_| "Не удалось запустить установщик обновления.".to_owned())?;
+
+        emit_progress(&app, "restarting", 100);
+        let app_handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            app_handle.exit(0);
+        });
+
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let filename = url
+            .path_segments()
+            .and_then(|mut s| s.next_back())
+            .unwrap_or("Bandito.AppImage")
+            .to_owned();
+        let is_appimage_asset = filename.to_ascii_lowercase().ends_with(".appimage");
+        if let Some(current_appimage) = std::env::var_os("APPIMAGE")
+            .map(PathBuf::from)
+            .filter(|p| !p.as_os_str().is_empty() && is_appimage_asset)
+        {
+            let mut temp_file = tempfile::Builder::new()
+                .prefix("bandito-update-")
+                .suffix(".AppImage")
+                .tempfile()
+                .map_err(|_| "Не удалось создать временный файл для загрузки.".to_owned())?;
+
+            download_update_to_writer(&app, url, &mut temp_file).await?;
+            let temp_path = temp_file.into_temp_path();
+            emit_progress(&app, "installing", 100);
+
+            let target = current_appimage.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let result = replace_appimage(&temp_path, &target);
+                drop(temp_path);
+                result
+            })
+            .await
+            .map_err(|_| "Не удалось завершить установку обновления.".to_owned())??;
+
+            emit_progress(&app, "restarting", 100);
+            spawn_relaunch_appimage(&current_appimage)?;
+
+            let app_handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                app_handle.exit(0);
+            });
+
+            return Ok(());
+        }
+
+        let download_dir = dirs::download_dir().unwrap_or_else(std::env::temp_dir);
+        let _ = std::fs::create_dir_all(&download_dir);
+        let dest_path = download_dir.join(&filename);
+        let mut file = std::fs::File::create(&dest_path)
+            .map_err(|_| "Не удалось сохранить пакет обновления.".to_owned())?;
+
+        download_update_to_writer(&app, url, &mut file).await?;
+        drop(file);
+
+        if is_appimage_asset {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dest_path, std::fs::Permissions::from_mode(0o755));
+        }
+
+        emit_progress(&app, "installing", 100);
+        let open_target = dest_path
+            .parent()
+            .unwrap_or(&dest_path)
+            .to_path_buf();
+        let _ = std::process::Command::new("xdg-open")
+            .arg(&open_target)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+
+        Ok(())
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = (app, url);
+        Err("Автоматическое обновление не поддерживается на этой системе.".to_owned())
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{find_enclosing_app_bundle, validate_update_url};
+    use super::{
+        find_enclosing_app_bundle, select_asset_for_platform, validate_update_url,
+        validate_update_url_for_os,
+    };
+    use crate::UpdateReleaseAsset;
     use std::path::{Path, PathBuf};
 
     #[test]
-    fn accepts_valid_bandito_release_dmg_urls() {
+    fn accepts_valid_bandito_release_urls_for_each_os() {
         for url in [
             "https://github.com/sysrootix/bandito-dev/releases/download/v1.1.3/Bandito_1.1.3_aarch64.dmg",
             "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.0-beta.1/Bandito_1.2.0-beta.1_universal.dmg",
         ] {
-            assert!(validate_update_url(url).is_ok(), "should accept {url}");
+            assert!(
+                validate_update_url_for_os(url, "macos").is_ok(),
+                "should accept {url}"
+            );
         }
+        for url in [
+            "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.2/Bandito_1.2.2_x64-setup.exe",
+            "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.2/Bandito_1.2.2_x64_en-US.msi",
+        ] {
+            assert!(
+                validate_update_url_for_os(url, "windows").is_ok(),
+                "should accept {url}"
+            );
+            assert!(
+                validate_update_url_for_os(url, "macos").is_err(),
+                "macos should reject {url}"
+            );
+        }
+        for url in [
+            "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.2/Bandito_1.2.2_amd64.AppImage",
+            "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.2/Bandito_1.2.2_amd64.deb",
+        ] {
+            assert!(
+                validate_update_url_for_os(url, "linux").is_ok(),
+                "should accept {url}"
+            );
+            assert!(
+                validate_update_url_for_os(url, "windows").is_err(),
+                "windows should reject {url}"
+            );
+        }
+        if cfg!(target_os = "macos") {
+            assert!(validate_update_url(
+                "https://github.com/sysrootix/bandito-dev/releases/download/v1.1.3/Bandito_1.1.3_aarch64.dmg"
+            )
+            .is_ok());
+        }
+    }
+
+    #[test]
+    fn selects_preferred_release_asset_per_platform() {
+        let asset = |name: &str| UpdateReleaseAsset {
+            name: name.to_owned(),
+            browser_download_url: format!(
+                "https://github.com/sysrootix/bandito-dev/releases/download/v1.2.2/{name}"
+            ),
+            size: Some(100),
+        };
+        let assets = vec![
+            asset("Bandito_1.2.2_amd64.deb"),
+            asset("Bandito_1.2.2_x64_en-US.msi"),
+            asset("Bandito_1.2.2_aarch64.dmg"),
+            asset("Bandito_1.2.2_x64-setup.exe"),
+            asset("Bandito_1.2.2_amd64.AppImage"),
+        ];
+        assert_eq!(
+            select_asset_for_platform(&assets, "macos", "aarch64")
+                .unwrap()
+                .name,
+            "Bandito_1.2.2_aarch64.dmg"
+        );
+        assert_eq!(
+            select_asset_for_platform(&assets, "windows", "x86_64")
+                .unwrap()
+                .name,
+            "Bandito_1.2.2_x64-setup.exe"
+        );
+        assert_eq!(
+            select_asset_for_platform(&assets, "linux", "x86_64")
+                .unwrap()
+                .name,
+            "Bandito_1.2.2_amd64.AppImage"
+        );
+        let linux_deb_only = vec![asset("Bandito_1.2.2_amd64.deb")];
+        assert_eq!(
+            select_asset_for_platform(&linux_deb_only, "linux", "x86_64")
+                .unwrap()
+                .name,
+            "Bandito_1.2.2_amd64.deb"
+        );
     }
 
     #[test]

@@ -194,8 +194,13 @@ fn check_git(root: &Path, preparing: bool) -> Result<()> {
         return Ok(());
     }
     let git = |args: &[&str]| {
-        Command::new("git")
-            .current_dir(root)
+        let mut cmd = Command::new("git");
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        cmd.current_dir(root)
             .args(args)
             .output()
             .map_err(|_| GIT_ERROR)
