@@ -17,7 +17,7 @@ use wait_timeout::ChildExt;
 const ENDPOINT: &str = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota";
 const TTL: Duration = Duration::from_secs(60);
 const AGY_TTL: Duration = Duration::from_secs(300);
-const AGY_TIMEOUT: Duration = Duration::from_secs(6);
+const AGY_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Deserialize)]
 struct OAuthCreds {
@@ -150,14 +150,126 @@ fn find_agy(home: &Path) -> Option<PathBuf> {
     .find(|p| p.is_file())
 }
 
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ProxyEnv {
+    http_proxy: Option<String>,
+    https_proxy: Option<String>,
+    all_proxy: Option<String>,
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn format_proxy_url(scheme: &str, host: &str, port: u16) -> String {
+    let host = host.trim();
+    if host.contains(':') && !host.starts_with('[') {
+        format!("{scheme}://[{host}]:{port}")
+    } else {
+        format!("{scheme}://{host}:{port}")
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn parse_scutil_proxy(output: &str) -> ProxyEnv {
+    let mut http_enable = false;
+    let mut http_host: Option<&str> = None;
+    let mut http_port: Option<u16> = None;
+
+    let mut https_enable = false;
+    let mut https_host: Option<&str> = None;
+    let mut https_port: Option<u16> = None;
+
+    let mut socks_enable = false;
+    let mut socks_host: Option<&str> = None;
+    let mut socks_port: Option<u16> = None;
+
+    for line in output.lines() {
+        let Some((raw_key, raw_val)) = line.split_once(':') else {
+            continue;
+        };
+        let key = raw_key.trim();
+        let val = raw_val.trim();
+        match key {
+            "HTTPEnable" => http_enable = val == "1",
+            "HTTPProxy" if !val.is_empty() => http_host = Some(val),
+            "HTTPPort" => http_port = val.parse::<u16>().ok().filter(|&p| p > 0),
+            "HTTPSEnable" => https_enable = val == "1",
+            "HTTPSProxy" if !val.is_empty() => https_host = Some(val),
+            "HTTPSPort" => https_port = val.parse::<u16>().ok().filter(|&p| p > 0),
+            "SOCKSEnable" => socks_enable = val == "1",
+            "SOCKSProxy" if !val.is_empty() => socks_host = Some(val),
+            "SOCKSPort" => socks_port = val.parse::<u16>().ok().filter(|&p| p > 0),
+            _ => {}
+        }
+    }
+
+    ProxyEnv {
+        http_proxy: match (http_enable, http_host, http_port) {
+            (true, Some(host), Some(port)) => Some(format_proxy_url("http", host, port)),
+            _ => None,
+        },
+        https_proxy: match (https_enable, https_host, https_port) {
+            (true, Some(host), Some(port)) => Some(format_proxy_url("http", host, port)),
+            _ => None,
+        },
+        all_proxy: match (socks_enable, socks_host, socks_port) {
+            (true, Some(host), Some(port)) => Some(format_proxy_url("socks5", host, port)),
+            _ => None,
+        },
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn has_env_var(upper: &str, lower: &str) -> bool {
+    std::env::var_os(upper).is_some_and(|v| !v.is_empty())
+        || std::env::var_os(lower).is_some_and(|v| !v.is_empty())
+}
+
+#[cfg(target_os = "macos")]
+fn macos_system_proxy() -> &'static ProxyEnv {
+    static CACHED: std::sync::OnceLock<ProxyEnv> = std::sync::OnceLock::new();
+    CACHED.get_or_init(|| {
+        let output = Command::new("scutil")
+            .arg("--proxy")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok();
+        match output {
+            Some(out) if out.status.success() => {
+                parse_scutil_proxy(&String::from_utf8_lossy(&out.stdout))
+            }
+            _ => ProxyEnv::default(),
+        }
+    })
+}
+
 fn fetch_agy(agy_path: &Path) -> Option<QuotaSnapshot> {
-    let mut child = Command::new(agy_path)
-        .args(["-p", "/usage"])
+    let mut cmd = Command::new(agy_path);
+    cmd.args(["-p", "/usage"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+        .stderr(Stdio::null());
+
+    #[cfg(target_os = "macos")]
+    {
+        let has_any_proxy = has_env_var("HTTPS_PROXY", "https_proxy")
+            || has_env_var("HTTP_PROXY", "http_proxy")
+            || has_env_var("ALL_PROXY", "all_proxy");
+        if !has_any_proxy {
+            let proxy = macos_system_proxy();
+            if let Some(ref url) = proxy.https_proxy {
+                cmd.env("HTTPS_PROXY", url);
+            }
+            if let Some(ref url) = proxy.http_proxy {
+                cmd.env("HTTP_PROXY", url);
+            }
+            if let Some(ref url) = proxy.all_proxy {
+                cmd.env("ALL_PROXY", url);
+            }
+        }
+    }
+
+    let mut child = cmd.spawn().ok()?;
     let status = match child.wait_timeout(AGY_TIMEOUT).ok()? {
         Some(status) => status,
         None => {
@@ -555,5 +667,59 @@ Claude and GPT models\tFive Hour Limit Remaining\t100%\t
             })
             .is_some());
         assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn parses_macos_scutil_proxy_output() {
+        let http_and_https = "\
+<dictionary> {
+  ExceptionsList : <array> {
+    0 : localhost
+    1 : 127.0.0.1
+    2 : ::1
+  }
+  FTPPassive : 1
+  HTTPEnable : 1
+  HTTPPort : 27819
+  HTTPProxy : 127.0.0.1
+  HTTPSEnable : 1
+  HTTPSPort : 27819
+  HTTPSProxy : 127.0.0.1
+  ProxyAutoConfigEnable : 0
+  SOCKSEnable : 0
+}
+";
+        assert_eq!(
+            parse_scutil_proxy(http_and_https),
+            ProxyEnv {
+                http_proxy: Some("http://127.0.0.1:27819".into()),
+                https_proxy: Some("http://127.0.0.1:27819".into()),
+                all_proxy: None,
+            }
+        );
+
+        let socks_and_ipv6 = "\
+<dictionary> {
+  HTTPEnable : 0
+  HTTPPort : 7890
+  HTTPProxy : 127.0.0.1
+  HTTPSEnable : 1
+  HTTPSPort : 7890
+  HTTPSProxy : ::1
+  SOCKSEnable : 1
+  SOCKSPort : 1080
+  SOCKSProxy : 127.0.0.1
+}
+";
+        assert_eq!(
+            parse_scutil_proxy(socks_and_ipv6),
+            ProxyEnv {
+                http_proxy: None,
+                https_proxy: Some("http://[::1]:7890".into()),
+                all_proxy: Some("socks5://127.0.0.1:1080".into()),
+            }
+        );
+
+        assert_eq!(parse_scutil_proxy("<dictionary> {\n}\n"), ProxyEnv::default());
     }
 }

@@ -93,9 +93,14 @@ const QUOTA_AUTH_HINTS: Record<
   },
   claude: {
     textRu:
-      "Войдите в Claude Code, чтобы видеть 5-часовые и недельные лимиты:",
-    textEn: "Sign in to Claude Code to view 5-hour and weekly limits:",
+      "Сессия Claude Code не найдена или токен истёк — обновите сессию командой:",
+    textEn:
+      "Claude Code session not found or token expired — refresh your session with:",
     command: "claude",
+    subtextRu:
+      "Запустите Claude Code в Терминале, затем нажмите «Обновить».",
+    subtextEn:
+      "Launch Claude Code in Terminal, then click Refresh.",
   },
   codex: {
     textRu: "Войдите в Codex CLI, чтобы видеть актуальные лимиты:",
@@ -192,6 +197,7 @@ export function QuotaAuthHint({
 function reading(
   agent: AgentUsageSummary | undefined,
   loading: boolean,
+  refreshing: boolean,
   now: number,
   locale: Locale,
   tr: (ru: string, en: string) => string,
@@ -210,12 +216,12 @@ function reading(
       pending: false,
     };
   }
-  const pending = (!agent && loading) || Boolean(agent?.pending);
+  const pending = loading || refreshing || Boolean(agent?.pending);
   return {
     value: null,
     tone: "neutral",
     label: tr("Лимиты", "Quotas"),
-    detail: pending ? tr("Загрузка лимитов…", "Loading quotas…") : "",
+    detail: pending ? tr("Проверяем лимиты…", "Checking limits…") : "",
     reset: "",
     additional: undefined,
     pending,
@@ -319,7 +325,7 @@ export function UsageDock({
         id,
         name: agent?.name || name,
         brand: agent?.brand || brand,
-        ...reading(agent, loading, now, locale, tr),
+        ...reading(agent, loading, refreshing, now, locale, tr),
       },
     ];
   });
@@ -474,10 +480,14 @@ export function UsageDock({
                         })()}
                     </>
                   ) : row.pending ? (
-                    <>
-                      <span className="usage-dock-window">{row.label}</span>
-                      <div className="usage-dock-detail">{row.detail}</div>
-                    </>
+                    <div className="usage-dock-loading" role="status">
+                      <RefreshCw
+                        size={13}
+                        className="ud-spin"
+                        aria-hidden="true"
+                      />
+                      <span>{row.detail}</span>
+                    </div>
                   ) : (
                     <QuotaAuthHint agentId={row.id} compact />
                   )}
