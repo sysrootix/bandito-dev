@@ -58,11 +58,41 @@ const dateFormatters: Record<Locale, Intl.DateTimeFormat> = {
     day: "numeric",
     month: "long",
   }),
+  es: new Intl.DateTimeFormat(formatLocaleTag("es"), {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  }),
+  de: new Intl.DateTimeFormat(formatLocaleTag("de"), {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  }),
+  fr: new Intl.DateTimeFormat(formatLocaleTag("fr"), {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  }),
+  zh: new Intl.DateTimeFormat(formatLocaleTag("zh"), {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  }),
+  ja: new Intl.DateTimeFormat(formatLocaleTag("ja"), {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  }),
 };
 
 const pluralRules: Record<Locale, Intl.PluralRules> = {
   ru: new Intl.PluralRules("ru"),
   en: new Intl.PluralRules("en"),
+  es: new Intl.PluralRules("es"),
+  de: new Intl.PluralRules("de"),
+  fr: new Intl.PluralRules("fr"),
+  zh: new Intl.PluralRules("zh"),
+  ja: new Intl.PluralRules("ja"),
 };
 
 function count(
