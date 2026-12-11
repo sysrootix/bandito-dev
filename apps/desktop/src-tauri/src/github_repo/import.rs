@@ -292,7 +292,7 @@ fn folder(
         &id,
         title,
         parent.as_deref(),
-        private_folder_name(name),
+        existing.is_none() && private_folder_name(name),
         existing.is_none(),
     )? {
         *created += 1;

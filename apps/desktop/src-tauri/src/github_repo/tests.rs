@@ -572,6 +572,37 @@ fn linked_root_and_private_folders_preserve_hierarchy_and_inherited_privacy() {
 }
 
 #[test]
+fn sync_preserves_privacy_after_unlocking_a_linked_personal_folder() {
+    let f = Fixture::new();
+    let path = "10-me/facts.md";
+    write(&f.peer, path, "PersonalBeforeUnlock");
+    git(&f.peer, &["add", path]);
+    git(&f.peer, &["commit", "-m", "Add personal folder"]);
+    git(&f.peer, &["push"]);
+
+    let (id, _) = f.connect();
+    let before = note(&f.vault, "PersonalBeforeUnlock");
+    let topic = f.vault.get_topic(&before.topic_id).unwrap().unwrap();
+    assert!(topic.private_by_default);
+    f.vault.set_topic_privacy(&topic.id, false).unwrap();
+
+    write(&f.peer, path, "PersonalAfterUnlock");
+    git(&f.peer, &["commit", "-am", "Update personal note"]);
+    git(&f.peer, &["push"]);
+    let result = sync(&f.vault, &id).unwrap();
+    assert_eq!(result.repo.status, "synced");
+    assert!(result.repo.last_error.is_none());
+    assert_eq!(note(&f.vault, "PersonalAfterUnlock").id, before.id);
+    assert!(
+        !f.vault
+            .get_topic(&topic.id)
+            .unwrap()
+            .unwrap()
+            .private_by_default
+    );
+}
+
+#[test]
 fn vault_backup_excludes_checkout_mapping_and_registry_and_rejects_forced_staging() {
     let fixture = Fixture::new();
     let vault = &fixture.vault;

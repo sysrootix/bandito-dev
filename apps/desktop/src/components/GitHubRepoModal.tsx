@@ -30,9 +30,11 @@ const syncLabels = {
 export function RepoStatus({
   repo,
   syncing,
+  schedule,
 }: {
   repo: LinkedRepo;
   syncing: boolean;
+  schedule?: string;
 }) {
   const form = noteForms.select(repo.noteCount);
   const count =
@@ -46,6 +48,7 @@ export function RepoStatus({
         {syncLabels[status]}
       </span>
       <span>{count}</span>
+      {schedule && <span className="repo-schedule-badge">{schedule}</span>}
       {repo.lastSyncedAt && (
         <time
           dateTime={repo.lastSyncedAt}
@@ -77,6 +80,10 @@ export function GitHubRepoModal({
   const [disconnectId, setDisconnectId] = useState("");
   const [removeNotes, setRemoveNotes] = useState(false);
   const { repos, pending, error, listError } = linked;
+  const actionError =
+    mode === "manage" && repos.some((repo) => repo.lastError === error)
+      ? ""
+      : error;
   const isLinked = (slug: string) =>
     repos.some((repo) => repo.slug.toLowerCase() === slug.toLowerCase());
   const matches =
@@ -344,9 +351,9 @@ export function GitHubRepoModal({
             </button>
           </>
         )}
-        {error && (
+        {actionError && (
           <p className="repo-error" role="alert">
-            {error}
+            {actionError}
           </p>
         )}
         {listError && (
