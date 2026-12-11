@@ -311,3 +311,16 @@
     min-height: 36px;
   }
 }
+.import-counts {
+  margin: 5px 0 0;
+}
+.import-counts > div {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+}
+.import-counts dd {
+  margin: 0;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}

@@ -23,6 +23,8 @@ const PRIVATE_PATHS: &[&str] = &[
 fn git() -> Command {
     let mut cmd = Command::new("git");
     cmd.env("GIT_TERMINAL_PROMPT", "0")
+        // A noninteractive rebase keeps each original commit message.
+        .env("GIT_EDITOR", "true")
         .env("GIT_ALLOW_PROTOCOL", "https:http:ssh:git:file");
     cmd
 }
@@ -270,6 +272,35 @@ impl SyncEngine {
         Ok(())
     }
 
+    // Two independent topic edits can touch adjacent lines of the derived map.
+    // Resolve only that file, and only if both versions explicitly opt into
+    // Bandito management. All other conflicts keep the normal abort behavior.
+    fn rebase_vault(&self, guard: &VaultFileGuard) -> Result<()> {
+        let mut rebase = self.run(&["rebase", "FETCH_HEAD"])?;
+        while !rebase.status.success() {
+            if self.read(&["diff", "--name-only", "--diff-filter=U"])? != "INDEX.md" {
+                break;
+            }
+            let stages = self.read(&["ls-files", "--unmerged", "--", "INDEX.md"])?;
+            if !stages.lines().all(|line| line.starts_with("100644 ")) {
+                break;
+            }
+            let mut managed = true;
+            for blob in [":2:INDEX.md", ":3:INDEX.md"] {
+                let file = self.run(&["show", blob])?;
+                managed &= file.status.success() && bandito_core::is_managed_document(&file.stdout);
+            }
+            if !managed {
+                break;
+            }
+            self.read(&["checkout", "--ours", "--", "INDEX.md"])?;
+            guard.rebuild_index()?;
+            self.read(&["add", "--", "INDEX.md"])?;
+            rebase = self.run(&["rebase", "--continue"])?;
+        }
+        value(rebase).map(|_| ())
+    }
+
     pub fn sync_remote(&self) -> Result<SyncStatus> {
         let guard = VaultFileGuard::acquire(&self.root)?;
         let branch = self
@@ -292,22 +323,33 @@ impl SyncEngine {
                 self.read(&["fetch", "origin", &reference])?;
                 self.check_private_history("HEAD..FETCH_HEAD")?;
                 self.check_private_history("FETCH_HEAD..HEAD")?;
-                let rebase = self.run(&["rebase", "FETCH_HEAD"])?;
-                if !rebase.status.success() {
+                let original = self.read(&["rev-parse", "HEAD"])?;
+                let rebase = self.rebase_vault(&guard);
+                if rebase.is_err() {
                     let git_dir = self.git_dir()?;
                     if git_dir.join("rebase-merge").try_exists()?
                         || git_dir.join("rebase-apply").try_exists()?
                     {
                         self.read(&["rebase", "--abort"])
                             .context("Could not abort the conflicting rebase")?;
+                        if self.root.join("topics").is_dir() {
+                            guard.rebuild_index()?;
+                        }
                     }
                 }
-                value(rebase)?;
+                rebase?;
                 // A retry must also repair an index rebuild interrupted after a successful pull.
                 if self.root.join("topics").is_dir() {
-                    guard
-                        .rebuild_index()
-                        .context("Could not index the updated vault")?;
+                    if let Err(error) = guard.rebuild_index() {
+                        // A clean Git merge can still produce an invalid hierarchy:
+                        // one device deletes a parent while another adds its child.
+                        self.read(&["reset", "--keep", &original])
+                            .context("Could not restore the saved local revision")?;
+                        guard.rebuild_index()?;
+                        return Err(error)
+                            .context("The incoming vault hierarchy could not be indexed");
+                    }
+                    self.commit_locked("Refresh Bandito vault index")?;
                 }
             }
             self.read(&["push", "--set-upstream", "origin", &reference])?;

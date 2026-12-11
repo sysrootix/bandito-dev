@@ -30,6 +30,7 @@ pub(crate) fn topics() -> Vec<Topic> {
     .map(
         |(id, title, icon, color, private_by_default, summary)| Topic {
             id: id.into(),
+            parent_id: None,
             group: "Главное".into(),
             title: title.into(),
             subtitle: String::new(),

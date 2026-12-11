@@ -1,7 +1,10 @@
-import { useState } from "react";
-import { LockKeyhole } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Folder, LockKeyhole } from "lucide-react";
 import { backend } from "../lib/backend";
 import { Modal, Toggle, TopicIcon } from "./shared";
+import type { Topic } from "../lib/model";
+import type { FolderHierarchy } from "./folderHierarchy";
+import { SelectDropdown } from "./SelectDropdown";
 import type { Act } from "./TopicView";
 
 const icons = [
@@ -14,16 +17,46 @@ const icons = [
 ];
 
 export function CreateTopic({
+  topics,
+  hierarchy,
+  initialParent,
   act,
   busy,
   close,
   open,
 }: {
+  topics: Topic[];
+  hierarchy: FolderHierarchy;
+  initialParent: string;
   act: Act;
   busy: boolean;
   close: () => void;
   open: (id: string) => void;
 }) {
+  const [parentId, setParentId] = useState(initialParent);
+  const parent = topics.find((topic) => topic.id === parentId);
+  const privateParent =
+    !!parent &&
+    [parent, ...hierarchy.ancestors(parent.id)].some(
+      (topic) => topic.private_by_default,
+    );
+  const parentOptions = useMemo(
+    () => [
+      {
+        value: "",
+        label: "На верхнем уровне",
+        icon: <Folder size={16} />,
+      },
+      ...topics.map((topic) => ({
+        value: topic.id,
+        label: [...hierarchy.ancestors(topic.id), topic]
+          .map((part) => part.title)
+          .join(" / "),
+        icon: <Folder size={16} />,
+      })),
+    ],
+    [topics, hierarchy],
+  );
   const [title, setTitle] = useState("");
   const [icon, setIcon] = useState(icons[0][0]);
   const [privateTopic, setPrivateTopic] = useState(false);
@@ -43,9 +76,10 @@ export function CreateTopic({
           const ok = await act(async () => {
             const topic = await backend.createTopicCustom(
               title.trim(),
-              "Мои темы",
+              parent?.group ?? "Мои темы",
               icon,
-              privateTopic,
+              privateTopic || privateParent,
+              parent?.id ?? null,
             );
             id = topic.id;
           });
@@ -62,6 +96,18 @@ export function CreateTopic({
             placeholder="Например, мастерская"
             required
             onChange={(event) => setTitle(event.target.value)}
+          />
+        </label>
+        <label htmlFor="create-topic-parent">
+          Внутри папки
+          <SelectDropdown
+            className="folder-parent-select"
+            id="create-topic-parent"
+            label="Внутри папки"
+            value={parentId}
+            onChange={setParentId}
+            disabled={busy}
+            options={parentOptions}
           />
         </label>
         <fieldset className="icon-picker">
@@ -82,10 +128,12 @@ export function CreateTopic({
           ))}
         </fieldset>
         <div className="private-topic">
-          <LockKeyhole size={15} /> Приватная тема
+          <LockKeyhole size={15} />{" "}
+          {privateParent ? "В приватной папке" : "Приватная тема"}
           <Toggle
             label="Приватная тема"
-            checked={privateTopic}
+            disabled={privateParent || busy}
+            checked={privateTopic || privateParent}
             onChange={() => setPrivateTopic(!privateTopic)}
           />
         </div>

@@ -22,6 +22,8 @@ pub struct Note {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Topic {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
     pub group: String,
     pub title: String,
     pub subtitle: String,

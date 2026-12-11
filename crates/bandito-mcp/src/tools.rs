@@ -140,13 +140,19 @@ impl McpServer {
             self.authorize(arg("topic_id"))?;
         }
         let content = match name {
-            "list_topics" => json!(self
-                .visible_topics()?
-                .iter()
-                .map(|t| {
-                    json!({"id":t.id, "title":t.title, "group":t.group, "subtitle":t.subtitle})
-                })
-                .collect::<Vec<_>>()),
+            "list_topics" => {
+                let topics = self.visible_topics()?;
+                let visible_ids: std::collections::HashSet<_> =
+                    topics.iter().map(|topic| topic.id.as_str()).collect();
+                let rows = topics.iter().map(|topic| {
+                    let mut row = json!({"id":topic.id, "title":topic.title, "group":topic.group, "subtitle":topic.subtitle});
+                    if let Some(parent) = topic.parent_id.as_deref().filter(|id| visible_ids.contains(id)) {
+                        row["parent_id"] = json!(parent);
+                    }
+                    row
+                }).collect::<Vec<_>>();
+                json!(rows)
+            }
             "read_topic" => {
                 let topic = self
                     .vault

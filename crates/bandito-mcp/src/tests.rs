@@ -67,6 +67,27 @@ fn initialization_tools_and_ping() {
 }
 
 #[test]
+fn folder_links_only_reveal_visible_parents() {
+    let (_dir, mut server) = server(None);
+    let child = server
+        .vault()
+        .create_topic_nested("Branch", "Group", "folder", false, Some("today"))
+        .unwrap();
+    let listing = content(call(&server, "list_topics", json!({})));
+    let row = listing
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == child.id)
+        .unwrap();
+    assert_eq!(row["parent_id"], "today");
+    server.allowed_topics = Some(vec![child.id]);
+    let listing = content(call(&server, "list_topics", json!({})));
+    assert_eq!(listing.as_array().unwrap().len(), 1);
+    assert!(listing[0].get("parent_id").is_none());
+}
+
+#[test]
 fn scoped_topic_listing_search_and_writes() {
     let (_dir, mut server) = server(None);
     let public = content(call(&server, "list_topics", json!({})));

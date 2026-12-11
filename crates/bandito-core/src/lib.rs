@@ -1,9 +1,13 @@
+mod brain_index;
+pub use brain_index::is_managed_document;
 mod index;
 mod metadata;
 pub mod model;
 mod starter;
 mod storage;
 mod transaction;
+mod tree_import;
+pub use tree_import::TreeImportReport;
 
 use anyhow::{ensure, Context, Result};
 use chrono::Utc;
@@ -57,7 +61,8 @@ impl VaultFileGuard {
 
     /// Refresh derived data after Git checks out new documents.
     pub fn rebuild_index(&self) -> Result<()> {
-        transaction::rebuild(&self.root)
+        transaction::rebuild(&self.root)?;
+        Batch::default().apply(&self.root)
     }
 }
 
@@ -102,25 +107,37 @@ impl Vault {
     fn read_snapshot(&self) -> Result<VaultSnapshot> {
         Ok(VaultSnapshot {
             vault_path: self.root.display().to_string(),
-            topics: storage::list_topics(&self.root)?,
+            topics: self.read_topics()?,
             settings: self.read_settings()?,
         })
     }
 
     pub fn list_topics(&self) -> Result<Vec<Topic>> {
         let _guard = transaction::lock(&self.root)?;
-        storage::list_topics(&self.root)
+        self.read_topics()
+    }
+
+    fn read_topics(&self) -> Result<Vec<Topic>> {
+        let mut topics = storage::list_topics(&self.root)?;
+        storage::visible_metadata(&mut topics)?;
+        Ok(topics)
     }
 
     pub fn get_topic(&self, topic_id: &str) -> Result<Option<Topic>> {
         let _guard = transaction::lock(&self.root)?;
-        storage::get_topic(&self.root, topic_id)
+        let mut topic = storage::get_topic(&self.root, topic_id)?;
+        if let Some(topic) = &mut topic {
+            if let Some(parent) = &topic.parent_id {
+                topic.private_by_default |= storage::inherited_private(&self.root, parent)?;
+            }
+        }
+        Ok(topic)
     }
 
     /// Create an empty topic. The stable ID is also its directory name.
     pub fn create_topic(&self, id: &str, group: &str, title: &str) -> Result<Topic> {
         let _guard = transaction::lock(&self.root)?;
-        self.create_topic_locked(id, group, title, "✦", false)
+        self.create_topic_locked(id, group, title, "✦", false, None)
     }
 
     pub fn create_topic_custom(
@@ -129,6 +146,17 @@ impl Vault {
         group: &str,
         icon: &str,
         private_by_default: bool,
+    ) -> Result<Topic> {
+        self.create_topic_nested(title, group, icon, private_by_default, None)
+    }
+
+    pub fn create_topic_nested(
+        &self,
+        title: &str,
+        group: &str,
+        icon: &str,
+        private_by_default: bool,
+        parent_id: Option<&str>,
     ) -> Result<Topic> {
         let _guard = transaction::lock(&self.root)?;
         let base = topic_slug(title);
@@ -140,7 +168,14 @@ impl Vault {
             id = format!("{base}-{suffix}");
             suffix += 1;
         }
-        self.create_topic_locked(&id, group, title.trim(), icon, private_by_default)
+        self.create_topic_locked(
+            &id,
+            group,
+            title.trim(),
+            icon,
+            private_by_default,
+            parent_id,
+        )
     }
 
     fn topic_dir(&self, id: &str) -> Result<PathBuf> {
@@ -155,6 +190,7 @@ impl Vault {
         title: &str,
         icon: &str,
         private_by_default: bool,
+        parent_id: Option<&str>,
     ) -> Result<Topic> {
         let directory = self.topic_dir(id)?;
         ensure!(
@@ -162,11 +198,52 @@ impl Vault {
             "topic directory already exists: {id}"
         );
         ensure!(!title.trim().is_empty(), "topic title is empty");
-        let topic = empty_topic(id, group, title, icon, private_by_default);
+        let inherited_private = parent_id
+            .map(|parent| storage::inherited_private(&self.root, parent))
+            .transpose()?
+            .unwrap_or_default();
+        let mut topic = empty_topic(
+            id,
+            group,
+            title,
+            icon,
+            private_by_default || inherited_private,
+        );
+        topic.parent_id = parent_id.map(str::to_owned);
         let mut batch = Batch::default();
         batch.topic(&topic)?;
         batch.apply(&self.root)?;
         Ok(topic)
+    }
+
+    pub fn apply_brain_structure(&self) -> Result<Vec<Topic>> {
+        const SECTIONS: [(&str, &str, &str); 6] = [
+            ("inbox", "Входящие", "inbox"),
+            ("me", "О себе", "home"),
+            ("projects", "Проекты", "rocket"),
+            ("areas", "Сферы", "layers"),
+            ("knowledge", "База знаний", "book"),
+            ("archive", "Архив", "folder"),
+        ];
+        let _guard = transaction::lock(&self.root)?;
+        let mut sections = Vec::new();
+        let mut batch = Batch::default();
+        for (id, title, icon) in SECTIONS {
+            let topic = if let Some(existing) = storage::get_topic(&self.root, id)? {
+                existing
+            } else {
+                ensure!(
+                    !self.topic_dir(id)?.try_exists()?,
+                    "existing topic directory has no metadata: {id}"
+                );
+                let topic = empty_topic(id, "Второй мозг", title, icon, id == "me");
+                batch.topic(&topic)?;
+                topic
+            };
+            sections.push(topic);
+        }
+        batch.apply(&self.root)?;
+        Ok(sections)
     }
 
     fn metadata(&self, id: &str) -> Result<Topic> {
@@ -219,8 +296,16 @@ impl Vault {
     pub fn delete_topic(&self, topic_id: &str) -> Result<()> {
         let _guard = transaction::lock(&self.root)?;
         ensure!(topic_id != "today", "cannot delete the main topic");
-        self.metadata(topic_id)?;
+        let deleted = self.metadata(topic_id)?;
         let mut batch = Batch::default();
+        for mut topic in storage::list_metadata(&self.root)? {
+            if topic.parent_id.as_deref() == Some(topic_id) {
+                topic.parent_id.clone_from(&deleted.parent_id);
+                topic.private_by_default |= deleted.private_by_default;
+                topic.updated_at = Utc::now().to_rfc3339();
+                batch.topic(&topic)?;
+            }
+        }
         batch.delete_topic(topic_id)?;
         let mut settings = self.read_settings()?;
         if remove_topic_access(&mut settings, topic_id) {
@@ -233,7 +318,14 @@ impl Vault {
         let _guard = transaction::lock(&self.root)?;
         let mut batch = Batch::default();
         let mut settings = self.read_settings()?;
-        for mut topic in storage::list_topics(&self.root)? {
+        let topics = storage::list_topics(&self.root)?;
+        // A user may have filed real topics under the old demo. Preserve the
+        // demo as their folder while removing its sample notes and tasks.
+        let parents: BTreeSet<_> = topics
+            .iter()
+            .filter_map(|topic| topic.parent_id.clone())
+            .collect();
+        for mut topic in topics {
             let task_count = topic.tasks.len();
             topic
                 .tasks
@@ -243,6 +335,7 @@ impl Vault {
                 .iter()
                 .partition(|note| note.source == starter::SAMPLE_SOURCE);
             if starter::is_demo_topic(&topic)
+                && !parents.contains(&topic.id)
                 && remaining.is_empty()
                 && topic.tasks.is_empty()
                 && !storage::has_extra_files(&self.root, &topic.id)?
@@ -393,6 +486,7 @@ impl Vault {
 fn empty_topic(id: &str, group: &str, title: &str, icon: &str, private_by_default: bool) -> Topic {
     Topic {
         id: id.into(),
+        parent_id: None,
         title: title.into(),
         group: group.into(),
         subtitle: String::new(),

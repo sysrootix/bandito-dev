@@ -2,17 +2,20 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRight,
   ChevronDown,
+  FolderTree,
   LoaderCircle,
   RefreshCw,
   SlidersHorizontal,
 } from "lucide-react";
 import { BrandIcon, type BrandId } from "./BrandIcons";
 import { backend } from "../lib/backend";
+import { brainFolders } from "../lib/model";
 import type {
   AiConnection,
   DiscoveryReport,
   DiscoveredTool,
   Topic,
+  TreeImportReport,
   VaultSettings,
 } from "../lib/model";
 import { errorMessage, Modal, Toggle } from "./shared";
@@ -368,6 +371,10 @@ export function Connections({
 }) {
   const locked = useRef(false);
   const [pending, setPending] = useState("");
+  const [treeResult, setTreeResult] = useState<TreeImportReport | null>(null);
+  const showBrainPreset = brainFolders.some(
+    ([id]) => !topics.some((topic) => topic.id === id),
+  );
   const [granolaResult, setGranolaResult] = useState("");
   const [granolaError, setGranolaError] = useState("");
   const [customPath, setCustomPath] = useState<string | null>(null);
@@ -433,6 +440,21 @@ export function Connections({
       } finally {
         await reload();
       }
+    });
+  const importTree = () =>
+    run("brain-import", async () => {
+      try {
+        const result = await backend.pickBrainFolderAndImport();
+        if (result) setTreeResult(result);
+      } finally {
+        await reload();
+      }
+    });
+  const applyPreset = () =>
+    run("brain-preset", async () => {
+      await backend.applyBrainStructure();
+      await reload();
+      report("Структура Brain готова. Папки появились в списке тем.");
     });
   const importFolder = () =>
     run("folder", async () => {
@@ -580,16 +602,66 @@ export function Connections({
           <SourceCard
             brand="folder"
             title="Папка с файлами"
-            description="Добавляйте текстовые файлы и Markdown как заметки."
+            description="Импортировать папку Brain / Obsidian с сохранением структуры"
           >
             <button
-              className="links-action secondary"
+              className="links-action"
+              disabled={disabled}
+              onClick={importTree}
+            >
+              {pending === "brain-import" ? "Импортируем…" : "Выбрать папку"}
+            </button>
+            <button
+              className="links-inline"
               disabled={disabled}
               onClick={importFolder}
             >
-              {pending === "folder" ? "Открываем папку…" : "Выбрать папку"}
+              {pending === "folder"
+                ? "Открываем папку…"
+                : "Добавить .md и .txt в одну тему"}
             </button>
+            {treeResult && (
+              <div className="links-feedback" role="status">
+                <strong>{treeResult.folder_name}</strong>
+                <dl className="import-counts">
+                  <div>
+                    <dt>Создано папок</dt>
+                    <dd>{treeResult.created_topics}</dd>
+                  </div>
+                  <div>
+                    <dt>Добавлено заметок</dt>
+                    <dd>{treeResult.imported_notes}</dd>
+                  </div>
+                  <div>
+                    <dt>Пропущено повторов</dt>
+                    <dd>{treeResult.skipped_duplicates}</dd>
+                  </div>
+                  <div>
+                    <dt>Пропущено файлов</dt>
+                    <dd>{treeResult.skipped_files}</dd>
+                  </div>
+                </dl>
+              </div>
+            )}
           </SourceCard>
+          {showBrainPreset && (
+            <SourceCard
+              brand="local"
+              title="Структура Brain"
+              description={brainFolders.map(([, title]) => title).join(" · ")}
+            >
+              <button
+                className="links-action secondary"
+                disabled={disabled}
+                onClick={applyPreset}
+              >
+                <FolderTree size={14} />
+                {pending === "brain-preset"
+                  ? "Создаём папки…"
+                  : "Создать папки"}
+              </button>
+            </SourceCard>
+          )}
           <SourceCard
             brand="notes"
             title="Заметки Apple"

@@ -8,6 +8,7 @@ import type {
   CalendarEventItem,
   CalendarSource,
   FolderImportResult,
+  TreeImportReport,
   MemoryAnswer,
   DiscoveredTool,
   DiscoveryReport,
@@ -16,7 +17,7 @@ import type {
   CloudSyncResult,
 } from "./model";
 import { DEFAULT_CLOUD_SERVER, DEFAULT_VAULT_DIR } from "../config/brand";
-import { reservedTopicIds } from "./model";
+import { brainFolders, reservedTopicIds } from "./model";
 import type { SecretMeta, SyncStatus, Topic, VaultSnapshot } from "./model";
 
 function emptyTopic(
@@ -48,7 +49,11 @@ export function demoCreateTopic(
   group: string,
   icon: string,
   privateByDefault: boolean,
+  parentId?: string | null,
 ): Topic {
+  const parent = vault.topics.find((topic) => topic.id === parentId);
+  if (parentId != null && !parent)
+    throw new Error("Родительская папка не найдена.");
   title = title.trim();
   if (!title) throw new Error("Введите название темы.");
   let slug =
@@ -68,11 +73,12 @@ export function demoCreateTopic(
   for (let i = 2; occupied.has(id); i++) id = slug + "-" + i;
   const created: Topic = {
     id,
+    parent_id: parent?.id,
     group,
     title,
     icon,
     icon_bg: "#453425",
-    private_by_default: privateByDefault,
+    private_by_default: privateByDefault || !!parent?.private_by_default,
     updated_at: new Date().toISOString(),
     summary: "",
     subtitle: "",
@@ -83,12 +89,28 @@ export function demoCreateTopic(
   vault.topics.push(created);
   return created;
 }
+export function demoApplyBrainStructure(vault: VaultSnapshot): Topic[] {
+  return brainFolders.map(([id, title, icon]) => {
+    const existing = vault.topics.find((topic) => topic.id === id);
+    if (existing) return existing;
+    const topic = emptyTopic(id, title, icon, "#453425", "", id === "me");
+    topic.group = "Второй мозг";
+    vault.topics.push(topic);
+    return topic;
+  });
+}
+
 export function demoDeleteTopic(vault: VaultSnapshot, id: string) {
   if (id === "today")
     throw new Error("Основная тема нужна для быстрых записей.");
   const index = vault.topics.findIndex((topic) => topic.id === id);
   if (index < 0) throw new Error("Тема не найдена.");
-  vault.topics.splice(index, 1);
+  const [removed] = vault.topics.splice(index, 1);
+  for (const child of vault.topics.filter((topic) => topic.parent_id === id)) {
+    child.parent_id = removed.parent_id;
+    child.private_by_default ||= removed.private_by_default;
+    child.updated_at = new Date().toISOString();
+  }
   for (const connection of vault.settings.ai_connections) {
     connection.allowed_topics = connection.allowed_topics.filter(
       (topicId) => topicId !== id,
@@ -108,7 +130,12 @@ export function demoClearSamples(vault: VaultSnapshot) {
       topic.notes = notes;
       topic.tasks = tasks;
     }
-    if (topic.id === "tokyo" && !notes.length && !tasks.length)
+    if (
+      topic.id === "tokyo" &&
+      !notes.length &&
+      !tasks.length &&
+      !vault.topics.some((t) => t.parent_id === topic.id)
+    )
       demoDeleteTopic(vault, topic.id);
   }
   return vault;
@@ -638,6 +665,164 @@ export function demoImportFolder(target: Topic): Promise<FolderImportResult> {
     };
     picker.click();
   });
+}
+
+const numberedBrainFolders = new Map([
+  ["00-inbox", "00 · Входящие"],
+  ["10-me", "10 · О себе"],
+  ["20-projects", "20 · Проекты"],
+  ["30-areas", "30 · Сферы"],
+  ["40-knowledge", "40 · Знания"],
+  ["50-log", "50 · Журнал"],
+  ["60-archive", "60 · Архив"],
+  ["80-memory", "80 · Память"],
+  ["90-system", "90 · Система"],
+]);
+const ignoredDirectories = new Set([
+  "node_modules",
+  "target",
+  "dist",
+  "bin",
+  "assets",
+]);
+const privateDirectories = new Set(["10-me", "private", "vault"]);
+
+export async function demoImportFolderTree(
+  vault: VaultSnapshot,
+  rootParentId?: string,
+): Promise<TreeImportReport | null> {
+  const files = await new Promise<File[]>((resolve) => {
+    const picker = document.createElement("input");
+    picker.type = "file";
+    picker.setAttribute("webkitdirectory", "");
+    picker.multiple = true;
+    picker.oncancel = () => resolve([]);
+    picker.onchange = () => resolve(Array.from(picker.files || []));
+    picker.click();
+  });
+  if (!files.length) return null;
+  files.sort((a, b) =>
+    a.webkitRelativePath.localeCompare(b.webkitRelativePath, "en"),
+  );
+  const folderName = files[0].webkitRelativePath.split("/")[0];
+  const report: TreeImportReport = {
+    folder_name: folderName,
+    created_topics: 0,
+    imported_notes: 0,
+    skipped_duplicates: 0,
+    skipped_files: 0,
+  };
+  const parent = vault.topics.find((topic) => topic.id === rootParentId);
+  if (rootParentId != null && !parent)
+    throw new Error("Родительская папка не найдена.");
+  const translatedNames = new Set(numberedBrainFolders.values());
+  const folder = (name: string, section?: string, parent?: Topic) => {
+    const title = section ?? name;
+    const prefix = section
+      ? "section-"
+      : translatedNames.has(name)
+        ? "folder-"
+        : "";
+    const otherPrefix = section
+      ? "folder-"
+      : translatedNames.has(name)
+        ? "section-"
+        : null;
+    const isPrivate =
+      !!parent?.private_by_default ||
+      privateDirectories.has(name.toLowerCase());
+    const candidates = vault.topics.filter(
+      (topic) =>
+        (topic.parent_id ?? undefined) === parent?.id &&
+        topic.title === title &&
+        (!isPrivate || topic.private_by_default) &&
+        (!otherPrefix || !topic.id.startsWith(otherPrefix)),
+    );
+    const existing =
+      candidates.find(
+        (t) => t.id.startsWith(prefix) && t.private_by_default === isPrivate,
+      ) ?? candidates[0];
+    if (existing) return existing;
+    const created = demoCreateTopic(
+      vault,
+      prefix + name,
+      "Мои темы",
+      "folder",
+      isPrivate,
+      parent?.id,
+    );
+    created.title = title;
+    report.created_topics++;
+    return created;
+  };
+  if (
+    folderName.startsWith(".") ||
+    ignoredDirectories.has(folderName.toLowerCase())
+  )
+    throw new Error("Выберите папку с заметками.");
+  const root = folder(folderName, undefined, parent);
+  let examined = 0;
+  for (const file of files) {
+    const directories = file.webkitRelativePath.split("/").slice(1, -1);
+    let target = root;
+    let depth = 0;
+    for (const name of directories) {
+      if (
+        depth === 6 ||
+        name.startsWith(".") ||
+        ignoredDirectories.has(name.toLowerCase())
+      )
+        break;
+      const alias = depth === 0 ? numberedBrainFolders.get(name) : undefined;
+      target = folder(name, alias, target);
+      depth++;
+    }
+    if (
+      depth !== directories.length ||
+      file.name.startsWith(".") ||
+      !/\.md$/i.test(file.name) ||
+      file.size > 512 * 1024 ||
+      examined >= 500
+    ) {
+      report.skipped_files++;
+      continue;
+    }
+    examined++;
+    let body: string;
+    try {
+      body = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+        await file.arrayBuffer(),
+      );
+    } catch {
+      report.skipped_files++;
+      continue;
+    }
+    const title = file.name.slice(0, -3);
+    if (!title.trim()) {
+      report.skipped_files++;
+      continue;
+    }
+    if (
+      target.notes.some((note) => note.title === title && note.body === body)
+    ) {
+      report.skipped_duplicates++;
+      continue;
+    }
+    const time = new Date().toISOString();
+    target.notes.unshift({
+      id: crypto.randomUUID(),
+      topic_id: target.id,
+      title,
+      body,
+      created_at: time,
+      updated_at: time,
+      source: "Импорт из папки",
+    });
+    target.unread++;
+    target.updated_at = time;
+    report.imported_notes++;
+  }
+  return report;
 }
 
 interface SpeechRecognitionSession {
