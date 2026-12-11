@@ -13,13 +13,14 @@ import {
 } from "lucide-react";
 import { setTopicPrivacy } from "../lib/api";
 import { backend } from "../lib/backend";
+import { useI18n } from "../lib/i18n";
 import { reservedTopicIds, type Note, type Topic } from "../lib/model";
 import type { FolderHierarchy } from "./folderHierarchy";
-import { IconButton, Modal, TopicIcon, when } from "./shared";
+import { IconButton, Modal, TopicIcon } from "./shared";
 import { EditableNoteBody } from "./EditableNoteBody";
 import { NoteEditor } from "./NoteEditor";
 import { plainSnippet } from "./MarkdownView";
-import { VISIBLE_STEP } from "./MemoryNotes";
+import { formatNoteSource, formatWhen, VISIBLE_STEP } from "./MemoryNotes";
 import "./task-row.css";
 import "./topic.css";
 
@@ -33,14 +34,23 @@ function DeleteButton({
   busy: boolean;
   remove: () => Promise<unknown>;
 }) {
+  const { tr } = useI18n();
   const [armed, setArmed] = useState(false);
   return (
     <button
       type="button"
       disabled={busy}
       className={"delete-control" + (armed ? " armed" : "")}
-      aria-label={armed ? "Подтвердить удаление: " + label : "Удалить " + label}
-      title={armed ? "Подтвердить удаление" : "Удалить?"}
+      aria-label={
+        armed
+          ? tr("Подтвердить удаление: " + label, "Confirm delete: " + label)
+          : tr("Удалить " + label, "Delete " + label)
+      }
+      title={
+        armed
+          ? tr("Подтвердить удаление", "Confirm delete")
+          : tr("Удалить?", "Delete?")
+      }
       onBlur={() => setArmed(false)}
       onKeyDown={(event) => {
         if (event.key === "Escape") setArmed(false);
@@ -55,21 +65,24 @@ function DeleteButton({
       }}
     >
       <Trash2 size={14} />
-      {armed ? "Подтвердить" : "Удалить"}
+      {armed ? tr("Подтвердить", "Confirm") : tr("Удалить", "Delete")}
     </button>
   );
 }
 function NoteMeta({ note }: { note: Note }) {
+  const { tr, locale } = useI18n();
   return (
     <span className="topic-note-meta">
       {note.source && (
         <>
-          <span className="topic-note-source">{note.source}</span>
+          <span className="topic-note-source">
+            {formatNoteSource(note.source, tr)}
+          </span>
           <span aria-hidden="true">·</span>
         </>
       )}
       <time dateTime={note.updated_at} title={note.updated_at}>
-        {when(note.updated_at)}
+        {formatWhen(note.updated_at, locale)}
       </time>
     </span>
   );
@@ -92,6 +105,7 @@ function NoteReader({
   busy: boolean;
   back: () => void;
 }) {
+  const { tr } = useI18n();
   const [draft, setDraft] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -107,7 +121,12 @@ function NoteReader({
         <div className="topic-reader-bar">
           <button type="button" className="topic-reader-back" onClick={back}>
             <ArrowLeft size={15} />
-            <span>Назад к теме «{topic.title}»</span>
+            <span>
+              {tr(
+                `Назад к теме «${topic.title}»`,
+                `Back to "${topic.title}"`,
+              )}
+            </span>
           </button>
           {draft === null && (
             <div className="note-actions">
@@ -118,10 +137,13 @@ function NoteReader({
                 disabled={busy}
               >
                 <SquarePen size={14} />
-                Редактировать
+                {tr("Редактировать", "Edit")}
               </button>
               <DeleteButton
-                label={"заметку «" + note.title + "»"}
+                label={tr(
+                  `заметку «${note.title}»`,
+                  `note "${note.title}"`,
+                )}
                 busy={busy}
                 remove={() => act(() => backend.deleteNote(topic.id, note.id))}
               />
@@ -166,7 +188,7 @@ function NoteReader({
             />
             <div className="actions">
               <button className="primary" disabled={busy || picking}>
-                Сохранить
+                {tr("Сохранить", "Save")}
               </button>
               <button
                 type="button"
@@ -174,7 +196,7 @@ function NoteReader({
                 disabled={busy || picking}
                 onClick={() => setDraft(null)}
               >
-                Отмена
+                {tr("Отмена", "Cancel")}
               </button>
             </div>
           </form>
@@ -203,6 +225,7 @@ export function TopicView({
   act: Act;
   busy: boolean;
 }) {
+  const { tr } = useI18n();
   const [limit, setLimit] = useState(VISIBLE_STEP);
   const notes = topic?.notes;
   const visibleNotes = useMemo(() => notes?.slice(0, limit), [notes, limit]);
@@ -231,8 +254,13 @@ export function TopicView({
   if (!topic)
     return (
       <div className="page">
-        <h1>Темы</h1>
-        <p className="muted">Здесь появятся темы из вашей памяти.</p>
+        <h1>{tr("Темы", "Topics")}</h1>
+        <p className="muted">
+          {tr(
+            "Здесь появятся темы из вашей памяти.",
+            "Topics from your memory will appear here.",
+          )}
+        </p>
       </div>
     );
   const focused =
@@ -255,7 +283,7 @@ export function TopicView({
       ) : (
         <div className="page topic-page">
           {ancestors.length > 0 && (
-            <nav aria-label="Путь к теме">
+            <nav aria-label={tr("Путь к теме", "Topic path")}>
               <ol className="folder-crumbs">
                 {ancestors.map((part) => (
                   <li key={part.id}>
@@ -289,21 +317,27 @@ export function TopicView({
             >
               <LockKeyhole size={14} />
               {ancestors.some((parent) => parent.private_by_default)
-                ? "Приватная · Закрыта родительская папка"
+                ? tr(
+                    "Приватная · Закрыта родительская папка",
+                    "Private · Parent folder is private",
+                  )
                 : topic.private_by_default
-                  ? "Приватная · Открыть для AI"
-                  : "Сделать приватной"}
+                  ? tr("Приватная · Открыть для AI", "Private · Share with AI")
+                  : tr("Сделать приватной", "Make private")}
             </button>
             {!reservedTopicIds.includes(topic.id) && (
               <DeleteButton
-                label={"тему «" + topic.title + "»"}
+                label={tr(`тему «${topic.title}»`, `topic "${topic.title}"`)}
                 busy={busy}
                 remove={() => act(() => backend.deleteTopic(topic.id))}
               />
             )}
           </div>
           {children && (
-            <nav aria-label="Вложенные папки" className="subfolders">
+            <nav
+              aria-label={tr("Вложенные папки", "Subfolders")}
+              className="subfolders"
+            >
               {children.map((child) => (
                 <button
                   key={child.id}
@@ -322,23 +356,28 @@ export function TopicView({
           <div className="summary">
             <div className="section-line">
               <TextQuote size={18} />
-              <h3>Коротко о теме</h3>
+              <h3>{tr("Коротко о теме", "Topic summary")}</h3>
             </div>
             <p>
               {topic.summary ||
                 plainSnippet(latestNote?.body || "", 280) ||
-                "Добавьте первую заметку в эту тему."}
+                tr(
+                  "Добавьте первую заметку в эту тему.",
+                  "Add your first note to this topic.",
+                )}
             </p>
             {latestNote && (
               <small className="summary-meta">
-                Последняя запись — {latestNote.title}. Открытых задач:{" "}
-                {openTasks}.
+                {tr(
+                  `Последняя запись — ${latestNote.title}. Открытых задач: ${openTasks}.`,
+                  `Latest note: ${latestNote.title}. Open tasks: ${openTasks}.`,
+                )}
               </small>
             )}
           </div>
           <section>
             <div className="section-line">
-              <h2>Задачи</h2>
+              <h2>{tr("Задачи", "Tasks")}</h2>
               <span className="count">
                 {topic.tasks.filter((t) => t.done).length} /{" "}
                 {topic.tasks.length}
@@ -357,7 +396,7 @@ export function TopicView({
                   {t.text}
                 </button>
                 <IconButton
-                  label="Удалить задачу"
+                  label={tr("Удалить задачу", "Delete task")}
                   disabled={busy}
                   onClick={() =>
                     void act(() => backend.deleteTask(topic.id, t.id))
@@ -375,7 +414,11 @@ export function TopicView({
                   if (
                     task.trim() &&
                     (await act(() =>
-                      backend.addTask(topic.id, task.trim(), "Вручную"),
+                      backend.addTask(
+                        topic.id,
+                        task.trim(),
+                        tr("Вручную", "Manual"),
+                      ),
                     ))
                   ) {
                     setTask("");
@@ -385,8 +428,8 @@ export function TopicView({
               >
                 <input
                   autoFocus
-                  aria-label="Новая задача"
-                  placeholder="Что нужно сделать?"
+                  aria-label={tr("Новая задача", "New task")}
+                  placeholder={tr("Что нужно сделать?", "What needs to be done?")}
                   value={task}
                   onChange={(e) => setTask(e.target.value)}
                   onKeyDown={(e) => {
@@ -394,22 +437,22 @@ export function TopicView({
                   }}
                 />
                 <button className="primary" disabled={busy || !task.trim()}>
-                  Добавить
+                  {tr("Добавить", "Add")}
                 </button>
               </form>
             ) : (
               <button className="text-button" onClick={() => setAdding(true)}>
                 <Plus size={15} />
-                Добавить задачу
+                {tr("Добавить задачу", "Add task")}
               </button>
             )}
           </section>
           <section>
             <div className="section-line">
-              <h2>Заметки</h2>
+              <h2>{tr("Заметки", "Notes")}</h2>
               <button className="pill" onClick={() => setModal(true)}>
                 <Plus size={14} />
-                Заметка
+                {tr("Заметка", "New note")}
               </button>
             </div>
             <div className="topic-note-list">
@@ -438,12 +481,19 @@ export function TopicView({
                 className="mh-action mh-more"
                 onClick={() => setLimit((value) => value + VISIBLE_STEP)}
               >
-                Показать ещё ({topic.notes.length - limit})
+                {tr(
+                  `Показать ещё (${topic.notes.length - limit})`,
+                  `Load more (${topic.notes.length - limit})`,
+                )}
               </button>
             )}
             {!topic.notes.length && (
               <p className="muted">
-                <FileText size={15} /> Здесь появится первая запись.
+                <FileText size={15} />{" "}
+                {tr(
+                  "Здесь появится первая запись.",
+                  "Your first note will appear here.",
+                )}
               </p>
             )}
           </section>
@@ -451,7 +501,7 @@ export function TopicView({
       )}
       {modal && (
         <Modal
-          title="Новая заметка"
+          title={tr("Новая заметка", "New note")}
           close={() => {
             if (!busy && !picking) setModal(false);
           }}
@@ -464,7 +514,12 @@ export function TopicView({
               if (picking || busy) return;
               if (
                 await act(() =>
-                  backend.createNote(topic.id, title.trim(), body, "Вручную"),
+                  backend.createNote(
+                    topic.id,
+                    title.trim(),
+                    body,
+                    tr("Вручную", "Manual"),
+                  ),
                 )
               ) {
                 setTitle("");
@@ -474,7 +529,7 @@ export function TopicView({
             }}
           >
             <label>
-              Название
+              {tr("Название", "Title")}
               <input
                 autoFocus
                 ref={titleInput}
@@ -493,7 +548,7 @@ export function TopicView({
               className="primary"
               disabled={!title.trim() || !body.trim() || busy || picking}
             >
-              Сохранить заметку
+              {tr("Сохранить заметку", "Save note")}
             </button>
           </form>
         </Modal>

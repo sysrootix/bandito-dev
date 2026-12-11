@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { backend } from "../lib/backend";
+import { useI18n, type Locale } from "../lib/i18n";
 import type {
   ApprovedHarvestItem,
   HarvestCandidate,
@@ -48,24 +49,44 @@ type HarvestProps = {
   close: () => void;
 };
 
-function suggestedTopic(item: HarvestCandidate, topics: Topic[]) {
+function suggestedTopic(
+  item: HarvestCandidate,
+  topics: Topic[],
+  locale: Locale,
+) {
+  const fallbackTitle = locale === "en" ? "From chats" : "Из чатов";
   return (
     topics.find((topic) => topic.id === item.suggestedTopicId) ??
     topics.find(
       (topic) =>
-        topic.title.trim().toLocaleLowerCase("ru") ===
-        (item.suggestedTopicTitle.trim() || "Из чатов").toLocaleLowerCase("ru"),
+        topic.title.trim().toLocaleLowerCase(locale) ===
+        (item.suggestedTopicTitle.trim() || fallbackTitle).toLocaleLowerCase(
+          locale,
+        ),
     )
   );
 }
 
-function countLabel(n: number, one: string, few: string, many: string) {
+function countLabel(
+  n: number,
+  locale: Locale,
+  ruOne: string,
+  ruFew: string,
+  ruMany: string,
+  enOne: string,
+  enMany: string,
+) {
+  if (locale === "en") return `${n} ${n === 1 ? enOne : enMany}`;
   const last = n % 10;
   const teen = n % 100 >= 11 && n % 100 <= 14;
   return (
     n +
     " " +
-    (!teen && last === 1 ? one : !teen && last >= 2 && last <= 4 ? few : many)
+    (!teen && last === 1
+      ? ruOne
+      : !teen && last >= 2 && last <= 4
+        ? ruFew
+        : ruMany)
   );
 }
 
@@ -78,6 +99,7 @@ function ReviewCard({
   topics: Topic[];
   update: (patch: Partial<ReviewItem>) => void;
 }) {
+  const { tr, locale } = useI18n();
   const [editing, setEditing] = useState(false);
   const newTitle = item.suggestedTopicTitle;
   const options = topics.map((topic) => ({
@@ -85,31 +107,34 @@ function ReviewCard({
     label: topic.title,
     icon: <Folder size={14} />,
   }));
-  if (!suggestedTopic(item, topics))
+  if (!suggestedTopic(item, topics, locale))
     options.push({
       value: "",
-      label: "+ Создать тему «" + newTitle + "»",
+      label: tr(`+ Создать тему «${newTitle}»`, `+ Create topic "${newTitle}"`),
       icon: <FolderPlus size={14} />,
     });
-  const title = item.title.trim() || "Без заголовка";
+  const title = item.title.trim() || tr("Без заголовка", "Untitled");
   return (
     <article className="harvest-card" data-selected={item.selected}>
       <label className="harvest-card-head">
         <input
           type="checkbox"
           checked={item.selected}
-          aria-label={"Выбрать запись «" + title + "»"}
+          aria-label={tr(
+            `Выбрать запись «${title}»`,
+            `Select note "${title}"`,
+          )}
           onChange={(event) => update({ selected: event.target.checked })}
         />
         <strong>{title}</strong>
-        {!item.selected && <small>Пропущено</small>}
+        {!item.selected && <small>{tr("Пропущено", "Skipped")}</small>}
       </label>
       {item.selected && (
         <>
           {editing ? (
             <div className="harvest-fields">
               <label>
-                Заголовок
+                {tr("Заголовок", "Title")}
                 <input
                   value={item.title}
                   required
@@ -119,7 +144,7 @@ function ReviewCard({
                 />
               </label>
               <label>
-                Текст записи
+                {tr("Текст записи", "Note body")}
                 <textarea
                   value={item.body}
                   required
@@ -137,7 +162,7 @@ function ReviewCard({
               {item.sourceLabel}
             </small>
             <SelectDropdown
-              label={"Тема записи «" + title + "»"}
+              label={tr(`Тема записи «${title}»`, `Topic for "${title}"`)}
               value={item.topicId}
               options={options}
               onChange={(topicId) => update({ topicId })}
@@ -149,7 +174,7 @@ function ReviewCard({
               onClick={() => setEditing(!editing)}
             >
               <Pencil size={13} />
-              {editing ? "Готово" : "Изменить"}
+              {editing ? tr("Готово", "Done") : tr("Изменить", "Edit")}
             </button>
           </div>
         </>
@@ -164,6 +189,7 @@ export function MemoryHarvester({
   report,
   close,
 }: HarvestProps) {
+  const { tr, locale } = useI18n();
   const [phase, setPhase] = useState<Phase>("sources");
   const [sources, setSources] = useState<HarvestSourceInfo[] | null>(null);
   const [sourceIds, setSourceIds] = useState<string[]>([]);
@@ -218,7 +244,10 @@ export function MemoryHarvester({
       runId: "",
       processed: 0,
       total: selection.count.matching,
-      label: "Ищем выбранные файлы на этом Mac…",
+      label: tr(
+        "Ищем выбранные файлы на этом Mac…",
+        "Looking for selected files on this Mac…",
+      ),
     });
     analyzing.current = true;
     setError("");
@@ -239,7 +268,7 @@ export function MemoryHarvester({
             ...last,
             stage: "done",
             processed: found.scannedSessions,
-            label: "Карточки готовы к проверке",
+            label: tr("Карточки готовы к проверке", "Cards ready for review"),
           },
       );
       if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -251,8 +280,9 @@ export function MemoryHarvester({
       setItems(
         found.candidates.map((item) => ({
           ...item,
-          topicId: suggestedTopic(item, topics)?.id ?? "",
-          suggestedTopicTitle: item.suggestedTopicTitle.trim() || "Из чатов",
+          topicId: suggestedTopic(item, topics, locale)?.id ?? "",
+          suggestedTopicTitle:
+            item.suggestedTopicTitle.trim() || tr("Из чатов", "From chats"),
         })),
       );
       setPhase("review");
@@ -286,17 +316,21 @@ export function MemoryHarvester({
     }));
     try {
       const saved = await backend.applyHarvestedMemories(approved);
-      let message =
-        "Добавлено записей: " +
-        saved.addedNotes +
-        " · создано тем: " +
-        saved.createdTopics;
+      let message = tr(
+        `Добавлено записей: ${saved.addedNotes} · создано тем: ${saved.createdTopics}`,
+        `Added notes: ${saved.addedNotes} · created topics: ${saved.createdTopics}`,
+      );
       if (saved.skippedDuplicates > 0)
-        message += " · пропущено повторов: " + saved.skippedDuplicates;
+        message += tr(
+          ` · пропущено повторов: ${saved.skippedDuplicates}`,
+          ` · skipped duplicates: ${saved.skippedDuplicates}`,
+        );
       try {
         await reload();
       } catch (cause) {
-        message += ". Не удалось обновить список: " + errorMessage(cause);
+        message +=
+          tr(". Не удалось обновить список: ", ". Failed to refresh list: ") +
+          errorMessage(cause);
       }
       close();
       report(message);
@@ -312,7 +346,9 @@ export function MemoryHarvester({
     );
   }
   const title =
-    phase === "review" ? "Проверить записи" : "Собрать память с Mac";
+    phase === "review"
+      ? tr("Проверить записи", "Review notes")
+      : tr("Собрать память с Mac", "Harvest memory from Mac");
   return (
     <Modal
       title={title}
@@ -323,7 +359,7 @@ export function MemoryHarvester({
       <div ref={body} className="harvest-body" tabIndex={-1}>
         {phase === "sources" && (
           <>
-            <h3>Чаты на этом Mac</h3>
+            <h3>{tr("Чаты на этом Mac", "Chats on this Mac")}</h3>
             {sources ? (
               <>
                 <div className="harvest-sources">
@@ -338,9 +374,12 @@ export function MemoryHarvester({
                           {source.hint ||
                             countLabel(
                               source.sessionCount,
+                              locale,
                               "чат",
                               "чата",
                               "чатов",
+                              "chat",
+                              "chats",
                             )}
                         </small>
                       </div>
@@ -362,31 +401,43 @@ export function MemoryHarvester({
                 <HarvestFilterControls state={selection} />
                 {!sources.some((s) => s.available && s.sessionCount > 0) && (
                   <p className="harvest-muted">
-                    Чаты пока не найдены. Начните разговор в Codex, Claude или Gemini на
-                    этом Mac.
+                    {tr(
+                      "Чаты пока не найдены. Начните разговор в Codex, Claude или Gemini на этом Mac.",
+                      "No chats found yet. Start a conversation in Codex, Claude, or Gemini on this Mac.",
+                    )}
                   </p>
                 )}
               </>
             ) : (
-              !error && <p role="status">Ищем чаты на этом Mac…</p>
+              !error && (
+                <p role="status">
+                  {tr("Ищем чаты на этом Mac…", "Scanning for chats on this Mac…")}
+                </p>
+              )
             )}
             <div className="harvest-privacy">
               <div className="harvest-privacy-title">
                 <ShieldCheck size={18} />
-                <strong>Обработка чатов</strong>
+                <strong>{tr("Обработка чатов", "Chat processing")}</strong>
               </div>
               <div className="harvest-ai">
-                <span>Использовать AI</span>
+                <span>{tr("Использовать AI", "Use AI")}</span>
                 <Toggle
-                  label="Использовать AI"
+                  label={tr("Использовать AI", "Use AI")}
                   checked={useAi}
                   onChange={() => setUseAi(!useAi)}
                 />
               </div>
               <p>
                 {useAi
-                  ? "Ключи и пароли скрываются на этом Mac. Очищенные фрагменты получит Codex, Claude или Gemini для поиска проектов, фактов и задач."
-                  : "Всё анализируется локально на вашем Mac. Ключи и пароли автоматически скрываются."}
+                  ? tr(
+                      "Ключи и пароли скрываются на этом Mac. Очищенные фрагменты получит Codex, Claude или Gemini для поиска проектов, фактов и задач.",
+                      "Keys and passwords are redacted locally on this Mac. Sanitized snippets are sent to Codex, Claude, or Gemini to extract projects, facts, and tasks.",
+                    )
+                  : tr(
+                      "Всё анализируется локально на вашем Mac. Ключи и пароли автоматически скрываются.",
+                      "Everything is analyzed locally on your Mac. Keys and passwords are redacted automatically.",
+                    )}
               </p>
             </div>
           </>
@@ -398,22 +449,35 @@ export function MemoryHarvester({
           <>
             <div className="harvest-summary">
               <h3>
-                Найдено{" "}
-                {countLabel(items.length, "запись", "записи", "записей")} ·
-                выбрано {chosen.length}
+                {tr(
+                  `Найдено ${countLabel(items.length, locale, "запись", "записи", "записей", "note", "notes")} · выбрано ${chosen.length}`,
+                  `Found ${countLabel(items.length, locale, "запись", "записи", "записей", "note", "notes")} · ${chosen.length} selected`,
+                )}
               </h3>
               <span className="harvest-provider">
                 {result.usedAi ? <Sparkles size={13} /> : <Laptop size={13} />}
                 {result.usedAi
-                  ? "Подготовлено через " + result.providerLabel
-                  : "Собрано локально"}
+                  ? tr(
+                      "Подготовлено через " + result.providerLabel,
+                      "Prepared with " + result.providerLabel,
+                    )
+                  : tr("Собрано локально", "Harvested locally")}
               </span>
             </div>
             <p className="harvest-muted">
-              Чатов и заметок просмотрено: {result.scannedSessions}.{" "}
+              {tr(
+                `Чатов и заметок просмотрено: ${result.scannedSessions}.`,
+                `Chats and notes scanned: ${result.scannedSessions}.`,
+              )}{" "}
               {items.length
-                ? "Выберите записи, которые хотите сохранить."
-                : "Подходящих записей пока нет."}
+                ? tr(
+                    "Выберите записи, которые хотите сохранить.",
+                    "Select the notes you want to save.",
+                  )
+                : tr(
+                    "Подходящих записей пока нет.",
+                    "No relevant notes found yet.",
+                  )}
             </p>
             {result.warning && (
               <div className="harvest-notice" role="status">
@@ -432,7 +496,7 @@ export function MemoryHarvester({
                       )
                     }
                   >
-                    Выбрать все
+                    {tr("Выбрать все", "Select all")}
                   </button>
                   <span>·</span>
                   <button
@@ -443,7 +507,7 @@ export function MemoryHarvester({
                       )
                     }
                   >
-                    Снять все
+                    {tr("Снять все", "Deselect all")}
                   </button>
                 </div>
                 {items.map((item) => (
@@ -466,13 +530,16 @@ export function MemoryHarvester({
         )}
         {incomplete && (
           <div className="harvest-notice" role="status">
-            Укажите заголовок до 90 символов и текст каждой выбранной записи.
+            {tr(
+              "Укажите заголовок до 90 символов и текст каждой выбранной записи.",
+              "Provide a title (up to 90 characters) and body for each selected note.",
+            )}
           </div>
         )}
       </div>
       <footer className="harvest-footer">
         <button className="harvest-cancel" disabled={saving} onClick={close}>
-          Отмена
+          {tr("Отмена", "Cancel")}
         </button>
         {phase === "sources" &&
           (sources === null && error ? (
@@ -483,7 +550,7 @@ export function MemoryHarvester({
                 setScanAttempt((n) => n + 1);
               }}
             >
-              Повторить поиск чатов
+              {tr("Повторить поиск чатов", "Scan chats again")}
             </button>
           ) : (
             <button
@@ -491,7 +558,8 @@ export function MemoryHarvester({
               disabled={!!selection.invalid || !selection.count?.matching}
               onClick={() => void extract()}
             >
-              Найти важное в чатах <ArrowRight size={15} />
+              {tr("Найти важное в чатах", "Find highlights in chats")}{" "}
+              <ArrowRight size={15} />
             </button>
           ))}
         {phase === "review" && (
@@ -501,8 +569,11 @@ export function MemoryHarvester({
             onClick={() => void save()}
           >
             {saving
-              ? "Сохраняем…"
-              : "Добавить в память (" + chosen.length + ")"}
+              ? tr("Сохраняем…", "Saving…")
+              : tr(
+                  `Добавить в память (${chosen.length})`,
+                  `Add to memory (${chosen.length})`,
+                )}
           </button>
         )}
       </footer>

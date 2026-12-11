@@ -10,11 +10,12 @@ import {
   X,
 } from "lucide-react";
 import { backend } from "../lib/backend";
+import { formatLocaleTag, useI18n, type Locale } from "../lib/i18n";
 import { type Note, type Topic } from "../lib/model";
 import { EditableNoteBody } from "./EditableNoteBody";
 import { NoteEditor } from "./NoteEditor";
 import { MarkdownView, plainSnippet } from "./MarkdownView";
-import { IconButton, TopicIcon, when } from "./shared";
+import { IconButton, TopicIcon } from "./shared";
 import { SelectDropdown } from "./SelectDropdown";
 
 export const VISIBLE_STEP = 40;
@@ -24,6 +25,41 @@ export type MemoryMutation = (
 ) => Promise<boolean>;
 const sources = ["Все", "Granola", "GitHub", "Чаты", "Вручную"] as const;
 export type SourceFilter = (typeof sources)[number];
+
+export function formatWhen(date: string, locale: Locale): string {
+  const time = Date.parse(date);
+  if (!Number.isFinite(time)) return "";
+  const minutes = Math.max(0, Math.floor((Date.now() - time) / 60000));
+  if (minutes < 1) return locale === "en" ? "Just now" : "Сейчас";
+  if (minutes < 60)
+    return locale === "en" ? `${minutes}m ago` : `${minutes} мин назад`;
+  if (minutes < 1440) {
+    const hours = Math.floor(minutes / 60);
+    return locale === "en" ? `${hours}h ago` : `${hours} ч назад`;
+  }
+  return new Date(time).toLocaleDateString(formatLocaleTag(locale), {
+    day: "numeric",
+    month: "short",
+  });
+}
+
+export function formatNoteSource(
+  source: string,
+  tr: (ru: string, en: string) => string,
+): string {
+  if (/^(вручную|manual)$/i.test(source.trim())) return tr("Вручную", "Manual");
+  return source;
+}
+
+function sourceFilterLabel(
+  source: SourceFilter,
+  tr: (ru: string, en: string) => string,
+): string {
+  if (source === "Все") return tr("Все", "All");
+  if (source === "Чаты") return tr("Чаты", "Chats");
+  if (source === "Вручную") return tr("Вручную", "Manual");
+  return source;
+}
 
 export function matchesSource(note: Note, source: SourceFilter) {
   if (source === "Все") return true;
@@ -41,8 +77,13 @@ export function SourceFilters({
   value: SourceFilter;
   change: (value: SourceFilter) => void;
 }) {
+  const { tr } = useI18n();
   return (
-    <div className="mh-filters" role="group" aria-label="Источник заметок">
+    <div
+      className="mh-filters"
+      role="group"
+      aria-label={tr("Источник заметок", "Note source")}
+    >
       {sources.map((source) => (
         <button
           type="button"
@@ -50,7 +91,7 @@ export function SourceFilters({
           aria-pressed={source === value}
           onClick={() => change(source)}
         >
-          {source}
+          {sourceFilterLabel(source, tr)}
         </button>
       ))}
     </div>
@@ -68,6 +109,7 @@ export function NoteRow({
   choose: () => void;
   snippet?: boolean;
 }) {
+  const { tr, locale } = useI18n();
   const { topic, note } = entry;
   const excerpt = useMemo(
     () => (snippet ? plainSnippet(note.body, 130) : ""),
@@ -84,11 +126,13 @@ export function NoteRow({
       <span className="mh-row-text">
         <strong>{note.title}</strong>
         <small>
-          {topic.title} · {note.source}
+          {topic.title} · {formatNoteSource(note.source, tr)}
         </small>
         {excerpt && <span className="mh-snippet">{excerpt}</span>}
       </span>
-      <time dateTime={note.updated_at}>{when(note.updated_at)}</time>
+      <time dateTime={note.updated_at}>
+        {formatWhen(note.updated_at, locale)}
+      </time>
     </button>
   );
 }
@@ -110,6 +154,7 @@ export function MemoryReader({
   busy: boolean;
   readOnly?: boolean;
 }) {
+  const { tr, locale } = useI18n();
   const [draft, setDraft] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -119,14 +164,18 @@ export function MemoryReader({
     .join("\n");
   const topicBody = [
     topic.summary || topic.subtitle,
-    taskText && "### Открытые задачи\n\n" + taskText,
+    taskText && tr("### Открытые задачи\n\n", "### Open tasks\n\n") + taskText,
   ]
     .filter(Boolean)
     .join("\n\n");
   return (
     <aside
       className="mh-reader"
-      aria-label={readOnly ? "Источник ответа" : "Просмотр заметки"}
+      aria-label={
+        readOnly
+          ? tr("Источник ответа", "Answer source")
+          : tr("Просмотр заметки", "Note reader")
+      }
     >
       <div className="mh-reader-tools">
         <button
@@ -136,17 +185,21 @@ export function MemoryReader({
           onClick={() => open(topic.id)}
         >
           <TopicIcon topic={topic} />
-          <span>Открыть тему</span>
+          <span>{tr("Открыть тему", "Open topic")}</span>
           <ArrowUpRight size={13} />
         </button>
-        <IconButton label="Закрыть просмотр" onClick={close}>
+        <IconButton
+          label={tr("Закрыть просмотр", "Close reader")}
+          onClick={close}
+        >
           <X size={16} />
         </IconButton>
       </div>
       <h2>{note?.title ?? topic.title}</h2>
       {note && (
         <p className="mh-byline">
-          {topic.title} · {note.source} · {when(note.updated_at)}
+          {topic.title} · {formatNoteSource(note.source, tr)} ·{" "}
+          {formatWhen(note.updated_at, locale)}
         </p>
       )}
       {draft === null ? (
@@ -162,7 +215,12 @@ export function MemoryReader({
             <MarkdownView
               topicId={topic.id}
               markdown={
-                note?.body ?? (topicBody || "В этой теме пока нет записей.")
+                note?.body ??
+                (topicBody ||
+                  tr(
+                    "В этой теме пока нет записей.",
+                    "No notes in this topic yet.",
+                  ))
               }
             />
           )}
@@ -178,7 +236,7 @@ export function MemoryReader({
                 }}
               >
                 <SquarePen size={14} />
-                Редактировать
+                {tr("Редактировать", "Edit")}
               </button>
               <button
                 type="button"
@@ -194,7 +252,9 @@ export function MemoryReader({
                 }}
               >
                 <Trash2 size={14} />
-                {confirm ? "Подтвердить удаление" : "Удалить"}
+                {confirm
+                  ? tr("Подтвердить удаление", "Confirm delete")
+                  : tr("Удалить", "Delete")}
               </button>
             </div>
           )}
@@ -222,14 +282,14 @@ export function MemoryReader({
             />
             <div className="actions">
               <button className="primary" disabled={busy || picking}>
-                Сохранить
+                {tr("Сохранить", "Save")}
               </button>
               <button
                 type="button"
                 disabled={busy || picking}
                 onClick={() => setDraft(null)}
               >
-                Отмена
+                {tr("Отмена", "Cancel")}
               </button>
             </div>
           </form>
@@ -256,6 +316,7 @@ export function MemoryNotes({
   mutate: MemoryMutation;
   busy: boolean;
 }) {
+  const { tr, locale } = useI18n();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<SourceFilter>("Все");
   const [topicFilter, setTopic] = useState("");
@@ -263,20 +324,20 @@ export function MemoryNotes({
   const [limit, setLimit] = useState(VISIBLE_STEP);
   const [cards, setCards] = useState(false);
   const visible = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase("ru");
+    const needle = query.trim().toLocaleLowerCase(locale);
     const list = entries.filter(
       ({ topic, note }) =>
         (!topicFilter || topicFilter === topic.id) &&
         matchesSource(note, filter) &&
         (!needle ||
           [note.title, note.body, topic.title, note.source].some((text) =>
-            text.toLocaleLowerCase("ru").includes(needle),
+            text.toLocaleLowerCase(locale).includes(needle),
           )),
     );
     if (sort === "name")
-      list.sort((a, b) => a.note.title.localeCompare(b.note.title, "ru"));
+      list.sort((a, b) => a.note.title.localeCompare(b.note.title, locale));
     return list;
-  }, [entries, query, filter, topicFilter, sort]);
+  }, [entries, query, filter, topicFilter, sort, locale]);
   const selected = entries.find(
     ({ topic, note }) => topic.id === selectedTopicId && note.id === focusNote,
   );
@@ -287,7 +348,7 @@ export function MemoryNotes({
   return (
     <div className="mh-notes">
       <div className="mh-page-head">
-        <h1>Все заметки</h1>
+        <h1>{tr("Все заметки", "All Notes")}</h1>
         <span className="mh-count">{entries.length}</span>
       </div>
       <div className="mh-catalog-tools">
@@ -295,8 +356,11 @@ export function MemoryNotes({
           <Search size={16} />
           <input
             type="search"
-            aria-label="Поиск заметок"
-            placeholder="Поиск по названию и тексту…"
+            aria-label={tr("Поиск заметок", "Search notes")}
+            placeholder={tr(
+              "Поиск по названию и тексту…",
+              "Search by title and content…",
+            )}
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -305,39 +369,43 @@ export function MemoryNotes({
           />
         </label>
         <SelectDropdown
-          label="Фильтр по теме"
+          label={tr("Фильтр по теме", "Filter by topic")}
           value={topicFilter}
           onChange={(value) => {
             setTopic(value);
             clear();
           }}
           options={[
-            { value: "", label: "Все темы" },
+            { value: "", label: tr("Все темы", "All topics") },
             ...topics.map((topic) => ({ value: topic.id, label: topic.title })),
           ]}
         />
         <SelectDropdown
-          label="Сортировка заметок"
+          label={tr("Сортировка заметок", "Sort notes")}
           value={sort}
           onChange={(value) => {
             setSort(value);
             setLimit(VISIBLE_STEP);
           }}
           options={[
-            { value: "recent", label: "Сначала свежие" },
-            { value: "name", label: "По названию" },
+            { value: "recent", label: tr("Сначала свежие", "Newest first") },
+            { value: "name", label: tr("По названию", "By title") },
           ]}
         />
-        <div className="mh-views" role="group" aria-label="Вид заметок">
+        <div
+          className="mh-views"
+          role="group"
+          aria-label={tr("Вид заметок", "Notes view")}
+        >
           <IconButton
-            label="Список"
+            label={tr("Список", "List")}
             active={!cards}
             onClick={() => setCards(false)}
           >
             <List size={16} />
           </IconButton>
           <IconButton
-            label="Карточки"
+            label={tr("Карточки", "Cards")}
             active={cards}
             onClick={() => setCards(true)}
           >
@@ -355,7 +423,7 @@ export function MemoryNotes({
       <div className={"mh-library" + (selected ? " has-reader" : "")}>
         <div
           className={"mh-catalog-list " + (cards ? "as-cards" : "as-rows")}
-          aria-label="Заметки"
+          aria-label={tr("Заметки", "Notes")}
         >
           {visible.slice(0, limit).map((entry) => (
             <NoteRow
@@ -371,7 +439,10 @@ export function MemoryNotes({
               className="mh-action mh-more"
               onClick={() => setLimit((value) => value + VISIBLE_STEP)}
             >
-              Показать ещё ({visible.length - limit})
+              {tr(
+                `Показать ещё (${visible.length - limit})`,
+                `Load more (${visible.length - limit})`,
+              )}
             </button>
           )}
           {!visible.length && (
@@ -379,8 +450,14 @@ export function MemoryNotes({
               <FileText size={23} />
               <p>
                 {entries.length
-                  ? "По этим условиям ничего не найдено."
-                  : "Здесь появятся ваши заметки."}
+                  ? tr(
+                      "По этим условиям ничего не найдено.",
+                      "No notes match these filters.",
+                    )
+                  : tr(
+                      "Здесь появятся ваши заметки.",
+                      "Your notes will appear here.",
+                    )}
               </p>
             </div>
           )}

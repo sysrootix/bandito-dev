@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { backend } from "../lib/backend";
 import { dateKey } from "../lib/calendarDate";
+import { useI18n, type Locale } from "../lib/i18n";
 import type { HarvestCount, HarvestFilters } from "../lib/model";
 import { errorMessage } from "./shared";
 
@@ -14,7 +15,26 @@ const periods = [
 type Period = (typeof periods)[number];
 type Limit = number | "all" | "custom";
 
+function periodLabel(
+  period: Period,
+  tr: (ru: string, en: string) => string,
+): string {
+  switch (period) {
+    case "Всё время":
+      return tr("Всё время", "All time");
+    case "7 дней":
+      return tr("7 дней", "7 days");
+    case "30 дней":
+      return tr("30 дней", "30 days");
+    case "С даты":
+      return tr("С даты", "Since date");
+    case "Диапазон":
+      return tr("Диапазон", "Date range");
+  }
+}
+
 export function useHarvestFilters(sourceIds: string[], active: boolean) {
+  const { tr } = useI18n();
   const [limit, setLimit] = useState<Limit>(20);
   const [custom, setCustom] = useState("");
   const [period, setPeriod] = useState<Period>("Всё время");
@@ -37,13 +57,19 @@ export function useHarvestFilters(sourceIds: string[], active: boolean) {
     maxSessions !== null &&
     (!Number.isSafeInteger(maxSessions) || maxSessions < 1)
   )
-    invalid = "Введите целое число чатов от 1.";
+    invalid = tr(
+      "Введите целое число чатов от 1.",
+      "Enter a whole number of chats (1 or more).",
+    );
   else if ((needsFrom && !from) || (needsTo && !to))
     invalid = needsTo
-      ? "Укажите начало и конец периода."
-      : "Укажите начальную дату.";
+      ? tr("Укажите начало и конец периода.", "Specify start and end dates.")
+      : tr("Укажите начальную дату.", "Specify a start date.");
   else if (dateFrom && dateTo && dateFrom > dateTo)
-    invalid = "Конец периода должен быть в день начала или позже.";
+    invalid = tr(
+      "Конец периода должен быть в день начала или позже.",
+      "End date must be on or after the start date.",
+    );
 
   const filters: HarvestFilters = useMemo(
     () => ({ maxSessions, dateFrom, dateTo }),
@@ -99,7 +125,8 @@ export function useHarvestFilters(sourceIds: string[], active: boolean) {
   };
 }
 
-function chatNoun(count: number) {
+function chatNoun(count: number, locale: Locale) {
+  if (locale === "en") return count === 1 ? "chat" : "chats";
   const last = count % 10;
   if (count % 100 >= 11 && count % 100 <= 14) return "чатов";
   return last === 1 ? "чат" : last >= 2 && last <= 4 ? "чата" : "чатов";
@@ -110,12 +137,16 @@ export function HarvestFilterControls({
 }: {
   state: ReturnType<typeof useHarvestFilters>;
 }) {
+  const { tr, locale } = useI18n();
   const { count, invalid, error } = state;
   return (
-    <section className="harvest-filters" aria-label="Глубина и период">
-      <h3>Глубина и период</h3>
+    <section
+      className="harvest-filters"
+      aria-label={tr("Глубина и период", "Depth & period")}
+    >
+      <h3>{tr("Глубина и период", "Depth & period")}</h3>
       <fieldset>
-        <legend>Сколько чатов</legend>
+        <legend>{tr("Сколько чатов", "Number of chats")}</legend>
         <div className="harvest-pills">
           {([20, 100, 500, "all"] as const).map((limit) => (
             <button
@@ -124,17 +155,17 @@ export function HarvestFilterControls({
               aria-pressed={state.limit === limit}
               onClick={() => state.setLimit(limit)}
             >
-              {limit === "all" ? "Все" : limit}
+              {limit === "all" ? tr("Все", "All") : limit}
             </button>
           ))}
           <input
             className="harvest-custom"
-            aria-label="Своё количество чатов"
+            aria-label={tr("Своё количество чатов", "Custom chat count")}
             type="number"
             min={1}
             step={1}
             inputMode="numeric"
-            placeholder="Своё"
+            placeholder={tr("Своё", "Custom")}
             value={state.limit === "custom" ? state.custom : ""}
             onChange={(e) => {
               state.setLimit("custom");
@@ -144,7 +175,7 @@ export function HarvestFilterControls({
         </div>
       </fieldset>
       <fieldset>
-        <legend>Период</legend>
+        <legend>{tr("Период", "Period")}</legend>
         <div className="harvest-pills">
           {periods.map((period) => (
             <button
@@ -153,14 +184,14 @@ export function HarvestFilterControls({
               aria-pressed={state.period === period}
               onClick={() => state.setPeriod(period)}
             >
-              {period}
+              {periodLabel(period, tr)}
             </button>
           ))}
         </div>
         {state.needsFrom && (
           <div className="harvest-dates">
             <label>
-              От
+              {tr("От", "From")}
               <input
                 type="date"
                 value={state.from}
@@ -170,7 +201,7 @@ export function HarvestFilterControls({
             </label>
             {state.needsTo && (
               <label>
-                До
+                {tr("До", "To")}
                 <input
                   type="date"
                   value={state.to}
@@ -187,18 +218,18 @@ export function HarvestFilterControls({
           error ||
           (count ? (
             <>
-              Подойдёт{" "}
+              {tr("Подойдёт", "Matches")}{" "}
               <strong>
-                {count.matching} {chatNoun(count.matching)}
+                {count.matching} {chatNoun(count.matching, locale)}
               </strong>{" "}
-              из {count.total}
+              {tr("из", "of")} {count.total}
             </>
           ) : (
-            "Считаем подходящие чаты…"
+            tr("Считаем подходящие чаты…", "Counting matching chats…")
           ))}
         {error && !invalid && (
           <button type="button" onClick={state.retry}>
-            Повторить
+            {tr("Повторить", "Retry")}
           </button>
         )}
       </p>
