@@ -1,0 +1,116 @@
+.boot-badge {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 96px;
+  border-radius: 28px;
+  background: linear-gradient(145deg, #494543, #242426 46%, #19191b);
+  border: 1px solid #ffffff23;
+  box-shadow:
+    inset 0 1px #ffffff16,
+    0 8px 24px #0004;
+}
+.boot-badge img {
+  display: block;
+  border-radius: 21px;
+}
+.boot-badge.breathing::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 32px;
+  border: 1px solid #eb872854;
+  box-shadow: 0 0 24px #eb87281f;
+}
+.boot-title {
+  margin: 6px 0 0;
+  color: var(--text);
+  font-size: 29px;
+  letter-spacing: -0.045em;
+  line-height: 1.15;
+}
+.boot-error {
+  max-width: min(420px, 88vw);
+  text-align: center;
+}
+.loading-pill {
+  display: inline-flex;
+  align-items: center;
+  align-self: start;
+  justify-self: start;
+  gap: 8px;
+  width: fit-content;
+  margin: 8px 0;
+  padding: 6px 11px;
+  border: 1px solid #ffffff12;
+  border-radius: 99px;
+  background: #1d1d21;
+  color: #bebac0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.session-gate .loading-pill {
+  justify-self: center;
+  margin: 0;
+}
+.loading-pill::before {
+  content: "";
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid #eb87283d;
+  border-top-color: #eb8728;
+  border-radius: 50%;
+}
+.mail-sheen {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  height: 9px;
+  border-radius: 6px;
+  background: #303034;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .boot-badge.breathing::before {
+    animation: boot-halo 3s ease-in-out infinite alternate;
+  }
+  .loading-pill::before {
+    animation: loading-turn 1s linear infinite;
+  }
+  .mail-sheen::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      105deg,
+      transparent 15%,
+      #fff1,
+      transparent 85%
+    );
+    animation: mail-sweep 1.8s ease-in-out infinite;
+  }
+}
+@keyframes boot-halo {
+  from {
+    opacity: 0.4;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+@keyframes loading-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@keyframes mail-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}

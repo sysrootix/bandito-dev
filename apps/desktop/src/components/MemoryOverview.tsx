@@ -270,7 +270,7 @@ export function MemoryOverview({
             )}
             {!upcoming?.length
               ? !error && (
-                  <p className="mh-status">
+                  <p className={events ? "mh-status" : "loading-pill"} role="status">
                     {events
                       ? "Предстоящих встреч сегодня нет."
                       : "Загружаю календарь…"}
