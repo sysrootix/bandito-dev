@@ -3,6 +3,7 @@ mod calendar;
 mod cloud;
 mod discovery;
 mod folder;
+mod github_repo;
 mod harvest;
 mod speech;
 mod usage;
@@ -10,7 +11,7 @@ mod usage;
 use bandito_core::model::{
     Note, SearchHit, SyncStatus, TaskItem, Topic, VaultSettings, VaultSnapshot,
 };
-use bandito_core::Vault;
+use bandito_core::{NoteEdit, Vault};
 use bandito_secrets::{SecretMeta, SecretVault};
 use bandito_sync::SyncEngine;
 use std::{
@@ -73,16 +74,23 @@ async fn get_sync_status(state: State<'_, Shared>) -> Result<SyncStatus> {
 
 #[tauri::command]
 async fn create_note(
+    app: tauri::AppHandle,
     state: State<'_, Shared>,
     topic_id: String,
     title: String,
     body: String,
     source: String,
 ) -> Result<Note> {
-    with_services(state, move |s| {
-        s.vault
-            .create_note(&topic_id, &title, &body, &source)
-            .map_err(|_| "Не удалось сохранить заметку".into())
+    github_repo::edit_note(app, state, move |vault| {
+        github_repo::save_note(
+            vault,
+            &topic_id,
+            NoteEdit::Create {
+                title: &title,
+                body: &body,
+                source: &source,
+            },
+        )
     })
     .await
 }
@@ -97,15 +105,14 @@ async fn create_topic_custom(
     parent_id: Option<String>,
 ) -> Result<Topic> {
     with_services(state, move |s| {
-        s.vault
-            .create_topic_nested(
-                &title,
-                &group,
-                &icon,
-                private_by_default,
-                parent_id.as_deref(),
-            )
-            .map_err(|_| "Не удалось создать тему".into())
+        github_repo::create_folder(
+            &s.vault,
+            &title,
+            &group,
+            &icon,
+            private_by_default,
+            parent_id.as_deref(),
+        )
     })
     .await
 }
@@ -121,23 +128,22 @@ async fn apply_brain_structure(state: State<'_, Shared>) -> Result<Vec<Topic>> {
 }
 
 #[tauri::command]
-async fn delete_note(state: State<'_, Shared>, topic_id: String, note_id: String) -> Result<()> {
-    with_services(state, move |s| {
-        s.vault
-            .delete_note(&topic_id, &note_id)
-            .map_err(|_| "Не удалось удалить заметку".into())
+async fn delete_note(
+    app: tauri::AppHandle,
+    state: State<'_, Shared>,
+    topic_id: String,
+    note_id: String,
+) -> Result<()> {
+    github_repo::edit_note(app, state, move |vault| {
+        github_repo::save_note(vault, &topic_id, NoteEdit::Delete { id: &note_id })
     })
     .await
+    .map(drop)
 }
 
 #[tauri::command]
 async fn delete_topic(state: State<'_, Shared>, topic_id: String) -> Result<()> {
-    with_services(state, move |s| {
-        s.vault
-            .delete_topic(&topic_id)
-            .map_err(|_| "Не удалось удалить тему".into())
-    })
-    .await
+    github_repo::remove_topic(state, topic_id).await
 }
 
 #[tauri::command]
@@ -152,15 +158,21 @@ async fn clear_sample_data(state: State<'_, Shared>) -> Result<VaultSnapshot> {
 
 #[tauri::command]
 async fn update_note(
+    app: tauri::AppHandle,
     state: State<'_, Shared>,
     topic_id: String,
     note_id: String,
     body: String,
 ) -> Result<Note> {
-    with_services(state, move |s| {
-        s.vault
-            .update_note(&topic_id, &note_id, &body)
-            .map_err(|_| "Не удалось изменить заметку".into())
+    github_repo::edit_note(app, state, move |vault| {
+        github_repo::save_note(
+            vault,
+            &topic_id,
+            NoteEdit::Update {
+                id: &note_id,
+                body: &body,
+            },
+        )
     })
     .await
 }
@@ -460,6 +472,10 @@ pub fn run() {
             calendar::connect_calendar_source,
             calendar::disconnect_calendar_source,
             calendar::get_calendar_events,
+            github_repo::list_linked_repos,
+            github_repo::connect_github_repo,
+            github_repo::sync_linked_repo,
+            github_repo::disconnect_linked_repo,
             folder::pick_folder_and_import,
             folder::pick_brain_folder_and_import,
             save_settings,

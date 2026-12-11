@@ -37,7 +37,14 @@ const SECTIONS: &[(&str, &str)] = &[
     ("90-system", "90 · Система"),
 ];
 
-fn private_name(name: &str) -> bool {
+pub fn brain_section_title(name: &str) -> Option<&'static str> {
+    SECTIONS
+        .iter()
+        .find(|(raw, _)| *raw == name)
+        .map(|(_, label)| *label)
+}
+
+pub fn private_folder_name(name: &str) -> bool {
     ["10-me", "private", "vault"]
         .iter()
         .any(|candidate| name.eq_ignore_ascii_case(candidate))
@@ -127,14 +134,11 @@ impl Import<'_> {
         inherited_private: bool,
     ) -> Result<()> {
         let section = if depth == 1 {
-            SECTIONS
-                .iter()
-                .find(|(raw, _)| *raw == name)
-                .map(|(_, label)| *label)
+            brain_section_title(name)
         } else {
             None
         };
-        let private = inherited_private || private_name(name);
+        let private = inherited_private || private_folder_name(name);
         let (mut topic, mut changed) = self.match_topic(name, section, parent_id, private)?;
         let mut entries: Vec<_> = fs::read_dir(path)?.collect::<std::io::Result<_>>()?;
         entries.sort_unstable_by_key(|entry| entry.file_name());

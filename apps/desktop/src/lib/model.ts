@@ -91,6 +91,28 @@ export interface VaultSnapshot {
   topics: Topic[];
   settings: VaultSettings;
 }
+export interface LinkedRepo {
+  id: string;
+  slug: string;
+  remoteUrl: string;
+  localPath: string;
+  rootTopicId: string;
+  branch: string;
+  noteCount: number;
+  topicCount: number;
+  lastSyncedAt: string | null;
+  lastHead: string | null;
+  status: "pending" | "syncing" | "synced" | "error";
+  lastError: string | null;
+}
+export interface LinkedRepoSyncResult {
+  repo: LinkedRepo;
+  importedNotes: number;
+  updatedNotes: number;
+  removedNotes: number;
+  createdTopics: number;
+  pushedCommits: number;
+}
 export interface SyncStatus {
   is_git_repo: boolean;
   remote_url: string | null;

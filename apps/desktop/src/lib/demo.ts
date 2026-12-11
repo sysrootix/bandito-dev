@@ -1,3 +1,4 @@
+import { githubSlug } from "./githubAddress";
 import { dateKey } from "./calendarDate";
 import type {
   AppleCalendarInfo,
@@ -13,6 +14,8 @@ import type {
   MemoryAnswer,
   DiscoveredTool,
   DiscoveryReport,
+  LinkedRepo,
+  LinkedRepoSyncResult,
   GranolaImportReport,
   CloudSessionStatus,
   CloudSyncResult,
@@ -274,6 +277,99 @@ export const demoDiscovery: DiscoveryReport = {
     },
   ],
 };
+export const demoLinkedRepos: LinkedRepo[] = [];
+const demoRepoNotes = new Map<string, string>();
+
+export function demoConnectRepo(
+  vault: VaultSnapshot,
+  address: string,
+): LinkedRepoSyncResult {
+  const slug = githubSlug(address);
+  if (!slug) throw new Error("Проверьте адрес репозитория GitHub.");
+  if (
+    demoLinkedRepos.some(
+      (repo) => repo.slug.toLowerCase() === slug.toLowerCase(),
+    )
+  )
+    throw new Error("Этот репозиторий уже подключён.");
+  const root = demoCreateTopic(vault, slug, "Мои темы", "folder", false);
+  const timestamp = new Date().toISOString();
+  const note = {
+    id: crypto.randomUUID(),
+    topic_id: root.id,
+    title: "README",
+    body: "# " + slug + "\n\nЗаметка из демонстрационного репозитория.",
+    source: "GitHub",
+    created_at: timestamp,
+    updated_at: timestamp,
+  };
+  root.notes.push(note);
+  const repo: LinkedRepo = {
+    id: crypto.randomUUID(),
+    slug,
+    remoteUrl: address.includes(":")
+      ? address
+      : "https://github.com/" + slug + ".git",
+    localPath: "",
+    rootTopicId: root.id,
+    branch: "main",
+    noteCount: 1,
+    topicCount: 1,
+    lastSyncedAt: timestamp,
+    lastHead: null,
+    status: "synced",
+    lastError: null,
+  };
+  demoLinkedRepos.push(repo);
+  demoRepoNotes.set(repo.id, note.id);
+  return {
+    repo,
+    importedNotes: 1,
+    updatedNotes: 0,
+    removedNotes: 0,
+    createdTopics: 1,
+    pushedCommits: 0,
+  };
+}
+export function demoSyncRepo(
+  vault: VaultSnapshot,
+  id: string,
+): LinkedRepoSyncResult {
+  const repo = demoLinkedRepos.find((item) => item.id === id);
+  if (!repo) throw new Error("Репозиторий отключён.");
+  repo.noteCount =
+    vault.topics.find((topic) => topic.id === repo.rootTopicId)?.notes.length ??
+    0;
+  repo.lastSyncedAt = new Date().toISOString();
+  return {
+    repo,
+    importedNotes: 0,
+    updatedNotes: 0,
+    removedNotes: 0,
+    createdTopics: 0,
+    pushedCommits: 0,
+  };
+}
+export function demoDisconnectRepo(
+  vault: VaultSnapshot,
+  id: string,
+  removeNotes: boolean,
+) {
+  const index = demoLinkedRepos.findIndex((repo) => repo.id === id);
+  if (index < 0) throw new Error("Репозиторий уже отключён.");
+  const [repo] = demoLinkedRepos.splice(index, 1);
+  const root = vault.topics.find((topic) => topic.id === repo.rootTopicId);
+  if (removeNotes && root) {
+    root.notes = root.notes.filter((note) => note.id !== demoRepoNotes.get(id));
+    if (
+      !root.notes.length &&
+      !root.tasks.length &&
+      !vault.topics.some((topic) => topic.parent_id === root.id)
+    )
+      demoDeleteTopic(vault, root.id);
+  }
+  demoRepoNotes.delete(id);
+}
 export function demoConnect(toolId: string, connected: boolean) {
   const tool = demoDiscovery.ai_tools.find(
     (t) => t.id === toolId && t.can_auto_connect,

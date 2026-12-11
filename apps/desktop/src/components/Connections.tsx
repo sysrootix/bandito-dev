@@ -18,6 +18,8 @@ import type {
   TreeImportReport,
   VaultSettings,
 } from "../lib/model";
+import { RepoStatus } from "./GitHubRepoModal";
+import type { LinkedRepoController } from "../lib/useLinkedRepos";
 import { errorMessage, Modal, Toggle } from "./shared";
 import "./connections.css";
 
@@ -346,6 +348,8 @@ function SourceCard({
 }
 
 export function Connections({
+  linked,
+  openGithub,
   topics,
   settings,
   save,
@@ -359,6 +363,8 @@ export function Connections({
   openTopic,
   onAssistantChange,
 }: SettingsProps & {
+  linked: LinkedRepoController;
+  openGithub: (mode: "connect" | "manage") => void;
   topics: Topic[];
   discovery: DiscoveryReport | null;
   refreshDiscovery: () => Promise<void>;
@@ -520,6 +526,77 @@ export function Connections({
           <h2 id="links-sources">Источники и приложения</h2>
         </div>
         <div className="links-grid">
+          <article className="links-card github-card" data-brand="github">
+            <div className="github-card-heading">
+              <Glyph id="github" />
+              <div>
+                <h3>GitHub репозиторий</h3>
+                <p className="links-description">
+                  Подключите Brain или Obsidian — двусторонняя синхронизация
+                  папок и заметок
+                </p>
+              </div>
+            </div>
+            {linked.repos.map((repo) => (
+              <div className="repo-card-row" key={repo.id}>
+                <div>
+                  <strong>{repo.slug}</strong>
+                  <RepoStatus
+                    repo={repo}
+                    syncing={linked.pending === repo.id}
+                  />
+                  {repo.lastError && (
+                    <p className="repo-error">{repo.lastError}</p>
+                  )}
+                </div>
+                <button
+                  className="links-action secondary"
+                  disabled={disabled || !!linked.pending}
+                  onClick={() => void linked.sync(repo.id)}
+                >
+                  <RefreshCw
+                    size={14}
+                    className={linked.pending === repo.id ? "links-spin" : ""}
+                  />{" "}
+                  Синхронизировать
+                </button>
+              </div>
+            ))}
+            <div className="repo-actions">
+              <button
+                className="primary"
+                disabled={disabled}
+                onClick={() => openGithub("connect")}
+              >
+                Подключить репозиторий
+              </button>
+              {linked.repos.length > 0 && (
+                <button
+                  className="links-action secondary"
+                  disabled={disabled}
+                  onClick={() => openGithub("manage")}
+                >
+                  <SlidersHorizontal size={14} /> Управление
+                </button>
+              )}
+            </div>
+            {linked.error && (
+              <p className="repo-error" role="alert">
+                {linked.error}
+              </p>
+            )}
+            {linked.listError && (
+              <p className="repo-error" role="alert">
+                {linked.listError}{" "}
+                <button
+                  className="links-inline"
+                  onClick={() => void linked.refresh().catch(() => {})}
+                >
+                  Повторить
+                </button>
+              </p>
+            )}
+          </article>
           <SourceCard
             brand="granola"
             title="Granola"

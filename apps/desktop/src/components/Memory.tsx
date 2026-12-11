@@ -25,6 +25,7 @@ import { backend, isDesktop } from "../lib/backend";
 import { APP_NAME } from "../config/brand";
 import type { ChatProvider, MemoryAnswer, Note, Topic } from "../lib/model";
 import { errorMessage, IconButton, Mark, TopicIcon, when } from "./shared";
+import { BrandIcon } from "./BrandIcons";
 import { SelectDropdown } from "./SelectDropdown";
 import { MemoryHarvester } from "./MemoryHarvester";
 import relief from "../assets/memory-relief.png";
@@ -56,6 +57,7 @@ export function Memory({
   showSearch,
   showGuide,
   showConnections,
+  connectGithub,
   clearSamples,
   vaultBusy,
 }: {
@@ -70,6 +72,7 @@ export function Memory({
   showSearch: () => void;
   showGuide: () => void;
   showConnections: () => void;
+  connectGithub: () => void;
   clearSamples: () => Promise<boolean>;
   vaultBusy: boolean;
 }) {
@@ -299,13 +302,23 @@ export function Memory({
                       этом Mac, выделит проекты, факты и задачи — а вы сами
                       выберете, что сохранить.
                     </p>
-                    <button
-                      className="primary harvest-intro-action"
-                      disabled={vaultBusy}
-                      onClick={() => setHarvestOpen(true)}
-                    >
-                      <Sparkles size={15} /> Собрать память с Mac
-                    </button>
+                    <div className="harvest-actions">
+                      <button
+                        className="primary harvest-intro-action"
+                        disabled={vaultBusy}
+                        onClick={() => setHarvestOpen(true)}
+                      >
+                        <Sparkles size={15} /> Собрать память с Mac
+                      </button>
+                      <button
+                        className="links-action secondary"
+                        disabled={vaultBusy}
+                        onClick={connectGithub}
+                      >
+                        <BrandIcon id="github" size={15} /> Подключить GitHub
+                        (Brain)
+                      </button>
+                    </div>
                   </div>
                 </section>
               )}

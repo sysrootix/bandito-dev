@@ -151,6 +151,18 @@ impl Batch {
         Ok(())
     }
 
+    pub(crate) fn linked_map(&mut self, id: &str, map: String) -> Result<()> {
+        self.files
+            .insert(crate::linked_import::map_path(id)?, Some(map));
+        Ok(())
+    }
+
+    pub(crate) fn unlink_repo(&mut self, id: &str, registry: String) -> Result<()> {
+        self.files.insert(crate::linked_import::map_path(id)?, None);
+        self.files
+            .insert(".bandito/linked-repos.json".into(), Some(registry));
+        Ok(())
+    }
     pub(crate) fn settings(&mut self, settings: &crate::model::VaultSettings) -> Result<()> {
         self.files.insert(
             ".bandito/settings.json".into(),
@@ -316,7 +328,10 @@ impl Journal {
                 .map(|part| part.to_str().unwrap_or(""))
                 .collect();
             let valid = match parts.as_slice() {
-                [".bandito", "settings.json"] => true,
+                [".bandito", "settings.json" | "linked-repos.json"] => true,
+                [".bandito", "linked-maps", name] => name
+                    .strip_suffix(".json")
+                    .is_some_and(|id| crate::linked_import::map_path(id).is_ok_and(|p| p == *file)),
                 ["INDEX.md" | "AGENTS.md"] => previous
                     .as_ref()
                     .is_none_or(|text| brain_index::is_managed_document(text.as_bytes())),
@@ -327,7 +342,11 @@ impl Journal {
                 _ => false,
             };
             ensure!(valid, "invalid path in vault journal");
-            parents.extend(file.ancestors().skip(1).filter(|p| p.starts_with("topics")));
+            parents.extend(
+                file.ancestors()
+                    .skip(1)
+                    .filter(|p| p.starts_with("topics") || *p == Path::new(".bandito/linked-maps")),
+            );
         }
         ensure!(
             self.created_dirs

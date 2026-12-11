@@ -70,7 +70,7 @@ fn protect_local_files(dir: &Path) -> Result<()> {
     };
     // Keep custom rules byte-for-byte, including comments and non-UTF8 patterns.
     // Last-match wins in Git, so install the protective block after custom rules.
-    const RULES: &[u8] = b"/.gitignore\n/index.db*\n/cloud-session.json\n/calendars.json\n/secrets/\n/secret.key\n*.key\n";
+    const RULES: &[u8] = b"/.gitignore\n/index.db*\n/cloud-session.json\n/calendars.json\n/linked-repos.json\n/linked/\n/linked-maps/\n/secrets/\n/secret.key\n*.key\n";
     if original.ends_with(RULES) {
         return Ok(());
     }
