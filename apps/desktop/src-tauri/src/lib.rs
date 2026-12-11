@@ -19,7 +19,7 @@ use bandito_core::model::{
 };
 use bandito_core::{NoteEdit, Vault};
 use bandito_secrets::{SecretMeta, SecretVault};
-use bandito_sync::{github_slug, SyncEngine};
+use bandito_sync::{github_slug, BackupTarget, SyncEngine};
 use std::{
     path::Path,
     sync::{Arc, Mutex},
@@ -57,13 +57,15 @@ async fn with_services<T: Send + 'static>(
 }
 
 #[tauri::command]
-async fn get_snapshot(state: State<'_, Shared>) -> Result<VaultSnapshot> {
+async fn get_snapshot(
+    state: State<'_, Shared>,
+) -> Result<VaultSnapshot<bandito_core::model::local::VaultSettings>> {
     with_services(state, |s| {
         s.vault
             .refresh_agent_access()
             .map_err(|_| "Не удалось обновить доступ помощников")?;
         s.vault
-            .snapshot()
+            .desktop_snapshot()
             .map_err(|_| "Не удалось прочитать память".into())
     })
     .await
@@ -73,7 +75,7 @@ async fn get_snapshot(state: State<'_, Shared>) -> Result<VaultSnapshot> {
 async fn get_sync_status(state: State<'_, Shared>) -> Result<SyncStatus> {
     with_services(state, |s| {
         s.sync
-            .status()
+            .backup_status()
             .map_err(|_| "Не удалось проверить копию".into())
     })
     .await
@@ -327,47 +329,116 @@ async fn sync_now(
     state: State<'_, Shared>,
     remote_url: Option<String>,
     private_github: Option<bool>,
+    target: Option<BackupTarget>,
 ) -> Result<SyncStatus> {
     with_services(state, move |s| {
         if private_github == Some(true) {
             discovery::verify_private_repo(remote_url.as_deref().unwrap_or_default())?;
         }
-        sync_vault(s, remote_url.as_deref())
+        sync_targets(s, remote_url.as_deref(), target)
     })
     .await
 }
 
 fn sync_vault(s: &Services, remote_url: Option<&str>) -> Result<SyncStatus> {
-    let address = remote_url.map(str::trim).filter(|url| !url.is_empty());
-    let status = s.sync.status().map_err(|_| "Не удалось проверить копию")?;
-    let target = address
-        .or(status.remote_url.as_deref())
-        .ok_or("Укажите адрес хранилища")?;
-    if !valid_remote(target) {
-        return Err("Проверьте адрес хранилища. Используйте HTTPS или SSH.".into());
-    }
-    // Existing vaults can still have legacy metadata staged by an older release.
-    s.sync
-        .init_repo()
-        .map_err(|_| "Не удалось подготовить папку для копии. Проверьте состояние Git.")?;
+    sync_targets(s, remote_url, None)
+}
+
+fn sync_targets(
+    s: &Services,
+    remote_url: Option<&str>,
+    selected: Option<BackupTarget>,
+) -> Result<SyncStatus> {
     cloud::verify_local_files_ignored(s.vault.root())?;
-    let result = s.sync.sync_verified_remote(target, address.is_some()).map_err(|error| {
-        if error.is::<bandito_sync::DestinationMismatch>() {
-            return "В настройках Git указан другой адрес для этой копии. Проверьте адрес получения и отправки.";
+    if let Some(url) = remote_url {
+        let url = url.trim();
+        if !valid_remote(url) {
+            return Err("Проверьте адрес хранилища. Используйте HTTPS или SSH.".into());
         }
-        if error.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::TimedOut) {
-            return "Сервер не ответил вовремя. Повторите синхронизацию.";
+        let target = BackupTarget::for_url(url);
+        if selected.is_some_and(|kind| kind != target) {
+            return Err("Адрес не соответствует выбранной копии.".into());
         }
-        if error.is::<bandito_sync::PrivateHistory>() {
-            "В истории Git есть приватные файлы. Отправка остановлена. Проверьте историю резервной копии."
-        } else {
-            "Копия не отправлена. Проверьте сеть и доступ к хранилищу."
+        s.sync
+            .set_backup_target(target, Some(url))
+            .map_err(|_| "Не удалось сохранить адрес копии")?;
+        push_target(s, target, url)?;
+    } else {
+        let status = s
+            .sync
+            .backup_status()
+            .map_err(|_| "Не удалось проверить копии")?;
+        let mut failures = Vec::new();
+        for (target, backup, label) in [
+            (BackupTarget::Github, status.github, "GitHub"),
+            (BackupTarget::Vps, status.vps, "VPS"),
+        ] {
+            if selected.is_some_and(|kind| kind != target) {
+                continue;
+            }
+            if backup.is_none() && selected.is_some() {
+                return Err("Копия отключена.".into());
+            }
+            if let Some(backup) = backup {
+                if let Err(reason) = push_target(s, target, &backup.remote_url) {
+                    failures.push(format!("{label} — {reason}"));
+                }
+            }
         }
-    })?;
-    if !result.is_git_repo || result.remote_url.is_none() || !result.synced {
-        return Err("Хранилище пока не подтвердило синхронизацию.".into());
+        if !failures.is_empty() {
+            return Err(failures.join("\n"));
+        }
     }
-    Ok(result)
+    s.sync
+        .backup_status()
+        .map_err(|_| "Не удалось проверить копии".into())
+}
+
+fn push_target(s: &Services, target: BackupTarget, url: &str) -> Result<()> {
+    if !valid_remote(url) {
+        return Err("Проверьте адрес хранилища.".into());
+    }
+    s.sync.push_backup(target, url).map_err(|error| {
+        if error.is::<bandito_sync::DestinationMismatch>() {
+            "Адрес отправки в Git отличается от выбранного.".to_owned()
+        } else {
+            "Не удалось отправить копию. Проверьте доступ и историю удалённой ветки.".to_owned()
+        }
+    })
+}
+
+#[tauri::command]
+async fn disconnect_backup(state: State<'_, Shared>, target: BackupTarget) -> Result<SyncStatus> {
+    with_services(state, move |s| {
+        s.sync
+            .set_backup_target(target, None)
+            .map_err(|_| "Не удалось отключить копию")?;
+        s.sync
+            .backup_status()
+            .map_err(|_| "Не удалось проверить копии".into())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn backup_note_selection(
+    state: State<'_, Shared>,
+    note_ids: Option<Vec<String>>,
+) -> Result<Vec<String>> {
+    with_services(state, move |s| {
+        let guard = bandito_core::VaultFileGuard::acquire(s.vault.root())
+            .map_err(|_| "Не удалось открыть настройки")?;
+        if let Some(ids) = note_ids {
+            guard
+                .update_backup_settings(|s| s.backup_note_ids = ids)
+                .map_err(|_| "Не удалось сохранить выбор")?;
+        }
+        guard
+            .backup_settings()
+            .map(|s| s.backup_note_ids)
+            .map_err(|_| "Не удалось прочитать выбор".into())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -487,6 +558,8 @@ pub fn run() {
             folder::pick_brain_folder_and_import,
             save_settings,
             sync_now,
+            disconnect_backup,
+            backup_note_selection,
             discovery::discover_environment,
             discovery::connect_discovered_tool,
             discovery::set_memory_instruction,

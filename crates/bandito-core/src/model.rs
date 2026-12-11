@@ -117,7 +117,17 @@ pub struct DeviceNode {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BackupStatus {
+    pub remote_url: String,
+    pub synced: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SyncStatus {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<BackupStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vps: Option<BackupStatus>,
     pub is_git_repo: bool,
     pub remote_url: Option<String>,
     pub branch: String,
@@ -144,10 +154,10 @@ impl Default for VaultSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct VaultSnapshot {
+pub struct VaultSnapshot<S = VaultSettings> {
     pub vault_path: String,
     pub topics: Vec<Topic>,
-    pub settings: VaultSettings,
+    pub settings: S,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -164,4 +174,46 @@ pub struct PluginImportItem {
 pub struct PluginOutput {
     pub plugin_id: String,
     pub items: Vec<PluginImportItem>,
+}
+
+pub fn github_backup_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    if lower.starts_with("git@github.com:") {
+        return true;
+    }
+    lower
+        .split_once("://")
+        .and_then(|(_, tail)| tail.split_once('/'))
+        .map(|(authority, _)| {
+            authority
+                .rsplit('@')
+                .next()
+                .unwrap_or(authority)
+                .split(':')
+                .next()
+                == Some("github.com")
+        })
+        .unwrap_or(false)
+}
+
+/// Device-local vault settings are deliberately separate from cloud snapshots.
+/// Connecting a personal backup on one Mac cannot authorize uploads from another.
+pub mod local {
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+    pub struct VaultSettings {
+        // Only the desktop snapshot embeds the general preferences. The local
+        // settings file stores device-specific fields and never duplicates them.
+        #[serde(flatten, skip_deserializing, skip_serializing_if = "Option::is_none")]
+        pub preferences: Option<super::VaultSettings>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub migrated_origin: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub github_backup_remote: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub vps_backup_remote: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub backup_note_ids: Vec<String>,
+    }
 }

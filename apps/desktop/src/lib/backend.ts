@@ -90,6 +90,16 @@ async function call<T>(
     ? invoke<T>(command, args)
     : structuredClone(await preview());
 }
+function demoBackupStatus(): SyncStatus {
+  const { github, vps } = demoSync;
+  demoSync.remote_url = github?.remote_url ?? vps?.remote_url ?? null;
+  demoSync.synced = !!demoSync.remote_url && github?.synced !== false && vps?.synced !== false;
+  if (demo) {
+    demo.settings.github_backup_remote = github?.remote_url;
+    demo.settings.vps_backup_remote = vps?.remote_url;
+  }
+  return demoSync;
+}
 const now = () => new Date().toISOString();
 function desktopGoogle(): never {
   throw new Error(
@@ -314,9 +324,9 @@ export const backend = {
       if (demoDiscovery.github.repos.includes(slug))
         throw new Error("Такой репозиторий уже существует.");
       demoDiscovery.github.repos.unshift(slug);
-      demoSync.remote_url = "https://github.com/" + slug + ".git";
-      demoSync.synced = true;
-      return { remote_url: demoSync.remote_url, status: demoSync, sync_error: null };
+      const remote_url = "https://github.com/" + slug + ".git";
+      demoSync.github = { remote_url, synced: true };
+      return { remote_url, status: demoBackupStatus(), sync_error: null };
     }),
   cloudStatus: () =>
     call<CloudSessionStatus>("cloud_status", {}, demoCloudStatus),
@@ -443,18 +453,41 @@ export const backend = {
     call<void>("save_settings", { settings }, () => {
       demo!.settings = structuredClone(settings);
     }),
-  sync: (remoteUrl?: string, privateGithub = false) =>
-    call<SyncStatus>("sync_now", { remoteUrl, privateGithub }, () => {
+  sync: (remoteUrl?: string, privateGithub = false, target?: "github" | "vps") =>
+    call<SyncStatus>("sync_now", { remoteUrl, privateGithub, target }, () => {
       if (
         !/^(https:\/\/[^\s@]+\/|ssh:\/\/[^\s]+\/|git@github\.com:)[^\s]+/.test(
           remoteUrl || demoSync.remote_url || "",
         )
       )
         throw new Error("Проверьте адрес хранилища");
-      demoSync.remote_url = remoteUrl || demoSync.remote_url;
+      if (remoteUrl) {
+        const kind = /^(?:https:\/\/github\.com\/|ssh:\/\/(?:git@)?github\.com\/|git@github\.com:)/i.test(remoteUrl) ? "github" : "vps";
+        if (target && target !== kind) throw new Error("Адрес не соответствует выбранной копии.");
+        demoSync[kind] = { remote_url: remoteUrl, synced: true };
+      }
+      if (target && !demoSync[target]) throw new Error("Копия отключена.");
+      for (const kind of ["github", "vps"] as const) {
+        const backup = demoSync[kind];
+        if (backup && (!target || target === kind)) backup.synced = true;
+      }
       demoSync.dirty_files = 0;
-      demoSync.synced = true;
-      return demoSync;
+      return demoBackupStatus();
+    }),
+  disconnectBackup: (target: "github" | "vps") =>
+    call<SyncStatus>("disconnect_backup", { target }, () => {
+      delete demoSync[target];
+      return demoBackupStatus();
+    }),
+  backupNoteSelection: (noteIds?: string[]) =>
+    call<string[]>("backup_note_selection", { noteIds }, () => {
+      if (noteIds) {
+        demo!.settings.backup_note_ids = [...noteIds];
+        if (demoSync.github) demoSync.github.synced = false;
+        if (demoSync.vps) demoSync.vps.synced = false;
+        demoBackupStatus();
+      }
+      return demo!.settings.backup_note_ids ?? [];
     }),
   listSecrets: () => call<SecretMeta[]>("list_secrets", {}, () => demoSecrets),
   setSecret: (name: string, value: string, note: string) =>

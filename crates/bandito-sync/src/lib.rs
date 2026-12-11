@@ -1,3 +1,6 @@
+mod backup;
+pub use backup::BackupTarget;
+mod export;
 mod ssh;
 mod transport;
 pub use ssh::valid_ssh_remote;
@@ -33,6 +36,8 @@ pub fn github_slug(url: &str) -> Option<&str> {
 
 // Protect both layouts when a working tree contains files from different versions.
 const PRIVATE_PATHS: &[&str] = &[
+    ".bandito/backup-export",
+    ".bandito/personal-backups.json",
     "*.key",
     ".bandito/index.db*",
     ".bandito/cloud-session.json",
@@ -248,6 +253,8 @@ impl SyncEngine {
     pub fn status(&self) -> Result<SyncStatus> {
         if !self.root.join(".git").try_exists()? {
             return Ok(SyncStatus {
+                github: None,
+                vps: None,
                 is_git_repo: false,
                 remote_url: None,
                 branch: "main".into(),
@@ -275,6 +282,8 @@ impl SyncEngine {
             synced = remote_commit == last_commit;
         }
         Ok(SyncStatus {
+            github: None,
+            vps: None,
             is_git_repo: true,
             remote_url,
             branch,
@@ -430,9 +439,13 @@ impl SyncEngine {
 
     /// Check each effective URL, including push-only overrides and Git rewrites.
     pub fn verify_destination(&self, chosen: &str) -> Result<()> {
+        self.verify_named_destination("origin", chosen)
+    }
+
+    fn verify_named_destination(&self, remote: &str, chosen: &str) -> Result<()> {
         for args in [
-            &["remote", "get-url", "--all", "origin"][..],
-            &["remote", "get-url", "--push", "--all", "origin"][..],
+            &["remote", "get-url", "--all", remote][..],
+            &["remote", "get-url", "--push", "--all", remote][..],
         ] {
             let urls = self.read(args)?;
             ensure!(

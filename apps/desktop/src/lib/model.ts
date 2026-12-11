@@ -147,6 +147,9 @@ export interface DeviceNode {
   kind: string;
 }
 export interface VaultSettings {
+  github_backup_remote?: string | null;
+  vps_backup_remote?: string | null;
+  backup_note_ids?: string[];
   ai_connections: AiConnection[];
   app_sources: AppSource[];
   devices: DeviceNode[];
@@ -181,7 +184,14 @@ export interface LinkedRepoSyncResult {
   createdTopics: number;
   pushedCommits: number;
 }
+export type BackupTarget = "github" | "vps";
+export interface BackupStatus {
+  remote_url: string;
+  synced: boolean;
+}
 export interface SyncStatus {
+  github?: BackupStatus | null;
+  vps?: BackupStatus | null;
   is_git_repo: boolean;
   remote_url: string | null;
   branch: string;
