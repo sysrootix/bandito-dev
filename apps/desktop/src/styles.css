@@ -142,9 +142,10 @@ kbd,
   display: none !important;
 }
 .shell {
+  --rail-width: 62px;
   height: 100dvh;
   display: grid;
-  grid-template-columns: 64px 286px minmax(0, 1fr);
+  grid-template-columns: var(--rail-width) 286px minmax(0, 1fr);
   overflow: hidden;
 }
 .rail,
@@ -192,24 +193,19 @@ kbd,
 }
 .rail-links {
   display: grid;
+  justify-items: center;
   width: 100%;
-  padding: 30px 5px;
-  gap: 10px;
+  padding-block: 20px;
+  gap: 6px;
 }
 .rail-link {
-  min-height: 53px;
-  border-radius: 10px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  gap: 5px;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
   color: var(--muted);
   position: relative;
-}
-.rail-link span {
-  font-size: 9px;
-  font-weight: 550;
 }
 .rail-link.selected {
   background: #2a211b;
@@ -222,15 +218,15 @@ kbd,
   border-radius: 4px;
   background: var(--accent);
   position: absolute;
-  left: -5px;
-  top: 17px;
+  left: -8px;
+  top: 50%;
+  transform: translateY(-50%);
 }
 .rail [data-tooltip] {
   position: relative;
 }
 .rail [data-tooltip]::after {
-  content: attr(data-tooltip);
-  content: attr(data-tooltip) / "";
+  content: none;
   position: absolute;
   z-index: 60;
   left: calc(100% + 10px);
@@ -252,6 +248,8 @@ kbd,
     transform 140ms ease-out;
 }
 .rail [data-tooltip]:focus-visible::after {
+  content: attr(data-tooltip);
+  content: attr(data-tooltip) / "";
   opacity: 1;
   transform: translate(0, -50%);
 }
@@ -263,13 +261,15 @@ kbd,
 }
 @media (hover: hover) {
   .rail [data-tooltip]:hover::after {
+    content: attr(data-tooltip);
+    content: attr(data-tooltip) / "";
     opacity: 1;
     transform: translate(0, -50%);
   }
   .rail :is(.rail-link, .brand-mark):hover {
     background: #252529;
     color: var(--text);
-    transform: scale(1.07);
+    box-shadow: inset 0 0 0 1px #ffffff0c;
   }
   .brand-mark:hover .mascot-mark {
     filter: brightness(1.12);
@@ -1279,7 +1279,7 @@ details[open] summary > svg:last-child {
 }
 @media (max-width: 1100px) {
   .shell {
-    grid-template-columns: 64px 230px minmax(0, 1fr);
+    grid-template-columns: var(--rail-width) 230px minmax(0, 1fr);
   }
   .brand-name {
     padding: 0 15px;
@@ -1316,7 +1316,7 @@ details[open] summary > svg:last-child {
 }
 @media (max-width: 760px) {
   .shell {
-    grid-template-columns: 56px minmax(0, 1fr);
+    grid-template-columns: var(--rail-width) minmax(0, 1fr);
   }
   .brand-name,
   .topbar,
@@ -1329,7 +1329,7 @@ details[open] summary > svg:last-child {
   .sidebar.open {
     display: flex;
     position: fixed;
-    left: 56px;
+    left: var(--rail-width);
     top: 0;
     bottom: 0;
     width: min(286px, calc(100vw - 65px));
@@ -1461,9 +1461,6 @@ details[open] summary > svg:last-child {
   display: grid;
   justify-items: center;
   gap: 7px;
-}
-.rail-end .rail-link {
-  width: 46px;
 }
 .modal:focus {
   outline: none;
@@ -1639,11 +1636,14 @@ details[open] summary > svg:last-child {
   }
 }
 
-/* Keep the guide and both usage rings reachable at the minimum window height. */
+/* Keep the bottom actions reachable in a compact desktop window. */
 @media (max-height: 760px) {
   .rail-links { padding-block: 10px; gap: 3px; }
-  .rail-link { min-height: 44px; }
   .rail-end { padding-bottom: 8px; }
 }
-.rail-link span { max-width: 100%; }
-.rail-link[aria-label="Использование"] span { font-size: 8px; }
+
+@media (max-height: 650px) {
+  .brand-mark { height: 48px; }
+  .rail-links { padding-block: 6px; }
+  .rail-end { gap: 4px; }
+}

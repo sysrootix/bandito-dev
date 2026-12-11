@@ -92,11 +92,43 @@ const soundPacks = [
   ["off", "Выкл"],
 ] as const;
 
+export function SoundPackSelector({ label }: { label: string }) {
+  const name = useId();
+  return (
+    <fieldset className="profile-sound" data-sound-preview>
+      <legend>{label}</legend>
+      <div className="profile-sound-options">
+        {soundPacks.map(([pack, label]) => (
+          <label key={pack}>
+            <input
+              name={name}
+              type="radio"
+              defaultChecked={getSoundPack() === pack}
+              onClick={() => {
+                setSoundPack(pack);
+                playSound();
+              }}
+            />
+            <span>{label}</span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 const presets = [
   { name: "Янтарный енот", src: mascot },
   { name: "Серебряный енот", src: silverMascot },
   { name: "Инициалы", src: null },
 ] as const;
+
+export function accountSyncLabel(session: CloudSessionStatus) {
+  return session.updated_at && Number.isFinite(Date.parse(session.updated_at))
+    ? "Последняя синхронизация · " +
+        new Date(session.updated_at).toLocaleString("ru")
+    : "Готово к синхронизации";
+}
 
 export function AccountButton({
   session,
@@ -118,11 +150,7 @@ export function AccountButton({
   const [message, setMessage] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const locked = useRef(false);
-  const syncLabel =
-    session.updated_at && Number.isFinite(Date.parse(session.updated_at))
-      ? "Последняя синхронизация · " +
-        new Date(session.updated_at).toLocaleString("ru")
-      : "Готово к синхронизации";
+  const syncLabel = accountSyncLabel(session);
   const title = session.display_name || session.email || APP_NAME;
   const initial = Array.from(title)[0]?.toLocaleUpperCase();
   const image = avatarSource(avatarUrl);
@@ -256,25 +284,7 @@ export function AccountButton({
                 {message}
               </p>
             )}
-            <fieldset className="profile-sound" data-sound-preview>
-              <legend>Звук интерфейса</legend>
-              <div className="profile-sound-options">
-                {soundPacks.map(([pack, label]) => (
-                  <label key={pack}>
-                    <input
-                      name="interface-sound"
-                      type="radio"
-                      defaultChecked={getSoundPack() === pack}
-                      onClick={() => {
-                        setSoundPack(pack);
-                        playSound();
-                      }}
-                    />
-                    <span>{label}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
+            <SoundPackSelector label="Звук интерфейса" />
             <AccountDevices devices={session.devices} />
             <div className="profile-actions">
               <button

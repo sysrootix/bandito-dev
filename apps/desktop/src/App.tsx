@@ -11,6 +11,7 @@ import {
   PanelLeft,
   Plus,
   Search as Glass,
+  Settings,
   ShieldCheck,
   Workflow,
   X,
@@ -39,8 +40,9 @@ import { Connections } from "./components/Connections";
 import { Protection } from "./components/Protection";
 import { Search } from "./components/Search";
 import { SelectDropdown } from "./components/SelectDropdown";
-import { UsageDock } from "./components/UsageDock";
+import { UsageDock, useDockSnapshot } from "./components/UsageDock";
 import { UsageView } from "./components/UsageView";
+import { SettingsModal } from "./components/SettingsModal";
 import { TopicView } from "./components/TopicView";
 import { errorMessage, IconButton, Mark } from "./components/shared";
 const sections = [
@@ -150,6 +152,9 @@ function Workspace({
   updateSession: (next: CloudSessionStatus) => void;
   refreshSession: () => Promise<void>;
 }) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [initialUsageAgent, setInitialUsageAgent] = useState<string>();
+  const dock = useDockSnapshot();
   const [createParent, setCreateParent] = useState<string | null>(null);
   const [guide, setGuide] = useState(() => newAccount || showWelcome());
   const [discovery, setDiscovery] = useState<DiscoveryReport | null>(null);
@@ -200,6 +205,13 @@ function Workspace({
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (guide || (document.querySelector("dialog[open]") && !search)) return;
+      if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+        e.preventDefault();
+        setSearch(false);
+        setDrawer(false);
+        setSettingsOpen(true);
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSearch((value) => !value);
@@ -244,7 +256,8 @@ function Workspace({
       .then(reload)
       .catch((e) => report(errorMessage(e)));
   };
-  const go = (section: Section) => {
+  const go = (section: Section, agentId?: string) => {
+    if (section === "usage") setInitialUsageAgent(agentId);
     if (section === "topics" && current) openTopic(current.id);
     else {
       setView(section);
@@ -344,6 +357,17 @@ function Workspace({
     },
     [],
   );
+  function saveAvatar(dataUrl: string | null) {
+    return act(async () => {
+      const { settings } = await backend.snapshot();
+      await backend.saveSettings({ ...settings, avatar_data_url: dataUrl });
+    });
+  }
+  async function syncAvatar() {
+    if (!navigator.onLine) return;
+    await backend.cloudSyncNow();
+    await Promise.all([refreshSession(), reload()]);
+  }
   function openAccount() {
     go("protection");
     requestAnimationFrame(() =>
@@ -374,16 +398,16 @@ function Workspace({
               onClick={() => go(s.id)}
             >
               <s.icon size={21} strokeWidth={1.65} />
-              <span>{s.title}</span>
             </button>
           ))}
         </div>
         <div className="rail-end">
           <UsageDock
+            {...dock}
             connected={providers.flatMap((p) =>
               p.connected && p.id !== "local" ? [p.id] : [],
             )}
-            onOpen={() => go("usage")}
+            onOpen={(id) => go("usage", id)}
           />
           <button
             className="rail-link"
@@ -392,11 +416,20 @@ function Workspace({
             onClick={() => setGuide(true)}
           >
             <Compass size={19} />
-            <span>Гид</span>
           </button>
           <button
             type="button"
-            className="icon-button"
+            className="rail-link"
+            aria-label="Настройки"
+            data-tooltip="Настройки"
+            aria-haspopup="dialog"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <Settings size={20} strokeWidth={1.65} />
+          </button>
+          <button
+            type="button"
+            className="rail-link"
             aria-label="Быстрый поиск"
             data-tooltip="Быстрый поиск"
             onClick={() => setSearch(true)}
@@ -458,16 +491,8 @@ function Workspace({
         <AccountButton
           session={session}
           avatarUrl={snapshot?.settings.avatar_data_url ?? null}
-          onAvatarChange={async (dataUrl) =>
-            snapshot
-              ? save({ ...snapshot.settings, avatar_data_url: dataUrl })
-              : false
-          }
-          cloudSync={async () => {
-            if (!navigator.onLine) return;
-            await backend.cloudSyncNow();
-            await Promise.all([refreshSession(), reload()]);
-          }}
+          onAvatarChange={saveAvatar}
+          cloudSync={syncAvatar}
           openProtection={openAccount}
           logout={async () => updateSession(await backend.cloudLogout())}
         />
@@ -502,7 +527,13 @@ function Workspace({
             />
           )}
         </header>
-        {view === "usage" && <UsageView />}
+        {view === "usage" && (
+          <UsageView
+            initialAgent={initialUsageAgent}
+            onAgentChange={setInitialUsageAgent}
+            dockAgents={dock.agents}
+          />
+        )}
         {!snapshot && view !== "usage" && (
           <div className="page">
             <h2>{loadError || "Открываем память…"}</h2>
@@ -597,6 +628,21 @@ function Workspace({
           </>
         )}
       </div>
+      {settingsOpen && (
+        <SettingsModal
+          session={session}
+          snapshot={snapshot}
+          busy={busy}
+          close={() => setSettingsOpen(false)}
+          saveAvatar={saveAvatar}
+          syncAvatar={syncAvatar}
+          applyBrain={() => act(backend.applyBrainStructure)}
+          openProtection={() => {
+            setSettingsOpen(false);
+            go("protection");
+          }}
+        />
+      )}
       {calendarPicker && (
         <CalendarPicker
           close={() => setCalendarPicker(false)}

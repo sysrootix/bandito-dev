@@ -13,6 +13,10 @@
   border-radius: 20px;
 }
 
+.usage-dock-item {
+  position: relative;
+}
+
 .usage-dock-ring {
   position: relative;
   width: 34px;
@@ -58,6 +62,7 @@
   --ud-color: var(--faint);
 }
 
+.usage-dock-ring[aria-expanded="true"],
 .usage-dock-ring:hover,
 .usage-dock-ring:focus-visible {
   background: var(--hover);
@@ -66,7 +71,7 @@
 .usage-dock-panel {
   position: absolute;
   bottom: 0;
-  left: calc(100% + 9px);
+  left: calc(100% + 15px);
   width: min(262px, calc(100vw - 78px));
   padding: 15px 16px 0;
   border: 1px solid #39393e;
@@ -85,7 +90,7 @@
   top: 0;
   bottom: 0;
   right: 100%;
-  width: 11px;
+  width: 17px;
 }
 
 .usage-dock-panel h2 {
