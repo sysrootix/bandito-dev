@@ -148,7 +148,7 @@ let typingStyle: TypingStyle =
   storedStyle && Object.prototype.hasOwnProperty.call(typingLabels, storedStyle)
     ? (storedStyle as TypingStyle)
     : "soft";
-let typingEnabled = stored("bandito.typingEnabled") === "true";
+let typingEnabled = stored("bandito.typingEnabled") !== "false";
 const listeners = new Set<() => void>();
 
 export const getTypingEnabled = () => typingEnabled;
