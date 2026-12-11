@@ -1321,3 +1321,151 @@ details[open] summary > svg:last-child {
   display: block;
   margin-top: 8px;
 }
+
+.rail-end {
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+}
+.rail-end .rail-link {
+  width: 46px;
+}
+.guide-scene {
+  height: 136px;
+  border-radius: 12px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  overflow: hidden;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(12px, 6vw, 42px);
+}
+.guide-scene img {
+  height: 100%;
+  width: 100%;
+  object-fit: cover;
+  object-position: center 53%;
+}
+.guide-scene:not(.scene-0)::before {
+  content: "";
+  position: absolute;
+  top: calc(50% - 11px);
+  width: 55%;
+  border-top: 1px dashed #4b453e;
+}
+.guide-node {
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+}
+.guide-node span {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.guide-node:nth-child(2) span {
+  width: 54px;
+  height: 54px;
+  color: #f1a563;
+  background: #30251e;
+}
+.guide-node small {
+  font-size: 10px;
+}
+.guide-step {
+  min-height: 297px;
+}
+.guide-step h3 {
+  font-size: 22px;
+  letter-spacing: -0.035em;
+  line-height: 1.16;
+  margin: 19px 0 8px;
+}
+.guide-step p {
+  color: var(--muted);
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+.guide-shortcut,
+.guide-next,
+.guide-skip,
+.guide-nav,
+.guide-dots {
+  display: flex;
+  align-items: center;
+}
+.guide-shortcut {
+  gap: 7px;
+  font-size: 13px;
+  color: #f1a563;
+}
+.guide-nav {
+  gap: 8px;
+  padding: 10px 0 16px;
+}
+.guide-dots {
+  margin-right: auto;
+}
+.guide-dots button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 28px;
+}
+.guide-dots button::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.guide-dots button[aria-current]::after {
+  width: 16px;
+  border-radius: 9px;
+  background: var(--accent);
+}
+.guide-next {
+  gap: 8px;
+  padding: 8px 13px;
+  border-radius: 99px;
+  color: var(--canvas);
+  background: var(--text);
+  font-size: 13px;
+}
+.guide-skip {
+  border-top: 1px solid var(--line);
+  padding-top: 13px;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.guide-skip input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .guide-step {
+    animation: guide-in 0.35s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  @keyframes guide-in {
+    from {
+      opacity: 0.2;
+      transform: translateX(8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+}

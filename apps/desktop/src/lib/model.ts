@@ -86,3 +86,59 @@ export interface SecretMeta {
   note: string;
   updated_at: string;
 }
+
+export interface DiscoveredTool {
+  id: string;
+  name: string;
+  kind: "ai" | "app";
+  installed: boolean;
+  connected: boolean;
+  detected_path: string | null;
+  detail: string;
+  can_auto_connect: boolean;
+}
+export interface GithubDiscovery {
+  gh_installed: boolean;
+  authenticated: boolean;
+  username: string | null;
+  repos: string[];
+}
+export interface SshHostEntry {
+  alias: string;
+  hostname: string | null;
+  user: string | null;
+  port: number | null;
+}
+export interface DiscoveryReport {
+  ai_tools: DiscoveredTool[];
+  apps: DiscoveredTool[];
+  github: GithubDiscovery;
+  ssh_hosts: SshHostEntry[];
+}
+export interface GranolaImportReport {
+  scanned_files: number;
+  imported_notes: number;
+  imported_tasks: number;
+  source_dir: string;
+}
+export interface CloudDevice {
+  device_name: string;
+  platform: string;
+  created_at: string;
+  last_seen_at: string;
+  is_current: boolean;
+}
+export interface CloudSessionStatus {
+  signed_in: boolean;
+  server_url: string;
+  email: string | null;
+  display_name: string | null;
+  devices: CloudDevice[];
+  sync_version: number;
+  updated_at: string | null;
+}
+export interface CloudSyncResult {
+  action: "pushed" | "pulled" | "up_to_date";
+  version: number;
+  updated_at: string | null;
+}

@@ -1,0 +1,149 @@
+.discovery-heading {
+  flex-wrap: wrap;
+}
+.discovery-heading h2 {
+  margin: 0;
+}
+.found-tools {
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 14px;
+}
+.found-tool {
+  padding: 3px 0;
+}
+.found-tool + .found-tool {
+  border-top: 1px solid var(--line);
+}
+.found-tool .setting-row {
+  flex-wrap: wrap;
+}
+.found-tool .row-copy {
+  min-width: 8em;
+}
+.found-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.found-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 10px;
+}
+.found-badge::before {
+  content: "";
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.found-badge.tool-connected {
+  background: #20342b;
+}
+.found-tool .tool-connected,
+.import-result {
+  color: var(--green);
+}
+.found-glyph.glyph-claude-code {
+  color: #daa185;
+  background: #372c28;
+}
+.found-glyph.glyph-codex,
+.found-glyph.glyph-granola {
+  color: #a5c8b3;
+  background: #28352e;
+}
+.found-glyph.glyph-cursor,
+.found-glyph.glyph-ollama {
+  color: #b9bdc9;
+  background: #2c2e34;
+}
+.found-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: #f4f4f6;
+  color: #202023;
+  font-weight: 550;
+  font-size: 12px;
+}
+.found-action:not(:disabled):hover {
+  background: #dedee2;
+}
+.found-action.secondary-action {
+  color: var(--muted);
+  background: var(--surface);
+  border-color: var(--line);
+}
+.found-action.secondary-action:not(:disabled):hover {
+  background: var(--hover);
+}
+.tool-scopes,
+.tool-folder,
+.tool-detail-btn,
+.import-result {
+  margin: 0 0 12px 44px;
+}
+.tool-scopes p,
+.tool-scopes small,
+.tool-folder label,
+.tool-detail-btn {
+  color: var(--muted);
+  font-size: 12px;
+}
+.tool-scopes p {
+  margin: 0 0 6px;
+}
+.tool-scopes small {
+  display: block;
+  margin-top: 6px;
+}
+.tool-scopes .permission-chips {
+  margin: 0;
+}
+.tool-buttons,
+.import-result {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.tool-buttons {
+  margin-top: 8px;
+}
+.tool-folder input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+}
+.tool-detail-btn:hover {
+  color: var(--text);
+}
+.import-result,
+.discovery-empty {
+  font-size: 12px;
+}
+.discovery-empty {
+  padding: 4px 0;
+  color: var(--muted);
+}
+@media (max-width: 600px) {
+  .tool-scopes,
+  .tool-folder,
+  .tool-detail-btn,
+  .import-result {
+    margin-left: 0;
+  }
+}

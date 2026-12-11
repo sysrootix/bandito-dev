@@ -1,0 +1,239 @@
+.protection-page {
+  container-type: inline-size;
+}
+.protection-page .account-card {
+  border-color: #514133;
+  padding: clamp(17px, 3%, 26px);
+}
+.protection-page .protection-block {
+  margin-top: 14px;
+}
+.account-heading,
+.account-person,
+.protection-actions,
+.host-choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.account-heading p,
+.protection-caption {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.account-emblem,
+.protection-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  color: #efac74;
+  background: #362b23;
+}
+.protection-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+}
+.account-person {
+  margin: 18px 0 10px;
+  overflow-wrap: anywhere;
+}
+.account-heading h2,
+.account-heading p,
+.protection-block h2 span {
+  font-weight: 500;
+}
+.protection-block h2 span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.protection-page fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.account-inputs,
+.host-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.protection-page .protection-form > .muted,
+.protection-page .protection-block > .muted {
+  font-size: 13px;
+  margin: 10px 0 12px;
+}
+.protection-form .account-inputs {
+  margin-bottom: 10px;
+}
+.protection-actions {
+  gap: 13px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.protection-tabs {
+  display: inline-flex;
+  justify-self: start;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--canvas);
+}
+.protection-tabs button {
+  padding: 4px 12px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.protection-tabs button[aria-selected="true"] {
+  background: var(--active);
+  color: var(--text);
+}
+.protection-inline {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+.protection-inline > label {
+  flex: 1;
+  min-width: 0;
+}
+.protection-inline select {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--canvas);
+  color: var(--text);
+}
+.protection-inline > button {
+  min-height: 39px;
+  justify-content: center;
+  border-radius: 10px;
+  padding-inline: 12px;
+}
+.protection-disclosure summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+  padding-block: 5px;
+}
+.protection-disclosure[open] > :last-child:not(summary) {
+  display: flex;
+  margin-top: 6px;
+}
+.protection-disclosure[open] > label:last-child {
+  display: block;
+}
+.protection-caption {
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+.protection-page .protection-error {
+  color: #ffa293;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.protection-devices {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0;
+}
+.protection-devices li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.protection-devices svg,
+.protection-devices small,
+.host-choice small {
+  color: var(--muted);
+}
+.host-choice {
+  gap: 9px;
+  padding: 9px 11px;
+  min-width: 0;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+}
+.host-choice > svg {
+  flex: none;
+  color: var(--muted);
+}
+.host-choice > span {
+  flex: 1;
+  min-width: 0;
+}
+.host-choice strong,
+.host-choice small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.host-choice strong {
+  font-size: 13px;
+  font-weight: 520;
+}
+.host-choice:hover {
+  background: var(--hover);
+}
+.host-choice[aria-pressed="true"] {
+  border-color: #a2714a;
+}
+.host-choice[aria-pressed="true"] > svg {
+  color: #efac74;
+}
+@container (max-width: 540px) {
+  .account-inputs,
+  .host-list {
+    grid-template-columns: 1fr;
+  }
+  .protection-inline {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .protection-inline > button {
+    align-self: flex-start;
+  }
+}
+.protection-restore {
+  margin-top: 14px;
+}
+.protection-restore .restore {
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+.protection-disclosure summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.protection-disclosure summary::-webkit-details-marker {
+  display: none;
+}
+@container (max-width: 420px) {
+  .protection-refresh {
+    min-width: 34px;
+    min-height: 34px;
+    justify-content: center;
+  }
+  .protection-refresh span {
+    display: none;
+  }
+  .protection-block h2 span {
+    display: block;
+  }
+}

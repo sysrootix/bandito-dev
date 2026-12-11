@@ -203,7 +203,10 @@ export function Memory({
       } else {
         const allowed = provider
           ? topics.filter(
-              (t) => provider.enabled && provider.allowed_topics.includes(t.id),
+              (t) =>
+                provider.enabled &&
+                provider.allowed_topics.includes(t.id) &&
+                (provider.id === "local" || !t.private_by_default),
             )
           : topics;
         reply = answerFromMemory(question, allowed);
