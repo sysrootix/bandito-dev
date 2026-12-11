@@ -1,9 +1,18 @@
 import { useCallback, useSyncExternalStore } from "react";
+import { extraDictionaries, extraPhrases } from "./i18nExtra";
 
-export type Locale = "ru" | "en";
+export type Locale = "ru" | "en" | "es" | "de" | "fr" | "zh" | "ja";
 
 export const LOCALE_STORAGE_KEY = "bandito.locale";
-export const SUPPORTED_LOCALES: readonly Locale[] = ["ru", "en"];
+export const SUPPORTED_LOCALES: readonly Locale[] = [
+  "ru",
+  "en",
+  "es",
+  "de",
+  "fr",
+  "zh",
+  "ja",
+];
 
 const ru = {
   // Sidebar navigation
@@ -30,6 +39,11 @@ const ru = {
   "settings.language.label": "Язык",
   "settings.language.ru": "Русский",
   "settings.language.en": "English",
+  "settings.language.es": "Español",
+  "settings.language.de": "Deutsch",
+  "settings.language.fr": "Français",
+  "settings.language.zh": "中文",
+  "settings.language.ja": "日本語",
 
   // Common actions
   "common.save": "Сохранить",
@@ -225,6 +239,11 @@ const en: Record<TranslationKey, string> = {
   "settings.language.label": "Language",
   "settings.language.ru": "Русский",
   "settings.language.en": "English",
+  "settings.language.es": "Español",
+  "settings.language.de": "Deutsch",
+  "settings.language.fr": "Français",
+  "settings.language.zh": "中文",
+  "settings.language.ja": "日本語",
 
   // Common actions
   "common.save": "Save",
@@ -393,11 +412,24 @@ const en: Record<TranslationKey, string> = {
 export const dictionaries: Record<Locale, Record<TranslationKey, string>> = {
   ru,
   en,
+  ...extraDictionaries,
 };
 
+const LOCALE_SET = new Set<string>(SUPPORTED_LOCALES);
+
 function isLocale(value: unknown): value is Locale {
-  return value === "ru" || value === "en";
+  return typeof value === "string" && LOCALE_SET.has(value);
 }
+
+const LOCALE_TAGS: Record<Locale, string> = {
+  ru: "ru-RU",
+  en: "en-US",
+  es: "es-ES",
+  de: "de-DE",
+  fr: "fr-FR",
+  zh: "zh-CN",
+  ja: "ja-JP",
+};
 
 export function detectDefaultLocale(): Locale {
   try {
@@ -409,11 +441,14 @@ export function detectDefaultLocale(): Locale {
 
   const lang =
     globalThis.navigator?.language ?? globalThis.navigator?.languages?.[0];
-  if (typeof lang === "string" && /^en\b/i.test(lang.trim())) {
-    return "en";
+  if (typeof lang === "string") {
+    const match = lang.trim().match(/^(ru|en|es|de|fr|zh|ja)\b/i);
+    if (match) {
+      return match[1].toLowerCase() as Locale;
+    }
   }
 
-  return "ru";
+  return "en";
 }
 
 let currentLocale: Locale | null = null;
@@ -481,7 +516,7 @@ export function useLocale(): Locale {
 }
 
 export function formatLocaleTag(locale: Locale): string {
-  return locale === "en" ? "en-US" : "ru-RU";
+  return LOCALE_TAGS[locale] ?? "en-US";
 }
 
 function interpolate(template: string, params?: TranslationParams): string {
@@ -499,12 +534,19 @@ export function t(
   localeOverride?: Locale,
 ): string {
   const active = localeOverride ?? getLocale();
-  const template = dictionaries[active][key] ?? dictionaries.ru[key] ?? key;
+  const template =
+    dictionaries[active][key] ??
+    dictionaries.en[key] ??
+    dictionaries.ru[key] ??
+    key;
   return interpolate(template, params);
 }
 
 export function tr(ru: string, en: string, localeOverride?: Locale): string {
-  return (localeOverride ?? getLocale()) === "en" ? en : ru;
+  const active = localeOverride ?? getLocale();
+  if (active === "ru") return ru;
+  if (active === "en") return en;
+  return extraPhrases[active][en] ?? en;
 }
 
 export function useI18n() {
@@ -515,7 +557,7 @@ export function useI18n() {
     [locale],
   );
   const pick = useCallback(
-    (ru: string, en: string) => (locale === "en" ? en : ru),
+    (ru: string, en: string) => tr(ru, en, locale),
     [locale],
   );
   return {

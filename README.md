@@ -1,70 +1,104 @@
-# Bandito (`bandito.dev`)
+<div align="center">
 
-**One private, local-first memory for every AI tool you use.**
+<p>
+  <strong>English</strong> ·
+  <a href="docs/README.ru.md">Русский</a> ·
+  <a href="docs/README.es.md">Español</a> ·
+  <a href="docs/README.de.md">Deutsch</a> ·
+  <a href="docs/README.fr.md">Français</a> ·
+  <a href="docs/README.zh.md">中文</a> ·
+  <a href="docs/README.ja.md">日本語</a>
+</p>
 
-> Website: [bandito.dev](https://bandito.dev) · Read in Russian: [README.ru.md](README.ru.md) · Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · Build a plugin: [docs/BUILDING_A_PLUGIN.md](docs/BUILDING_A_PLUGIN.md)
+<br />
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-white.svg)](LICENSE)
-[![CI](https://github.com/sysrootix/bandito-dev/actions/workflows/ci.yml/badge.svg)](https://github.com/sysrootix/bandito-dev/actions/workflows/ci.yml)
+<img src="apps/desktop/src-tauri/icons/icon.png" alt="Bandito" width="88" height="88" />
+
+<h1>Bandito</h1>
+
+<p><strong>One local memory for all your AI agents.</strong></p>
+
+<p>
+  Private Markdown knowledge vault, 1-click MCP hub, auto-harvest with quota failover, unified Gmail &amp; Calendar, live AI usage quotas, and a Touch ID encrypted vault — in one fast native Mac app.
+</p>
+
+<p>
+  <a href="https://bandito.dev/download">
+    <img src="https://img.shields.io/badge/Download_for_macOS-Apple_Silicon-111111?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS" />
+  </a>
+</p>
+
+<p>
+  <a href="https://bandito.dev"><img src="https://img.shields.io/badge/Website-bandito.dev-18181b?style=flat-square" alt="bandito.dev" /></a>
+  <a href="https://github.com/sysrootix/bandito-dev/releases/latest"><img src="https://img.shields.io/github/v/release/sysrootix/bandito-dev?include_prereleases&style=flat-square&color=18181b&label=Release" alt="Latest Release" /></a>
+  <a href="https://github.com/sysrootix/bandito-dev/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/sysrootix/bandito-dev/ci.yml?style=flat-square&label=CI" alt="CI" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-18181b?style=flat-square" alt="MIT License" /></a>
+</p>
+
+<sub>macOS Apple Silicon (Public Beta) — open-source Rust core + Tauri v2 desktop app.</sub>
+
+</div>
 
 ---
 
-## Why this exists
+## Why Bandito
 
-Every AI tool you use today starts from zero. Your meeting notes sit in Granola, ideas sit in Telegram or Apple Notes, projects live on GitHub, and every time you switch between **Claude**, **ChatGPT**, **Gemini**, **Cursor**, or a local model — you copy-paste the same context all over again.
+Every AI tool starts from zero. Your meeting notes live in Granola, decisions live in Claude and Codex chats, projects live in GitHub or Obsidian, and context gets copy-pasted over and over across apps.
 
-**Bandito** fixes this with a single, calm desktop app:
+**Bandito** gives every AI agent you use the same private, local-first memory — stored as plain Markdown on your Mac, searchable in milliseconds, and never locked into a single vendor.
 
-- **One place for everything important** — topics, notes, tasks, meeting summaries, files, and quick thoughts stored as plain local Markdown files on your device.
-- **Every AI shares the same memory** — connect Claude, ChatGPT, Gemini, Claude Code, Cursor, Codex, or local Ollama via built-in MCP, with per-topic privacy controls (keep personal life out of work tools).
-- **Your data never dies with your laptop** — works offline at 0 ms locally, silently backs up to your private GitHub repo (full version history) and/or your own server/cloud.
-- **Encrypted passwords** — keep credentials on the device and choose which logins connected agents can retrieve through MCP.
-- **Built for community plugins** — drop a tiny connector into `plugins/` to sync any app (Granola, Apple Notes, Notion, Slack, Telegram, browser bookmarks).
+## What You Get in 30 Seconds
 
----
+- **Local Memory + 2-Way GitHub & Obsidian Sync** — Plain Markdown vault (`~/BanditoVault`) with instant SQLite FTS5 search, topic privacy locks, full Git version history, and optional Bandito Cloud / VPS backup.
+- **1-Click MCP for Every AI Agent** — Connect **Claude**, **Codex**, **Cursor**, **Windsurf**, **Antigravity**, **Gemini**, and local **Ollama** in one click with per-topic access control (locked private folders stay invisible to AI).
+- **Auto-Harvest with Quota Failover** — Automatically extracts projects, decisions, and tasks from your Mac's AI chats and Granola meetings, redacting secrets locally and automatically failing over to the agent with the highest remaining quota.
+- **Live 5-Hour & Weekly Quotas** — Real-time remaining limit tracking and local API-equivalent cost analytics across Claude, Codex, and Gemini.
+- **Unified Multi-Account Gmail + Calendar + Changelog** — Read and reply across multiple Gmail inboxes from the right address, track Apple & Google calendars, and see every added, rescheduled, or removed meeting in a dedicated Changelog.
+- **Touch ID Encrypted Vault** — Store passwords, API keys, and 2FA codes encrypted on-device with Touch ID protection, plus granular per-entry MCP access for trusted agents.
+- **7 Languages Built In** — Instant zero-restart switching across **English**, **Русский**, **Español**, **Deutsch**, **Français**, **中文**, and **日本語**.
 
-## Tech Stack
-
-- **Core, Search, Sync, MCP, Secrets:** Rust (`crates/`) — ~12 MB native footprint, SQLite FTS5 instant search, Git sync, local encrypted vault.
-- **Desktop App (macOS first → Windows, Linux, iOS, Android):** Tauri v2 + React + TypeScript + Tailwind CSS v4 using the unified **Warm Graphite** design system ([docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md)).
-- **Plugins:** Simple open contract in [`plugins/`](plugins/).
-
----
-
-## Repository Layout
+## Architecture
 
 ```text
-crates/
-  bandito-core/      # Local Markdown vault, topics, tasks, SQLite FTS5 search
-  bandito-sync/      # Multi-target Git sync & 1-command restore
-  bandito-secrets/   # Local encrypted secrets & stdout redaction
-  bandito-mcp/       # Model Context Protocol server with per-topic scopes
-  bandito-cli/       # CLI tool (`bandito`)
-  bandito-discover/  # Tool discovery and MCP client setup
-apps/
-  desktop/        # Tauri v2 macOS / cross-platform app (Warm Graphite UI)
-plugins/
-  _template/      # Start your own plugin PR in 15 minutes
-  granola/        # Meeting notes & action items importer
-  folder-drop/    # Local PDF/text drop importer
-docs/             # Architecture, design system, plugin guide
+┌──────────────────────────────────────────────────────────────────────────┐
+│                        Bandito Desktop (Tauri v2)                        │
+│      React 19 · TypeScript · Warm Graphite UI · 7-Language i18n          │
+└───────────────────────────────┬──────────────────────────────────────────┘
+                                │ IPC
+┌───────────────────────────────▼──────────────────────────────────────────┐
+│                         Rust Workspace (`crates/`)                       │
+│  ┌────────────────┐  ┌─────────────────┐  ┌───────────────────────────┐  │
+│  │  bandito-core  │  │  bandito-mcp    │  │  bandito-secrets          │  │
+│  │  Markdown +    │  │  MCP server +   │  │  Encrypted local vault +  │  │
+│  │  SQLite FTS5   │  │  topic scopes   │  │  Touch ID & redaction     │  │
+│  └───────┬────────┘  └────────┬────────┘  └─────────────┬─────────────┘  │
+│  ┌───────▼────────┐  ┌────────▼────────┐  ┌─────────────▼─────────────┐  │
+│  │  bandito-sync  │  │ bandito-discover│  │  bandito-cli (`bandito`)  │  │
+│  │  Git / Cloud   │  │ Agent auto-setup│  │  Headless & scripting     │  │
+│  └────────────────┘  └─────────────────┘  └───────────────────────────┘  │
+└──────────────────────────────────────────────────────────────────────────┘
+         │                      │                          │
+         ▼                      ▼                          ▼
+  ~/BanditoVault     Claude · Codex · Cursor       Gmail · Calendar · GitHub
+  (Plain Markdown)   Windsurf · Gemini · Antigravity  Granola · Apple Notes
 ```
 
----
+More details: [Architecture](docs/ARCHITECTURE.md) · [Design System](docs/DESIGN_SYSTEM.md) · [Building a Plugin](docs/BUILDING_A_PLUGIN.md)
 
-## Quick Start (Development)
+## Build from Source
 
-Requirements: Rust 1.85+, Node 22+, pnpm 9+.
+Requirements: **Rust 1.85+**, **Node 22+**, **pnpm 9+**.
 
 ```bash
 git clone https://github.com/sysrootix/bandito-dev.git
 cd bandito-dev
 pnpm install
 cargo test --workspace
+pnpm --dir apps/desktop run test
 pnpm --filter @bandito/desktop dev
 ```
 
-The desktop app and CLI use `~/BanditoVault` by default. Set `BANDITO_VAULT` to use another folder, or pass `--vault PATH` for a single CLI command. Existing vaults migrate on first open.
+Bandito uses `~/BanditoVault` by default. Set `BANDITO_VAULT` to point to another folder, or pass `--vault PATH` to the CLI.
 
 To run the full verification suite:
 
@@ -72,16 +106,9 @@ To run the full verification suite:
 ./scripts/verify.sh
 ```
 
----
+## Contributing, Security & Privacy
 
-## Contributing
-
-We love pull requests — especially new **source plugins** in `plugins/`! See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/BUILDING_A_PLUGIN.md](docs/BUILDING_A_PLUGIN.md).
-
-## Security
-
-Found a security issue? Please read [SECURITY.md](SECURITY.md) before opening a public issue.
-
-## License
-
-[MIT](LICENSE)
+- **Contributing:** PRs are welcome — especially new source plugins in `plugins/`. See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/BUILDING_A_PLUGIN.md](docs/BUILDING_A_PLUGIN.md).
+- **Security:** Found a vulnerability? Please review [SECURITY.md](SECURITY.md) before opening a public issue.
+- **Privacy Policy:** [bandito.dev/policy](https://bandito.dev/policy)
+- **License:** [MIT](LICENSE)

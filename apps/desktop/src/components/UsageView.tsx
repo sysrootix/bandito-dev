@@ -114,6 +114,11 @@ const formattersByLocale: Record<
 > = {
   ru: createFormatters("ru"),
   en: createFormatters("en"),
+  es: createFormatters("es"),
+  de: createFormatters("de"),
+  fr: createFormatters("fr"),
+  zh: createFormatters("zh"),
+  ja: createFormatters("ja"),
 };
 
 function dayDate(value: string) {

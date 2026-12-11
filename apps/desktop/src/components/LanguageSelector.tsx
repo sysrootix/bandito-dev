@@ -20,6 +20,31 @@ export function LanguageSelector({
       label: t("settings.language.en"),
       icon: <Globe size={14} aria-hidden="true" />,
     },
+    {
+      value: "es",
+      label: t("settings.language.es"),
+      icon: <Globe size={14} aria-hidden="true" />,
+    },
+    {
+      value: "de",
+      label: t("settings.language.de"),
+      icon: <Globe size={14} aria-hidden="true" />,
+    },
+    {
+      value: "fr",
+      label: t("settings.language.fr"),
+      icon: <Globe size={14} aria-hidden="true" />,
+    },
+    {
+      value: "zh",
+      label: t("settings.language.zh"),
+      icon: <Globe size={14} aria-hidden="true" />,
+    },
+    {
+      value: "ja",
+      label: t("settings.language.ja"),
+      icon: <Globe size={14} aria-hidden="true" />,
+    },
   ];
 
   const control = (
