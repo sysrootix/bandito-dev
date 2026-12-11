@@ -21,6 +21,7 @@ import {
 import { backend, isDesktop } from "../lib/backend";
 import { APP_NAME } from "../config/brand";
 import { useI18n } from "../lib/i18n";
+import { markJourneyFirstQuestion } from "../lib/onboardingJourney";
 import {
   scopedTopicIds,
   type ChatProvider,
@@ -79,6 +80,8 @@ interface MemoryProps {
   showCalendar: () => void;
   newRequest: number;
   calendarRevision: number;
+  journeyCard?: React.ReactNode;
+  openHarvestRequest?: number;
 }
 
 export function Memory({
@@ -109,6 +112,8 @@ export function Memory({
   showCalendar,
   newRequest,
   calendarRevision,
+  journeyCard,
+  openHarvestRequest,
 }: MemoryProps) {
   const { locale, t } = useI18n();
   const entries = useMemo(
@@ -121,6 +126,9 @@ export function Memory({
   const [threads, setThreads] = useState<Record<string, Conversation[]>>({});
   const [currentIds, setCurrentIds] = useState<Record<string, string>>({});
   const [harvestOpen, setHarvestOpen] = useState(false);
+  useEffect(() => {
+    if (openHarvestRequest) setHarvestOpen(true);
+  }, [openHarvestRequest]);
   const scopeKey = JSON.stringify([provider.id, provider.allowedTopics]);
   const currentId =
     conversation?.scope === scopeKey
@@ -343,6 +351,7 @@ export function Memory({
         };
         if (tab === "overview") report(answer);
       } else {
+        markJourneyFirstQuestion();
         const request = askMemory(question, askScope || undefined);
         // A synchronous failure leaves the draft intact. Once accepted, the
         // question belongs to the conversation, including any later error.
@@ -787,6 +796,7 @@ export function Memory({
             busy={locked}
             mutate={mutate}
             composer={composer}
+            journeyCard={journeyCard}
           />
         )}
         {tab === "notes" && (

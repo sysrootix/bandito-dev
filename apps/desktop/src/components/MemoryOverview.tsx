@@ -132,6 +132,7 @@ export function MemoryOverview({
   busy,
   mutate,
   composer,
+  journeyCard,
 }: {
   topics: Topic[];
   entries: MemoryEntry[];
@@ -154,6 +155,7 @@ export function MemoryOverview({
   busy: boolean;
   mutate: MemoryMutation;
   composer: ReactNode;
+  journeyCard?: ReactNode;
 }) {
   const { locale, t } = useI18n();
   const fullDate = dateFormatters[locale];
@@ -226,6 +228,7 @@ export function MemoryOverview({
   }, [active, today, revision, retry]);
   return (
     <>
+      {journeyCard}
       <header className="mh-hero">
         <img src={relief} alt="" />
         <div className="mh-hero-copy">

@@ -10,6 +10,8 @@ import {
 } from "lucide-react";
 import { APP_NAME } from "../config/brand";
 import { useI18n } from "../lib/i18n";
+import type { JourneySummary } from "../lib/onboardingJourney";
+import { SetupJourneyCard, type JourneyActions } from "./SetupJourneyCard";
 import { BrandIcon } from "./BrandIcons";
 import relief from "../assets/memory-relief.png";
 import "./guide.css";
@@ -302,10 +304,14 @@ export function Guide({
   ready,
   close,
   navigate,
+  journeySummary,
+  journeyActions,
 }: {
   ready: boolean;
   close: () => void;
   navigate: (view: Section, showTopics?: boolean) => void;
+  journeySummary?: JourneySummary;
+  journeyActions?: JourneyActions;
 }) {
   const { tr } = useI18n();
   const steps: Step[] = [
@@ -562,23 +568,32 @@ export function Guide({
               {step.title}
             </h2>
             <p id="tour-description">{step.text}</p>
-            {welcome && (
-              <div className="tour-checklist" aria-label={checklistHeading}>
-                <span className="tour-checklist-label">{checklistHeading}</span>
-                <ol>
-                  {quickStartChecklist.map((item) => (
-                    <li key={item.step}>
-                      <span className="tour-check-num" aria-hidden="true">
-                        {item.step}
-                      </span>
-                      <div className="tour-check-copy">
-                        <strong>{item.title}</strong>
-                        <small>{item.detail}</small>
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-              </div>
+            {welcome && journeySummary && journeyActions ? (
+              <SetupJourneyCard
+                summary={journeySummary}
+                actions={journeyActions}
+                allowDismiss={false}
+                onAfterAction={close}
+              />
+            ) : (
+              welcome && (
+                <div className="tour-checklist" aria-label={checklistHeading}>
+                  <span className="tour-checklist-label">{checklistHeading}</span>
+                  <ol>
+                    {quickStartChecklist.map((item) => (
+                      <li key={item.step}>
+                        <span className="tour-check-num" aria-hidden="true">
+                          {item.step}
+                        </span>
+                        <div className="tour-check-copy">
+                          <strong>{item.title}</strong>
+                          <small>{item.detail}</small>
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )
             )}
           </div>
           <div className="tour-actions">

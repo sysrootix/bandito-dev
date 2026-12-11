@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { backend } from "../lib/backend";
 import { useI18n, type Locale } from "../lib/i18n";
+import { markJourneyHarvested } from "../lib/onboardingJourney";
 import type {
   ApprovedHarvestItem,
   HarvestCandidate,
@@ -47,6 +48,7 @@ type HarvestProps = {
   reload: () => Promise<void>;
   report: (message: string) => void;
   close: () => void;
+  onOpenChat?: () => void;
 };
 
 function suggestedTopic(
@@ -331,6 +333,9 @@ export function MemoryHarvester({
         message +=
           tr(". Не удалось обновить список: ", ". Failed to refresh list: ") +
           errorMessage(cause);
+      }
+      if (saved.addedNotes > 0) {
+        markJourneyHarvested(saved.addedNotes);
       }
       close();
       report(message);

@@ -33,6 +33,8 @@ import { listenForInterfaceSounds, listenForTypingSounds, playSound } from "./li
 import { AccountButton, AuthScreen } from "./components/AuthScreen";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { Guide, showWelcome } from "./components/Guide";
+import { SetupJourneyCard } from "./components/SetupJourneyCard";
+import { computeJourney, useJourneyFlags } from "./lib/onboardingJourney";
 import { brainFolders } from "./lib/model";
 import type {
   AiConnection,
@@ -253,6 +255,8 @@ function Workspace({
   const [calendarPicker, setCalendarPicker] = useState(false);
   const [calendarRevision, setCalendarRevision] = useState(0);
   const [prep, setPrep] = useState<{ question: string } | null>(null);
+  const [harvestRequest, setHarvestRequest] = useState(0);
+  const journeyFlags = useJourneyFlags();
   const saving = useRef(false),
     generation = useRef(0),
     toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -967,6 +971,35 @@ function Workspace({
                 reload={reload}
                 report={report}
                 showSearch={() => setSearch(true)}
+                openHarvestRequest={harvestRequest}
+                journeyCard={
+                  !journeyFlags.dismissed ? (
+                    <SetupJourneyCard
+                      compact
+                      summary={computeJourney({
+                        discovery,
+                        topics,
+                        settings: snapshot?.settings ?? null,
+                        session,
+                        flags: journeyFlags,
+                      })}
+                      actions={{
+                        onConnectAi: () => go("links"),
+                        onHarvestMemory: () => {
+                          go("memory");
+                          setHarvestRequest((v) => v + 1);
+                        },
+                        onAskFirstQuestion: (question) => {
+                          if (question) setPrep({ question });
+                          changeTab("chat");
+                          go("memory");
+                        },
+                        onConnectWorkspace: () => go("mail"),
+                        onEnableBackup: () => openSettings("storage"),
+                      }}
+                    />
+                  ) : undefined
+                }
               />
             </div>
             {view === "tasks" && (
@@ -1104,6 +1137,27 @@ function Workspace({
           ready={!!snapshot}
           close={() => setGuide(false)}
           navigate={navigateTour}
+          journeySummary={computeJourney({
+            discovery,
+            topics,
+            settings: snapshot?.settings ?? null,
+            session,
+            flags: journeyFlags,
+          })}
+          journeyActions={{
+            onConnectAi: () => go("links"),
+            onHarvestMemory: () => {
+              go("memory");
+              setHarvestRequest((v) => v + 1);
+            },
+            onAskFirstQuestion: (question) => {
+              if (question) setPrep({ question });
+              changeTab("chat");
+              go("memory");
+            },
+            onConnectWorkspace: () => go("mail"),
+            onEnableBackup: () => openSettings("storage"),
+          }}
         />
       )}
       {search && (
