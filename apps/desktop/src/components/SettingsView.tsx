@@ -4,13 +4,21 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUpRight,
   HardDrive,
+  MessageSquarePlus,
   PanelLeft,
+  RefreshCw,
   SlidersHorizontal,
   Sparkles,
   UserRound,
 } from "lucide-react";
 import { APP_NAME, APP_VERSION } from "../config/brand";
+import { backend } from "../lib/backend";
 import { sections, type SettingsTab } from "../lib/navigation";
+import {
+  buildFeedbackIssueUrl,
+  openChangelogModal,
+  useUpdater,
+} from "../lib/updater";
 import {
   getTypingEnabled,
   getTypingStyle,
@@ -122,6 +130,24 @@ export function SettingsView({
 }) {
   const panel = useRef<HTMLElement>(null);
   const active = tabs.find((item) => item.id === tab)!;
+  const updater = useUpdater(APP_VERSION);
+  const [manualCheckDone, setManualCheckDone] = useState(false);
+
+  async function handleCheckUpdates() {
+    setManualCheckDone(false);
+    const found = await updater.checkNow();
+    setManualCheckDone(true);
+    if (found) openChangelogModal();
+  }
+
+  async function handleOpenFeedback() {
+    const url = buildFeedbackIssueUrl(APP_VERSION);
+    try {
+      await backend.openExternalUrl(url);
+    } catch {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  }
   useEffect(() => {
     try {
       localStorage.setItem("bandito.settings.tab", tab);
@@ -146,17 +172,58 @@ export function SettingsView({
               <span>{title}</span>
             </button>
           ))}
-          <div
-            className="settings-version"
-            style={{
-              marginTop: "auto",
-              padding: "12px 10px 4px",
-              fontSize: 11,
-              color: "var(--faint)",
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            {APP_NAME} · v{APP_VERSION}
+          <div className="settings-nav-footer">
+            <div className="settings-version-row">
+              <span className="settings-version">
+                {APP_NAME} · v{APP_VERSION}
+              </span>
+              {updater.release ? (
+                <button
+                  type="button"
+                  className="settings-update-pill"
+                  onClick={openChangelogModal}
+                >
+                  v{updater.release.version}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="settings-footer-action"
+                  disabled={updater.status === "checking"}
+                  onClick={() => void handleCheckUpdates()}
+                >
+                  <RefreshCw
+                    size={12}
+                    className={
+                      updater.status === "checking" ? "settings-spin" : ""
+                    }
+                  />
+                  <span>
+                    {updater.status === "checking"
+                      ? "Проверяем…"
+                      : "Проверить обновления"}
+                  </span>
+                </button>
+              )}
+            </div>
+            {manualCheckDone && updater.status === "up-to-date" && (
+              <p className="settings-update-note ok" role="status">
+                Установлена последняя версия
+              </p>
+            )}
+            {manualCheckDone && updater.status === "error" && (
+              <p className="settings-update-note error" role="status">
+                {updater.error || "Не удалось проверить обновления"}
+              </p>
+            )}
+            <button
+              type="button"
+              className="settings-footer-action settings-feedback-btn"
+              onClick={() => void handleOpenFeedback()}
+            >
+              <MessageSquarePlus size={13} />
+              <span>Сообщить о проблеме / Идея</span>
+            </button>
           </div>
         </nav>
         <section

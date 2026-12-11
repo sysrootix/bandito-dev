@@ -22,6 +22,8 @@ import type {
 } from "../lib/model";
 import { RaccoonProgress } from "./RaccoonProgress";
 import { SelectDropdown } from "./SelectDropdown";
+import { MemoryHarvester } from "./MemoryHarvester";
+import { SmartHint } from "./SmartHint";
 import {
   githubSyncSchedules,
   setGithubSyncSchedule,
@@ -126,6 +128,7 @@ function ProviderCard({
   refreshDiscovery,
   report,
   onAssistantChange,
+  onConnected,
 }: Pick<SettingsProps, "settings" | "save"> & {
   provider: Provider;
   tool?: DiscoveredTool & { memory_instruction_enabled?: boolean };
@@ -135,6 +138,7 @@ function ProviderCard({
   refreshDiscovery: () => Promise<void>;
   report: (message: string) => void;
   onAssistantChange: (provider: Assistant, connected: boolean) => void;
+  onConnected: (name: string) => void;
 }) {
   const [info, setInfo] = useState(false);
   const prefs = settings.ai_connections.find(
@@ -181,6 +185,7 @@ function ProviderCard({
         throw error;
       }
       if (provider.assistant) onAssistantChange(provider.assistant, enable);
+      if (enable) onConnected(provider.name);
       report(enable ? "Доступ настроен." : "Помощник отключён.");
       await refreshDiscovery();
     });
@@ -338,6 +343,10 @@ export function Connections({
   const [notesResult, setNotesResult] = useState("");
   const [calendars, setCalendars] = useState<number | null>(null);
   const [googleAccounts, setGoogleAccounts] = useState<GoogleAccount[]>([]);
+  const [justConnectedAgent, setJustConnectedAgent] = useState<string | null>(
+    null,
+  );
+  const [harvestOpen, setHarvestOpen] = useState(false);
   const granola = discovery?.apps.find((app) => app.id === "granola");
   const notes = discovery?.apps.find((app) => app.id === "apple-notes");
   const disabled = busy || !!pending;
@@ -483,6 +492,16 @@ export function Connections({
             />
           </button>
         </div>
+        {justConnectedAgent && (
+          <SmartHint
+            id="post-connect-harvest"
+            title={`Вы подключили ${justConnectedAgent}!`}
+            description="Теперь давайте соберём вашу память из чатов и приложений на этом Mac."
+            ctaLabel="Собрать память с Mac"
+            onCta={() => setHarvestOpen(true)}
+            onDismiss={() => setJustConnectedAgent(null)}
+          />
+        )}
         <div className="links-grid">
           {providers.map((provider) => (
             <ProviderCard
@@ -497,6 +516,7 @@ export function Connections({
               pending={pending === provider.id}
               refreshDiscovery={refreshDiscovery}
               onAssistantChange={onAssistantChange}
+              onConnected={(name) => setJustConnectedAgent(name)}
             />
           ))}
         </div>
@@ -818,6 +838,14 @@ export function Connections({
           </SourceCard>
         </div>
       </section>
+      {harvestOpen && (
+        <MemoryHarvester
+          topics={topics}
+          reload={reload}
+          report={report}
+          close={() => setHarvestOpen(false)}
+        />
+      )}
     </div>
   );
 }

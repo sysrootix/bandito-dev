@@ -30,6 +30,7 @@ import { APP_NAME } from "./config/brand";
 import { backend, isDesktop } from "./lib/backend";
 import { listenForInterfaceSounds, listenForTypingSounds, playSound } from "./lib/sound";
 import { AccountButton, AuthScreen } from "./components/AuthScreen";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { Guide, showWelcome } from "./components/Guide";
 import { brainFolders } from "./lib/model";
 import type {
@@ -770,6 +771,7 @@ function Workspace({
             />
           )}
         </div>
+        <UpdateBanner />
         <AccountButton
           session={session}
           avatarUrl={snapshot?.settings.avatar_data_url ?? null}

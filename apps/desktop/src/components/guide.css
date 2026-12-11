@@ -210,6 +210,75 @@
   line-height: 1.53;
 }
 
+.tour-checklist {
+  margin-top: 16px;
+  padding: 13px 15px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.tour-checklist-label {
+  display: block;
+  margin-bottom: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #edaa64;
+}
+
+.tour-checklist ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tour-checklist li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.tour-check-num {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  margin-top: 1px;
+  border-radius: 999px;
+  background: rgba(235, 135, 40, 0.16);
+  border: 1px solid rgba(235, 135, 40, 0.34);
+  color: #ffcea3;
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.tour-check-copy {
+  min-width: 0;
+}
+
+.tour-check-copy strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--text);
+  line-height: 1.3;
+}
+
+.tour-check-copy small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
 .tour-next,
 .tour-back {
   gap: 7px;

@@ -1,5 +1,13 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { ArrowLeft, ArrowRight, Check } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Calendar,
+  Check,
+  KeyRound,
+  Mail,
+  Sparkles,
+} from "lucide-react";
 import { APP_NAME } from "../config/brand";
 import { BrandIcon } from "./BrandIcons";
 import relief from "../assets/memory-relief.png";
@@ -20,32 +28,58 @@ type Step = { title: string; text: string; view: Section; target?: string };
 const steps: Step[] = [
   {
     title: `Добро пожаловать в ${APP_NAME}!`,
-    text: "За 30 секунд покажем, куда нажать, чтобы подключить ваши нейросети, заметки и синхронизацию.",
+    text: "Ваша единая память для AI-агентов, заметок, почты, календаря и паролей. Вот с чего лучше начать:",
     view: "memory",
   },
   {
-    title: "Подключите ваши нейросети и приложения",
-    text: `Выберите помощника и укажите темы, к которым хотите открыть доступ. Здесь же можно загрузить созвоны, подключить календарь и импортировать заметки.`,
+    title: "Подключите AI-агентов (MCP) и источники",
+    text: "Подключите Claude, Codex, Gemini или Cursor к общей памяти по MCP. Здесь же можно связать Gmail, Календарь, GitHub, Granola и Заметки Apple.",
     view: "links",
     target: "discovered-tools",
   },
   {
-    title: "Создавайте свои темы",
-    text: "Разделяйте работу, проекты и личное. Внутри каждой темы хранятся ваши заметки и задачи с галочками.",
+    title: "Организуйте память по темам",
+    text: "Разделяйте проекты, работу и личное. Приватные темы с замочком скрыты от AI-агентов автоматически, а пароли защищены Touch ID.",
     view: "links",
     target: "add-topic",
   },
   {
-    title: "Пишите мысли или задавайте вопросы",
-    text: `Просто напишите сюда идею, прикрепите файл или продиктуйте голосом — ${APP_NAME} сохранит всё в память и ответит по вашим записям.`,
+    title: "Спрашивайте память и включайте автосбор",
+    text: `Задавайте вопросы по заметкам, письмам и встречам, диктуйте голосом или запустите сбор памяти с Mac — ${APP_NAME} сам разложит важное по темам.`,
     view: "memory",
     target: "memory-composer",
   },
   {
-    title: "Сохраните копию памяти",
-    text: "Нажмите «Синхронизировать сейчас», чтобы сохранить копию. Здесь же можно подключить личный GitHub или свой сервер.",
+    title: "Настройте облако и личные копии",
+    text: "Сохраняйте зашифрованную копию в Bandito Cloud и при желании дублируйте заметки в свой приватный GitHub или на собственный VPS.",
     view: "protection",
     target: "cloud-sync-card",
+  },
+];
+
+const quickStartChecklist: {
+  step: number;
+  title: string;
+  detail: string;
+  section: Section;
+}[] = [
+  {
+    step: 1,
+    title: "Подключите AI-агента через MCP",
+    detail: "Claude, Codex или Gemini получат доступ к вашим открытым темам.",
+    section: "links",
+  },
+  {
+    step: 2,
+    title: "Соберите память, почту и календарь",
+    detail: "Импортируйте чаты, заметки, Gmail и расписание встреч с этого Mac.",
+    section: "memory",
+  },
+  {
+    step: 3,
+    title: "Проверьте копии и автосбор",
+    detail: "Включите синхронизацию в облаке, GitHub/VPS и фоновый автосбор.",
+    section: "protection",
   },
 ];
 
@@ -56,11 +90,17 @@ const heroPills = [
       <BrandIcon id="codex" size={13} />
       <BrandIcon id="gemini" size={13} />
     </>,
-    "Claude, Codex и Gemini",
+    "AI-агенты + MCP",
   ],
-  [<BrandIcon id="granola" size={14} />, "Granola"],
-  ["☁", "Mac · iPhone · Windows"],
-  ["🔒", "Личное скрыто"],
+  [
+    <>
+      <Mail size={13} />
+      <Calendar size={13} />
+    </>,
+    "Почта и Календарь",
+  ],
+  [<KeyRound size={13} />, "Пароли + Touch ID"],
+  [<Sparkles size={13} />, "Автосбор памяти"],
 ] as const;
 
 const clamp = (value: number, low: number, high: number) =>
@@ -476,6 +516,24 @@ export function Guide({
               {step.title}
             </h2>
             <p id="tour-description">{step.text}</p>
+            {welcome && (
+              <div className="tour-checklist" aria-label="С чего начать">
+                <span className="tour-checklist-label">С чего начать</span>
+                <ol>
+                  {quickStartChecklist.map((item) => (
+                    <li key={item.step}>
+                      <span className="tour-check-num" aria-hidden="true">
+                        {item.step}
+                      </span>
+                      <div className="tour-check-copy">
+                        <strong>{item.title}</strong>
+                        <small>{item.detail}</small>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
           </div>
           <div className="tour-actions">
             {!welcome && (
