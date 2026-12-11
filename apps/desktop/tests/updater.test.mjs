@@ -75,7 +75,7 @@ test("pickDownloadAsset prefers arm64/universal dmg over other assets", () => {
   assert.equal(ignoredHttp, null);
 });
 
-test("parseRelease returns normalized release only for newer stable releases", () => {
+test("parseRelease accepts newer stable and prerelease releases while ignoring drafts", () => {
   const payload = {
     tag_name: "v1.1.0",
     name: "Bandito v1.1.0",
@@ -105,7 +105,18 @@ test("parseRelease returns normalized release only for newer stable releases", (
 
   assert.equal(parseRelease(payload, "1.1.0"), null);
   assert.equal(parseRelease({ ...payload, draft: true }, "1.0.5"), null);
-  assert.equal(parseRelease({ ...payload, prerelease: true }, "1.0.5"), null);
+
+  const prerelease = parseRelease({ ...payload, prerelease: true }, "1.0.5");
+  assert.equal(prerelease?.version, "1.1.0");
+
+  const fromArray = parseRelease(
+    [
+      { ...payload, tag_name: "v1.3.0", draft: true },
+      { ...payload, tag_name: "v1.2.0-beta.1", prerelease: true },
+    ],
+    "1.1.0",
+  );
+  assert.equal(fromArray?.version, "1.2.0-beta.1");
 
   const withoutAssets = parseRelease({ ...payload, assets: [] }, "1.0.5");
   assert.equal(withoutAssets?.downloadUrl, payload.html_url);
@@ -124,17 +135,20 @@ test("buildFeedbackIssueUrl prefills beta-feedback label, version and OS info", 
   assert.match(body, /MacIntel · macOS 15/);
 });
 
-test("checkForUpdates updates shared state on available release and up-to-date response", async () => {
+test("checkForUpdates updates shared state on available release, desktop check, up-to-date, and sanitizes Load failed", async () => {
   const mockFetch = async () => ({
     ok: true,
     status: 200,
-    json: async () => ({
-      tag_name: "v1.2.0",
-      name: "Bandito v1.2.0",
-      body: "- Быстрее и стабильнее",
-      html_url: "https://github.com/sysrootix/bandito-dev/releases/tag/v1.2.0",
-      assets: [],
-    }),
+    json: async () => [
+      {
+        tag_name: "v1.2.0",
+        name: "Bandito v1.2.0",
+        body: "- Быстрее и стабильнее",
+        html_url: "https://github.com/sysrootix/bandito-dev/releases/tag/v1.2.0",
+        prerelease: true,
+        assets: [],
+      },
+    ],
   });
 
   const found = await checkForUpdates({
@@ -148,8 +162,24 @@ test("checkForUpdates updates shared state on available release and up-to-date r
   const none = await checkForUpdates({
     force: true,
     currentVersion: "1.2.0",
-    fetchImpl: mockFetch,
+    desktopCheckImpl: async () => ({
+      tag_name: "v1.2.0",
+      name: "Bandito v1.2.0",
+      body: "",
+      html_url: "https://github.com/sysrootix/bandito-dev/releases/tag/v1.2.0",
+      assets: [],
+    }),
   });
   assert.equal(none, null);
   assert.equal(getUpdaterState().status, "up-to-date");
+
+  await checkForUpdates({
+    force: true,
+    currentVersion: "1.2.0",
+    fetchImpl: async () => {
+      throw new TypeError("Load failed");
+    },
+  });
+  assert.equal(getUpdaterState().status, "error");
+  assert.doesNotMatch(getUpdaterState().error, /Load failed/i);
 });

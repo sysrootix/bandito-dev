@@ -407,3 +407,113 @@ async fn typed_client_preserves_conflict_for_caller() {
         })
     ));
 }
+
+#[tokio::test]
+async fn feedback_stores_anonymous_and_authenticated_reports_and_validates_input() {
+    let server = Server::new().await;
+
+    let anon = check(
+        server.api(Method::POST, "feedback").json(&json!({
+            "kind": "bug",
+            "title": "Кнопка обновления не отвечает",
+            "body": "Нажал проверить обновления и получил ошибку.",
+            "app_version": "1.1.1",
+            "os_info": "macos aarch64"
+        })),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(anon["ok"], true);
+    let anon_id = anon["id"].as_str().unwrap().to_owned();
+    assert!(!anon_id.is_empty());
+
+    let account = server.register("feedback@example.org").await;
+    let authed = check(
+        server
+            .api(Method::POST, "feedback")
+            .bearer_auth(token(&account))
+            .json(&json!({
+                "kind": "IDEA",
+                "title": "Добавить экспорт в PDF",
+                "body": "Было бы удобно выгружать заметки.",
+                "app_version": "1.1.1",
+                "os_info": "macos aarch64"
+            })),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(authed["ok"], true);
+    let authed_id = authed["id"].as_str().unwrap().to_owned();
+
+    // Invalid bearer token falls back to anonymous submission.
+    let bad_tok = check(
+        server
+            .api(Method::POST, "feedback")
+            .bearer_auth("not-a-valid-token")
+            .json(&json!({
+                "kind": "bug",
+                "title": "Expired session",
+                "body": "Still works"
+            })),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(bad_tok["ok"], true);
+
+    // Validation errors.
+    for (payload, expected_err) in [
+        (
+            json!({"kind": "other", "title": "Hi", "body": "Body"}),
+            "invalid_feedback_kind",
+        ),
+        (
+            json!({"kind": "bug", "title": "   ", "body": "Body"}),
+            "invalid_feedback_title",
+        ),
+        (
+            json!({"kind": "bug", "title": "x".repeat(201), "body": "Body"}),
+            "invalid_feedback_title",
+        ),
+        (
+            json!({"kind": "idea", "title": "Title", "body": "   "}),
+            "invalid_feedback_body",
+        ),
+        (
+            json!({"kind": "idea", "title": "Title", "body": "y".repeat(5001)}),
+            "invalid_feedback_body",
+        ),
+    ] {
+        let err = check(
+            server.api(Method::POST, "feedback").json(&payload),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+        assert_eq!(err["error"], expected_err);
+    }
+
+    let db = Connection::open(server.dir.path().join("bandito-cloud.sqlite3")).unwrap();
+    let anon_row: (Option<String>, String, String, String) = db
+        .query_row(
+            "SELECT user_email, kind, title, app_version FROM feedback WHERE id = ?",
+            [anon_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(anon_row.0, None);
+    assert_eq!(anon_row.1, "bug");
+    assert_eq!(anon_row.2, "Кнопка обновления не отвечает");
+    assert_eq!(anon_row.3, "1.1.1");
+
+    let authed_row: (Option<String>, String, String) = db
+        .query_row(
+            "SELECT user_email, kind, title FROM feedback WHERE id = ?",
+            [authed_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(authed_row.0.as_deref(), Some("feedback@example.org"));
+    assert_eq!(authed_row.1, "idea");
+    assert_eq!(authed_row.2, "Добавить экспорт в PDF");
+
+    server.task.abort();
+}

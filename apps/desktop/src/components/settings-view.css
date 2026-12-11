@@ -47,62 +47,67 @@
 }
 .settings-nav-footer {
   margin-top: 14px;
-  padding: 12px 6px 4px;
+  padding: 12px 0 4px;
   border-top: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 .settings-version-row {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 5px;
-  padding: 0 6px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
 }
 .settings-version {
   font-size: 11px;
   color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
+.settings-footer-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 .settings-nav .settings-footer-action {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 7px;
-  border-radius: 7px;
-  font-size: 11.5px;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 500;
   color: var(--muted);
-  white-space: normal;
-  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settings-nav .settings-footer-action svg {
+  flex: none;
 }
 .settings-nav .settings-footer-action:hover {
-  background: var(--surface);
+  background: var(--hover);
+  border-color: rgba(255, 255, 255, 0.12);
   color: var(--text);
 }
-.settings-nav .settings-feedback-btn {
-  width: 100%;
-  padding: 6px 7px;
-}
-.settings-nav .settings-update-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: rgba(235, 135, 40, 0.16);
-  border: 1px solid rgba(235, 135, 40, 0.35);
+.settings-nav .settings-footer-update-ready {
+  background: rgba(235, 135, 40, 0.14);
+  border-color: rgba(235, 135, 40, 0.36);
   color: #ffcea3;
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
 }
-.settings-nav .settings-update-pill:hover {
-  background: rgba(235, 135, 40, 0.25);
+.settings-nav .settings-footer-update-ready:hover {
+  background: rgba(235, 135, 40, 0.22);
+  border-color: rgba(235, 135, 40, 0.5);
   color: #ffffff;
 }
 .settings-update-note {
   margin: 0;
-  padding: 0 6px;
+  padding: 0 4px;
   font-size: 11px;
   line-height: 1.35;
 }
@@ -111,6 +116,161 @@
 }
 .settings-update-note.error {
   color: #ffa293;
+}
+.modal:has(> .feedback-form),
+.modal:has(> .feedback-success) {
+  width: min(460px, calc(100vw - 32px));
+}
+.feedback-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 2px;
+}
+.feedback-segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #161618;
+}
+.feedback-segment {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 540;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.feedback-segment:hover {
+  color: var(--text);
+}
+.feedback-segment.active {
+  background: #27272c;
+  color: #f4f4f6;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+.feedback-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.feedback-field > span {
+  font-size: 12px;
+  font-weight: 540;
+  color: var(--muted);
+}
+.feedback-field input,
+.feedback-field textarea {
+  width: 100%;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.feedback-field textarea {
+  min-height: 112px;
+  resize: vertical;
+}
+.feedback-meta-row {
+  display: flex;
+  align-items: center;
+}
+.feedback-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.feedback-error {
+  margin: 0;
+  font-size: 12px;
+  color: #ffa293;
+}
+.feedback-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 2px;
+}
+.feedback-cancel-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 520;
+  white-space: nowrap;
+}
+.feedback-cancel-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.feedback-submit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 9px;
+  background: #eb8728;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.16);
+}
+.feedback-submit-btn:hover:not(:disabled) {
+  background: #f3953a;
+}
+.feedback-success {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 14px 6px 4px;
+}
+.feedback-success-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: rgba(52, 211, 153, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.28);
+  color: var(--green);
+}
+.feedback-success h3 {
+  margin: 2px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.feedback-success p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.feedback-success-actions {
+  margin-top: 8px;
 }
 @media (prefers-reduced-motion: no-preference) {
   .settings-spin {
@@ -290,20 +450,22 @@
   .settings-nav-footer {
     width: 100%;
     margin-top: 6px;
-    padding: 8px 0 0;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 10px;
-  }
-  .settings-version-row {
-    flex-direction: row;
-    align-items: center;
-    padding: 0;
+    padding: 10px 0 0;
     gap: 8px;
   }
-  .settings-nav .settings-feedback-btn {
+  .settings-version-row {
+    padding: 0;
+  }
+  .settings-footer-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .settings-nav .settings-footer-action {
     width: auto;
+    flex: 0 1 auto;
+    padding: 0 12px;
+    border-radius: 9px;
   }
   .settings-view h1 {
     margin-bottom: 14px;

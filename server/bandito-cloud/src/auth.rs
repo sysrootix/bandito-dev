@@ -59,6 +59,38 @@ fn digest(value: &str) -> String {
     hex::encode(Sha256::digest(value.as_bytes()))
 }
 
+pub(crate) async fn optional_user_email(
+    headers: &axum::http::HeaderMap,
+    app: &App,
+) -> Result<Option<String>> {
+    let Some((scheme, token)) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split_once(' '))
+    else {
+        return Ok(None);
+    };
+    if !scheme.eq_ignore_ascii_case("bearer")
+        || token.len() != 64
+        || !token.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Ok(None);
+    }
+    let token_hash = digest(token);
+    app.db
+        .run(move |conn| {
+            let email = conn
+                .query_row(
+                    "SELECT u.email FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
+                    [token_hash],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?;
+            Ok(email)
+        })
+        .await
+}
+
 pub(crate) fn hash_password(password: &str) -> Result<String> {
     let salt = SaltString::generate(&mut OsRng);
     Argon2::default()

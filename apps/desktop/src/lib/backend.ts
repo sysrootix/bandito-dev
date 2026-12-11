@@ -1,3 +1,4 @@
+import type { GitHubReleaseResponse } from "./updater";
 import type { GoogleAccount, MailAttachment, MailPage, MailThread, OutgoingMail } from "./mail";
 import { listen } from "@tauri-apps/api/event";
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -501,4 +502,16 @@ export const backend = {
       if (i < 0) demoSecrets.push(meta);
       else demoSecrets[i] = meta;
     }),
+  checkForUpdates: () =>
+    call<GitHubReleaseResponse | null>("check_for_updates", {}, () => null),
+  submitFeedback: (args: {
+    kind: "bug" | "idea";
+    title: string;
+    body: string;
+    appVersion: string;
+  }) =>
+    call<{ ok: boolean; id: string }>("submit_feedback", args, () => ({
+      ok: true,
+      id: crypto.randomUUID(),
+    })),
 };
