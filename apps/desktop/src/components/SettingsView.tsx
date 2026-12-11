@@ -15,6 +15,7 @@ import {
 import { APP_NAME, APP_VERSION } from "../config/brand";
 import { useI18n } from "../lib/i18n";
 import { sectionTitle, sections, type SettingsTab } from "../lib/navigation";
+import { formatShortcut, usePlatform } from "../lib/platform";
 import { openChangelogModal, useUpdater } from "../lib/updater";
 import {
   getTypingEnabled,
@@ -130,6 +131,7 @@ export function SettingsView({
   discoveryStatus: "loading" | "ready" | "error";
 }) {
   const { tr, locale } = useI18n();
+  const platform = usePlatform();
   const panel = useRef<HTMLElement>(null);
   const tabs = [
     { id: "profile" as const, title: tr("Профиль", "Profile"), icon: UserRound },
@@ -150,15 +152,24 @@ export function SettingsView({
     },
   ];
   const shortcuts: [string, string][] = [
-    [tr("Быстрый поиск", "Quick search"), "⌘K"],
-    [tr("Назад", "Back"), "⌘["],
-    [tr("Вперёд", "Forward"), "⌘]"],
-    [tr("Показать или скрыть темы", "Toggle topics sidebar"), "⌘\\"],
-    [tr("Настройки", "Settings"), "⌘,"],
-    [tr("Новая заметка или разговор", "New note or conversation"), "⌘N"],
+    [tr("Быстрый поиск", "Quick search"), formatShortcut("K", platform)],
+    [tr("Назад", "Back"), formatShortcut("[", platform)],
+    [tr("Вперёд", "Forward"), formatShortcut("]", platform)],
+    [
+      tr("Показать или скрыть темы", "Toggle topics sidebar"),
+      formatShortcut("\\", platform),
+    ],
+    [tr("Настройки", "Settings"), formatShortcut(",", platform)],
+    [
+      tr("Новая заметка или разговор", "New note or conversation"),
+      formatShortcut("N", platform),
+    ],
     ...sections.map(
       (section, index) =>
-        [sectionTitle(section.id, locale), `⌘${index + 1}`] as [string, string],
+        [
+          sectionTitle(section.id, locale),
+          formatShortcut(String(index + 1), platform),
+        ] as [string, string],
     ),
   ];
   const active = tabs.find((item) => item.id === tab)!;

@@ -8,6 +8,7 @@ import {
   X,
 } from "lucide-react";
 import { useI18n } from "../lib/i18n";
+import { usePlatform } from "../lib/platform";
 import {
   dismissJourney,
   type JourneyStepId,
@@ -37,6 +38,7 @@ export function SetupJourneyCard({
   onAfterAction?: () => void;
 }) {
   const { tr } = useI18n();
+  const { isMac, supportsBiometrics, supportsAppleCalendar } = usePlatform();
   const [expanded, setExpanded] = useState(!compact);
 
   const samplePrompt = tr(
@@ -57,10 +59,15 @@ export function SetupJourneyCard({
     if (id === "connect-ai") {
       const detected =
         detectedAgents && detectedAgents.length > 0
-          ? tr(
-              `Найдены на этом Mac: ${detectedAgents.slice(0, 4).join(", ")}`,
-              `Detected on this Mac: ${detectedAgents.slice(0, 4).join(", ")}`,
-            )
+          ? isMac
+            ? tr(
+                `Найдены на этом Mac: ${detectedAgents.slice(0, 4).join(", ")}`,
+                `Detected on this Mac: ${detectedAgents.slice(0, 4).join(", ")}`,
+              )
+            : tr(
+                `Найдены на этом компьютере: ${detectedAgents.slice(0, 4).join(", ")}`,
+                `Detected on this computer: ${detectedAgents.slice(0, 4).join(", ")}`,
+              )
           : tr(
               "Подключите Claude, Codex, Cursor, Windsurf, Antigravity или Gemini в 1 клик через MCP.",
               "Connect Claude, Codex, Cursor, Windsurf, Antigravity, or Gemini in 1 click via MCP.",
@@ -73,12 +80,19 @@ export function SetupJourneyCard({
     }
     if (id === "harvest-memory") {
       return {
-        title: tr("Соберите память из чатов", "Harvest memory from your Mac"),
+        title: isMac
+          ? tr("Соберите память из чатов", "Harvest memory from your Mac")
+          : tr(
+              "Соберите память из чатов",
+              "Harvest memory from this computer",
+            ),
         desc: tr(
           "Bandito соберёт важные факты из прошлых чатов AI и встреч Granola в чистые заметки.",
           "Bandito distills key facts from your past AI chats and Granola meetings into clean notes.",
         ),
-        cta: tr("Собрать память с Mac", "Harvest from Mac"),
+        cta: isMac
+          ? tr("Собрать память с Mac", "Harvest from Mac")
+          : tr("Собрать память с компьютера", "Harvest from computer"),
       };
     }
     if (id === "first-question") {
@@ -97,19 +111,30 @@ export function SetupJourneyCard({
           "Подключите Почту, Календарь или Пароли",
           "Connect Mail, Calendar, or Passwords",
         ),
-        desc: tr(
-          "Все письма, встречи и Touch ID сейф паролей в одном локальном окне.",
-          "Unified inbox, Apple & Google Calendar, and Touch ID encrypted vault in one workspace.",
-        ),
+        desc:
+          supportsBiometrics && supportsAppleCalendar
+            ? tr(
+                "Все письма, встречи и Touch ID сейф паролей в одном локальном окне.",
+                "Unified inbox, Apple & Google Calendar, and Touch ID encrypted vault in one workspace.",
+              )
+            : tr(
+                "Все письма, встречи и зашифрованный сейф паролей в одном локальном окне.",
+                "Unified inbox, Google Calendar, and encrypted password vault in one workspace.",
+              ),
         cta: tr("Подключить сервисы", "Connect workspace"),
       };
     }
     return {
       title: tr("Включите резервную копию", "Set up a personal backup"),
-      desc: tr(
-        "Даже если Mac сломается — вся память останется у вас в читаемых Markdown-файлах на GitHub или VPS.",
-        "Keep a readable Markdown mirror of your memory on your own private GitHub or VPS.",
-      ),
+      desc: isMac
+        ? tr(
+            "Даже если Mac сломается — вся память останется у вас в читаемых Markdown-файлах на GitHub или VPS.",
+            "Keep a readable Markdown mirror of your memory on your own private GitHub or VPS.",
+          )
+        : tr(
+            "Даже если компьютер сломается — вся память останется у вас в читаемых Markdown-файлах на GitHub или VPS.",
+            "Keep a readable Markdown mirror of your memory on your own private GitHub or VPS.",
+          ),
       cta: tr("Настроить копии", "Configure backups"),
     };
   }

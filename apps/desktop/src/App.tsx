@@ -29,6 +29,7 @@ import "./styles/loading.css";
 import { APP_NAME } from "./config/brand";
 import { backend, isDesktop } from "./lib/backend";
 import { useI18n } from "./lib/i18n";
+import { formatShortcut, usePlatform } from "./lib/platform";
 import { listenForInterfaceSounds, listenForTypingSounds, playSound } from "./lib/sound";
 import { AccountButton, AuthScreen } from "./components/AuthScreen";
 import { UpdateBanner } from "./components/UpdateBanner";
@@ -187,6 +188,7 @@ function Workspace({
   refreshSession: () => Promise<void>;
 }) {
   const { tr, locale } = useI18n();
+  const platform = usePlatform();
   const [lastSettingsTab, setLastSettingsTab] = useState(rememberedSettingsTab);
   const [initialUsageAgent, setInitialUsageAgent] = useState<string>();
   const dock = useDockSnapshot();
@@ -760,7 +762,7 @@ function Workspace({
           <button className="search-trigger" onClick={() => setSearch(true)}>
             <Glass size={15} />
             <span>{tr("Быстрый поиск", "Quick search")}</span>
-            <kbd>⌘ K</kbd>
+            <kbd>{platform.isMac ? "⌘ K" : "Ctrl+K"}</kbd>
           </button>
           <button
             className={"overview" + (view === "memory" ? " current" : "")}
@@ -821,8 +823,8 @@ function Workspace({
                   : tr("Открыть список тем", "Open topics sidebar")
               }
               title={tr(
-                "Показать или скрыть темы (⌘\\)",
-                "Toggle topics sidebar (⌘\\)",
+                `Показать или скрыть темы (${formatShortcut("\\", platform)})`,
+                `Toggle topics sidebar (${formatShortcut("\\", platform)})`,
               )}
               onClick={toggleSidebar}
             >
@@ -830,14 +832,20 @@ function Workspace({
             </button>
             <div className="history-buttons">
               <IconButton
-                label={tr("Назад (⌘[)", "Back (⌘[)")}
+                label={tr(
+                  `Назад (${formatShortcut("[", platform)})`,
+                  `Back (${formatShortcut("[", platform)})`,
+                )}
                 disabled={!canBack}
                 onClick={() => move(false)}
               >
                 <ChevronLeft size={17} />
               </IconButton>
               <IconButton
-                label={tr("Вперёд (⌘])", "Forward (⌘])")}
+                label={tr(
+                  `Вперёд (${formatShortcut("]", platform)})`,
+                  `Forward (${formatShortcut("]", platform)})`,
+                )}
                 disabled={!canForward}
                 onClick={() => move(true)}
               >

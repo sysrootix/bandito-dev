@@ -1,5 +1,22 @@
 import { useEffect, useState } from "react";
 
+type UpdaterOs = "macos" | "windows" | "linux";
+
+function detectUpdaterOs(): UpdaterOs {
+  if (typeof navigator === "undefined") return "macos";
+  const ua = `${navigator.platform ?? ""} ${navigator.userAgent ?? ""}`.toLowerCase();
+  if (ua.includes("win")) return "windows";
+  if (ua.includes("mac") || ua.includes("darwin")) return "macos";
+  if (ua.includes("linux") || ua.includes("x11")) return "linux";
+  return "macos";
+}
+
+function updaterOsLabel(os: UpdaterOs): string {
+  if (os === "windows") return "Windows";
+  if (os === "linux") return "Linux";
+  return "macOS";
+}
+
 export const RELEASES_API_URL =
   "https://api.github.com/repos/sysrootix/bandito-dev/releases?per_page=5";
 export const ISSUES_NEW_URL =
@@ -135,6 +152,7 @@ export function isNewerVersion(latest: string, current: string): boolean {
 
 export function pickDownloadAsset(
   assets?: GitHubReleaseAsset[],
+  os: UpdaterOs = detectUpdaterOs(),
 ): GitHubReleaseAsset | null {
   if (!Array.isArray(assets) || assets.length === 0) return null;
   const valid = assets.filter(
@@ -145,6 +163,36 @@ export function pickDownloadAsset(
       /^https:\/\//i.test(asset.browser_download_url),
   );
   if (valid.length === 0) return null;
+
+  if (os === "windows") {
+    const exes = valid.filter((asset) => /\.exe$/i.test(asset.name));
+    if (exes.length > 0) {
+      return (
+        exes.find((asset) => /(setup|x64|amd64)/i.test(asset.name)) ?? exes[0]
+      );
+    }
+    const msis = valid.filter((asset) => /\.msi$/i.test(asset.name));
+    if (msis.length > 0) return msis[0];
+    return valid.find((asset) => /win.*\.zip$/i.test(asset.name)) ?? valid[0];
+  }
+
+  if (os === "linux") {
+    const appImages = valid.filter((asset) => /\.appimage$/i.test(asset.name));
+    if (appImages.length > 0) {
+      return (
+        appImages.find((asset) => /(amd64|x86_64|x64)/i.test(asset.name)) ??
+        appImages[0]
+      );
+    }
+    const debs = valid.filter((asset) => /\.deb$/i.test(asset.name));
+    if (debs.length > 0) return debs[0];
+    const rpms = valid.filter((asset) => /\.rpm$/i.test(asset.name));
+    if (rpms.length > 0) return rpms[0];
+    return (
+      valid.find((asset) => /linux.*\.(tar\.gz|tar\.xz)$/i.test(asset.name)) ??
+      valid[0]
+    );
+  }
 
   const dmgs = valid.filter((asset) => /\.dmg$/i.test(asset.name));
   if (dmgs.length > 0) {
@@ -205,11 +253,12 @@ export function buildFeedbackIssueUrl(
   version: string,
   platformInfo?: string,
 ): string {
+  const fallbackOs = updaterOsLabel(detectUpdaterOs());
   const osInfo =
     platformInfo ??
     (typeof navigator !== "undefined"
-      ? `${navigator.platform || "macOS"} · ${navigator.userAgent}`
-      : "macOS");
+      ? `${navigator.platform || fallbackOs} · ${navigator.userAgent}`
+      : fallbackOs);
   const body = [
     "### Что случилось или что улучшить?",
     "",

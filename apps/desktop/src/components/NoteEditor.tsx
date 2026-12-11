@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useI18n } from "../lib/i18n";
 import { pickAttachment } from "../lib/noteAttachments";
+import { formatShortcut, usePlatform } from "../lib/platform";
 import { MarkdownView } from "./MarkdownView";
 import { errorMessage } from "./shared";
 import "./note-editor.css";
@@ -26,8 +27,22 @@ const tools = [
     prefix: "## ",
     block: true,
   },
-  { key: "bold", ru: "Полужирный", en: "Bold", Icon: Bold, prefix: "**" },
-  { key: "italic", ru: "Курсив", en: "Italic", Icon: Italic, prefix: "*" },
+  {
+    key: "bold",
+    ru: "Полужирный",
+    en: "Bold",
+    shortcut: "B",
+    Icon: Bold,
+    prefix: "**",
+  },
+  {
+    key: "italic",
+    ru: "Курсив",
+    en: "Italic",
+    shortcut: "I",
+    Icon: Italic,
+    prefix: "*",
+  },
   {
     key: "list",
     ru: "Список",
@@ -52,7 +67,14 @@ const tools = [
     prefix: "> ",
     block: true,
   },
-  { key: "code", ru: "Код", en: "Code", Icon: Code2, prefix: "`" },
+  {
+    key: "code",
+    ru: "Код",
+    en: "Code",
+    shortcut: "E",
+    Icon: Code2,
+    prefix: "`",
+  },
 ];
 
 function escapeLabel(label: string) {
@@ -75,6 +97,7 @@ export function NoteEditor({
   onPickingChange: (pending: boolean) => void;
 }) {
   const { tr } = useI18n();
+  const platform = usePlatform();
   const textarea = useRef<HTMLTextAreaElement>(null);
   const [preview, setPreview] = useState(false);
   const [link, setLink] = useState<{
@@ -199,13 +222,16 @@ export function NoteEditor({
           role="group"
           aria-label={tr("Форматирование", "Formatting")}
         >
-          {tools.map(({ key, ru, en, Icon, prefix, block }) => {
+          {tools.map(({ key, ru, en, Icon, prefix, block, shortcut }) => {
             const label = tr(ru, en);
+            const title = shortcut
+              ? `${label} (${formatShortcut(shortcut, platform)})`
+              : label;
             return (
               <button
                 key={key}
                 type="button"
-                title={label}
+                title={title}
                 aria-label={label}
                 disabled={preview || disabled || !!link}
                 onClick={() => format(prefix, block)}
@@ -216,7 +242,7 @@ export function NoteEditor({
           })}
           <button
             type="button"
-            title={tr("Ссылка", "Link")}
+            title={`${tr("Ссылка", "Link")} (${formatShortcut("K", platform)})`}
             aria-label={tr("Ссылка", "Link")}
             disabled={preview || disabled}
             aria-expanded={!!link}

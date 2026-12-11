@@ -39,6 +39,7 @@ import {
 } from "../lib/i18n";
 import { IconButton, Modal, Toggle } from "./shared";
 import { bulkUpdatePasswords, getPasswordTotp } from "../lib/passwords";
+import { usePlatform } from "../lib/platform";
 import { createPasswordFocusGuard } from "./passwordFocus";
 import "./passwords.css";
 
@@ -141,7 +142,7 @@ const blank: Draft = {
   allowAgents: false,
 };
 
-function getSources(tr: Tr) {
+function getSources(tr: Tr, isMac: boolean) {
   return {
     apple: {
       icon: KeyRound,
@@ -223,10 +224,15 @@ function getSources(tr: Tr) {
           "Выберите файл .env или ключ .sops.json из ~/brain/secrets/kv. Из папки можно импортировать также ключи в JSON, YAML и текстовых файлах.",
           "Choose an .env file or a .sops.json key from ~/brain/secrets/kv. Folder import also supports JSON, YAML and plaintext key files.",
         ),
-        tr(
-          "Для ключей Brain нужен установленный brain-secret. Чтобы увидеть .env в Finder, нажмите ⌘⇧.",
-          "Brain keys require the installed brain-secret tool. Press ⌘⇧. in Finder to show .env files.",
-        ),
+        isMac
+          ? tr(
+              "Для ключей Brain нужен установленный brain-secret. Чтобы увидеть .env в Finder, нажмите ⌘⇧.",
+              "Brain keys require the installed brain-secret tool. Press ⌘⇧. in Finder to show .env files.",
+            )
+          : tr(
+              "Для ключей Brain нужен установленный brain-secret. Включите показ скрытых файлов, чтобы увидеть .env.",
+              "Brain keys require the installed brain-secret tool. Show hidden files in your file manager to see .env files.",
+            ),
       ],
     },
     folder: {
@@ -599,8 +605,9 @@ function ImportDialog({
   imported: () => void;
 }) {
   const { tr } = usePasswordsI18n();
-  const sources = getSources(tr);
-  const [source, setSource] = useState<Source>("apple");
+  const { isMac } = usePlatform();
+  const sources = getSources(tr, isMac);
+  const [source, setSource] = useState<Source>(isMac ? "apple" : "chrome");
   const [result, setResult] = useState<Imported | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -702,7 +709,7 @@ function ImportDialog({
                 <li key={step}>{step}</li>
               ))}
             </ol>
-            {source === "apple" && (
+            {isMac && source === "apple" && (
               <button
                 className="pw-action"
                 disabled={busy}
@@ -1276,6 +1283,7 @@ export default function PasswordsView({
   covered?: boolean;
 }) {
   const { tr, locale } = usePasswordsI18n();
+  const { supportsBiometrics } = usePlatform();
   const categories = getCategories(tr);
   const filters = getFilters(tr);
   const accessDescription = getAccessDescription(tr);
@@ -1603,7 +1611,11 @@ export default function PasswordsView({
           )
         ) : (
           <div className="pw-empty">
-            <Fingerprint size={34} />
+            {supportsBiometrics ? (
+              <Fingerprint size={34} />
+            ) : (
+              <LockKeyhole size={34} />
+            )}
             <h2>
               {isDesktop
                 ? tr("Ваше хранилище паролей", "Your password vault")

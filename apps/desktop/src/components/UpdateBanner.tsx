@@ -11,6 +11,7 @@ import {
 import { APP_NAME, APP_VERSION } from "../config/brand";
 import { backend, isDesktop } from "../lib/backend";
 import { formatLocaleTag, useI18n, type Locale } from "../lib/i18n";
+import { usePlatform, type PlatformOs } from "../lib/platform";
 import {
   startUpdatePolling,
   useUpdater,
@@ -33,6 +34,7 @@ function formatReleaseDate(iso: string | null, locale: Locale): string | null {
 
 function formatInstallStage(
   progress: UpdateInstallProgress,
+  os: PlatformOs,
   tr: (ru: string, en: string) => string,
 ): string {
   if (progress.stage === "downloading") {
@@ -40,7 +42,19 @@ function formatInstallStage(
     return tr(`Скачиваем… ${pct}%`, `Downloading… ${pct}%`);
   }
   if (progress.stage === "installing") {
+    if (os === "windows") {
+      return tr("Запускаем установщик…", "Launching installer…");
+    }
+    if (os === "linux") {
+      return tr("Подготавливаем пакет…", "Preparing package…");
+    }
     return tr("Устанавливаем…", "Installing…");
+  }
+  if (os === "windows") {
+    return tr("Открываем установщик…", "Opening installer…");
+  }
+  if (os === "linux") {
+    return tr("Открываем обновление…", "Opening update…");
   }
   return tr("Перезапуск…", "Restarting…");
 }
@@ -71,6 +85,7 @@ function formatInstallError(
 
 export function UpdateBanner() {
   const { tr, locale } = useI18n();
+  const { os } = usePlatform();
   const { release, dismissed, dismiss } = useUpdater(APP_VERSION);
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [downloadStarted, setDownloadStarted] = useState(false);
@@ -140,7 +155,7 @@ export function UpdateBanner() {
 
   const publishedLabel = formatReleaseDate(release.publishedAt, locale);
   const stageLabel = installProgress
-    ? formatInstallStage(installProgress, tr)
+    ? formatInstallStage(installProgress, os, tr)
     : tr("Обновляем…", "Updating…");
   const progressPercent = installProgress
     ? Math.max(0, Math.min(100, Math.round(installProgress.percent)))
@@ -211,10 +226,20 @@ export function UpdateBanner() {
 
           {!isDesktop && downloadStarted && (
             <p className="update-banner-hint" role="status">
-              {tr(
-                `Загрузка открыта. Откройте .dmg и перетащите ${APP_NAME} в «Программы».`,
-                `Download started. Open the .dmg and drag ${APP_NAME} to Applications.`,
-              )}
+              {os === "windows"
+                ? tr(
+                    `Загрузка открыта. Запустите скачанный установщик ${APP_NAME}.`,
+                    `Download started. Run the downloaded ${APP_NAME} installer.`,
+                  )
+                : os === "linux"
+                  ? tr(
+                      `Загрузка открыта. Запустите скачанный AppImage или установите пакет ${APP_NAME}.`,
+                      `Download started. Run the downloaded AppImage or install the ${APP_NAME} package.`,
+                    )
+                  : tr(
+                      `Загрузка открыта. Откройте .dmg и перетащите ${APP_NAME} в «Программы».`,
+                      `Download started. Open the .dmg and drag ${APP_NAME} to Applications.`,
+                    )}
             </p>
           )}
 
@@ -308,9 +333,49 @@ export function UpdateBanner() {
             ) : (
               <p className="update-changelog-guide">
                 {isDesktop ? (
-                  tr(
-                    `${APP_NAME} сам скачает обновление, установит его и перезапустится.`,
-                    `${APP_NAME} will download, install the update, and relaunch automatically.`,
+                  os === "windows" ? (
+                    tr(
+                      `${APP_NAME} скачает установщик и запустит его автоматически.`,
+                      `${APP_NAME} will download and launch the installer automatically.`,
+                    )
+                  ) : os === "linux" ? (
+                    tr(
+                      `${APP_NAME} скачает новый AppImage или пакет обновления.`,
+                      `${APP_NAME} will download the new AppImage or update package.`,
+                    )
+                  ) : (
+                    tr(
+                      `${APP_NAME} сам скачает обновление, установит его и перезапустится.`,
+                      `${APP_NAME} will download, install the update, and relaunch automatically.`,
+                    )
+                  )
+                ) : os === "windows" ? (
+                  locale === "en" ? (
+                    <>
+                      After downloading, run{" "}
+                      <code>{release.assetName || ".exe"}</code> and follow the
+                      installer prompts to update {APP_NAME}.
+                    </>
+                  ) : (
+                    <>
+                      После скачивания запустите{" "}
+                      <code>{release.assetName || ".exe"}</code> и следуйте
+                      инструкциям установщика для обновления {APP_NAME}.
+                    </>
+                  )
+                ) : os === "linux" ? (
+                  locale === "en" ? (
+                    <>
+                      After downloading, run{" "}
+                      <code>{release.assetName || ".AppImage"}</code> or install
+                      the downloaded package.
+                    </>
+                  ) : (
+                    <>
+                      После скачивания запустите{" "}
+                      <code>{release.assetName || ".AppImage"}</code> или
+                      установите скачанный пакет.
+                    </>
                   )
                 ) : locale === "en" ? (
                   <>

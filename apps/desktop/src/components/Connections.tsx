@@ -10,6 +10,7 @@ import {
 import { BrandIcon, type BrandId } from "./BrandIcons";
 import { backend } from "../lib/backend";
 import { useI18n, type Locale } from "../lib/i18n";
+import { usePlatform } from "../lib/platform";
 import type { GoogleAccount } from "../lib/mail";
 import { brainFolders } from "../lib/model";
 import type {
@@ -188,11 +189,14 @@ function Status({
 function detection(
   tool: DiscoveredTool | undefined,
   tr: (ru: string, en: string) => string,
+  isMac: boolean,
 ) {
   if (!tool) return tr("Нет данных", "No data");
   if (tool.connected) return tr("Подключено", "Connected");
   return tool.installed
-    ? tr("Найдено на Mac", "Found on Mac")
+    ? isMac
+      ? tr("Найдено на Mac", "Found on Mac")
+      : tr("Найдено на этом компьютере", "Found on this computer")
     : tr("Не найдено", "Not found");
 }
 
@@ -222,6 +226,7 @@ function ProviderCard({
   onConnected: (name: string) => void;
 }) {
   const { tr } = useI18n();
+  const { isMac } = usePlatform();
   const [info, setInfo] = useState(false);
   const prefs = settings.ai_connections.find(
     (ai) => ai.id === provider.settingsId,
@@ -230,7 +235,10 @@ function ProviderCard({
   const connected = !!tool?.connected;
   const ready =
     provider.assistant && (connected || (tool?.installed && prefs?.enabled));
-  const description = tr(provider.descriptionRu, provider.descriptionEn);
+  const description =
+    provider.id === "ollama" && !isMac
+      ? tr("Локальные модели на этом компьютере", "Local models on this computer")
+      : tr(provider.descriptionRu, provider.descriptionEn);
   const persist = (enabled: boolean) => {
     const next: AiConnection = {
       id: provider.settingsId,
@@ -288,7 +296,7 @@ function ProviderCard({
         <Status
           state={connected ? "connected" : tool?.installed ? "found" : ""}
         >
-          {detection(tool, tr)}
+          {detection(tool, tr, isMac)}
           {ready ? tr(" · в чате", " · in chat") : ""}
         </Status>
       </div>
@@ -387,10 +395,15 @@ function ProviderCard({
                     "Проверьте список приложений кнопкой обновления на экране связей.",
                     "Check the app list using the refresh button on the Connections screen.",
                   )
-                : tr(
-                    "Установите приложение на Mac, затем обновите список связей.",
-                    "Install the app on your Mac, then refresh the Connections list.",
-                  )}
+                : isMac
+                  ? tr(
+                      "Установите приложение на Mac, затем обновите список связей.",
+                      "Install the app on your Mac, then refresh the Connections list.",
+                    )
+                  : tr(
+                      "Установите приложение на компьютер, затем обновите список связей.",
+                      "Install the app on this computer, then refresh the Connections list.",
+                    )}
           </p>
         </Modal>
       )}
@@ -453,6 +466,7 @@ export function Connections({
   onAssistantChange: (provider: Assistant, connected: boolean) => void;
 }) {
   const { tr, locale } = useI18n();
+  const { isMac, supportsAppleNotes } = usePlatform();
   const schedule = useGithubSyncSchedule();
   const localizedSchedules = githubSyncSchedules.map((opt) => ({
     value: opt.value,
@@ -673,11 +687,22 @@ export function Connections({
               `Вы подключили ${justConnectedAgent}!`,
               `You connected ${justConnectedAgent}!`,
             )}
-            description={tr(
-              "Теперь давайте соберём вашу память из чатов и приложений на этом Mac.",
-              "Now let's gather your memory from chats and apps on this Mac.",
-            )}
-            ctaLabel={tr("Собрать память с Mac", "Harvest memory from Mac")}
+            description={
+              isMac
+                ? tr(
+                    "Теперь давайте соберём вашу память из чатов и приложений на этом Mac.",
+                    "Now let's gather your memory from chats and apps on this Mac.",
+                  )
+                : tr(
+                    "Теперь давайте соберём вашу память из чатов и приложений на этом компьютере.",
+                    "Now let's gather your memory from chats and apps on this computer.",
+                  )
+            }
+            ctaLabel={
+              isMac
+                ? tr("Собрать память с Mac", "Harvest memory from Mac")
+                : tr("Собрать память с компьютера", "Harvest memory from computer")
+            }
             onCta={() => setHarvestOpen(true)}
             onDismiss={() => setJustConnectedAgent(null)}
           />
@@ -865,7 +890,7 @@ export function Connections({
             )}
             status={
               <Status state={granola?.installed ? "found" : ""}>
-                {detection(granola, tr)}
+                {detection(granola, tr, isMac)}
               </Status>
             }
           >
@@ -1042,34 +1067,36 @@ export function Connections({
               </button>
             </SourceCard>
           )}
-          <SourceCard
-            brand="notes"
-            title={tr("Заметки Apple", "Apple Notes")}
-            description={tr(
-              "Перенесите заметки с этого Mac вместе с папками. Заметки под паролем будут пропущены.",
-              "Import notes and folders from this Mac. Password-protected notes will be skipped.",
-            )}
-            status={
-              <Status state={notes?.installed ? "found" : ""}>
-                {detection(notes, tr)}
-              </Status>
-            }
-          >
-            <button
-              className="links-action"
-              disabled={disabled}
-              onClick={importAppleNotes}
+          {supportsAppleNotes && (
+            <SourceCard
+              brand="notes"
+              title={tr("Заметки Apple", "Apple Notes")}
+              description={tr(
+                "Перенесите заметки с этого Mac вместе с папками. Заметки под паролем будут пропущены.",
+                "Import notes and folders from this Mac. Password-protected notes will be skipped.",
+              )}
+              status={
+                <Status state={notes?.installed ? "found" : ""}>
+                  {detection(notes, tr, isMac)}
+                </Status>
+              }
             >
-              {pending === "apple-notes"
-                ? tr("Импортируем…", "Importing…")
-                : tr("Импортировать заметки", "Import notes")}
-            </button>
-            {notesResult && (
-              <p className="links-feedback" role="status">
-                {notesResult}
-              </p>
-            )}
-          </SourceCard>
+              <button
+                className="links-action"
+                disabled={disabled}
+                onClick={importAppleNotes}
+              >
+                {pending === "apple-notes"
+                  ? tr("Импортируем…", "Importing…")
+                  : tr("Импортировать заметки", "Import notes")}
+              </button>
+              {notesResult && (
+                <p className="links-feedback" role="status">
+                  {notesResult}
+                </p>
+              )}
+            </SourceCard>
+          )}
         </div>
       </section>
       {harvestOpen && (

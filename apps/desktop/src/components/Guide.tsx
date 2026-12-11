@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { APP_NAME } from "../config/brand";
 import { useI18n } from "../lib/i18n";
+import { usePlatform } from "../lib/platform";
 import type { JourneySummary } from "../lib/onboardingJourney";
 import { SetupJourneyCard, type JourneyActions } from "./SetupJourneyCard";
 import { BrandIcon } from "./BrandIcons";
@@ -314,6 +315,12 @@ export function Guide({
   journeyActions?: JourneyActions;
 }) {
   const { tr } = useI18n();
+  const {
+    isMac,
+    supportsAppleNotes,
+    supportsBiometrics,
+    supportsDictation,
+  } = usePlatform();
   const steps: Step[] = [
     {
       title: tr(`Добро пожаловать в ${APP_NAME}!`, `Welcome to ${APP_NAME}!`),
@@ -328,19 +335,29 @@ export function Guide({
         "Подключите AI-агентов (MCP) и источники",
         "Connect AI agents (MCP) and sources",
       ),
-      text: tr(
-        "Подключите Claude, Codex, Gemini или Cursor к общей памяти по MCP. Здесь же можно связать Gmail, Календарь, GitHub, Granola и Заметки Apple.",
-        "Connect Claude, Codex, Gemini, or Cursor to shared memory via MCP. You can also link Gmail, Calendar, GitHub, Granola, and Apple Notes here.",
-      ),
+      text: supportsAppleNotes
+        ? tr(
+            "Подключите Claude, Codex, Gemini или Cursor к общей памяти по MCP. Здесь же можно связать Gmail, Календарь, GitHub, Granola и Заметки Apple.",
+            "Connect Claude, Codex, Gemini, or Cursor to shared memory via MCP. You can also link Gmail, Calendar, GitHub, Granola, and Apple Notes here.",
+          )
+        : tr(
+            "Подключите Claude, Codex, Gemini или Cursor к общей памяти по MCP. Здесь же можно связать Gmail, Календарь, GitHub и Granola.",
+            "Connect Claude, Codex, Gemini, or Cursor to shared memory via MCP. You can also link Gmail, Calendar, GitHub, and Granola here.",
+          ),
       view: "links",
       target: "discovered-tools",
     },
     {
       title: tr("Организуйте память по темам", "Organize memory by topics"),
-      text: tr(
-        "Разделяйте проекты, работу и личное. Приватные темы с замочком скрыты от AI-агентов автоматически, а пароли защищены Touch ID.",
-        "Separate projects, work, and personal notes. Private topics with a lock are automatically hidden from AI agents, and passwords are protected with Touch ID.",
-      ),
+      text: supportsBiometrics
+        ? tr(
+            "Разделяйте проекты, работу и личное. Приватные темы с замочком скрыты от AI-агентов автоматически, а пароли защищены Touch ID.",
+            "Separate projects, work, and personal notes. Private topics with a lock are automatically hidden from AI agents, and passwords are protected with Touch ID.",
+          )
+        : tr(
+            "Разделяйте проекты, работу и личное. Приватные темы с замочком скрыты от AI-агентов автоматически, а пароли хранятся в зашифрованном сейфе.",
+            "Separate projects, work, and personal notes. Private topics with a lock are automatically hidden from AI agents, and passwords are stored in an encrypted vault.",
+          ),
       view: "links",
       target: "add-topic",
     },
@@ -349,10 +366,16 @@ export function Guide({
         "Спрашивайте память и включайте автосбор",
         "Ask your memory and enable auto-harvest",
       ),
-      text: tr(
-        `Задавайте вопросы по заметкам, письмам и встречам, диктуйте голосом или запустите сбор памяти с Mac — ${APP_NAME} сам разложит важное по темам.`,
-        `Ask questions across notes, emails, and meetings, dictate by voice, or harvest memory from your Mac — ${APP_NAME} organizes what matters into topics.`,
-      ),
+      text:
+        isMac && supportsDictation
+          ? tr(
+              `Задавайте вопросы по заметкам, письмам и встречам, диктуйте голосом или запустите сбор памяти с Mac — ${APP_NAME} сам разложит важное по темам.`,
+              `Ask questions across notes, emails, and meetings, dictate by voice, or harvest memory from your Mac — ${APP_NAME} organizes what matters into topics.`,
+            )
+          : tr(
+              `Задавайте вопросы по заметкам, письмам и встречам или запустите сбор памяти с компьютера — ${APP_NAME} сам разложит важное по темам.`,
+              `Ask questions across notes, emails, and meetings, or harvest memory from this computer — ${APP_NAME} organizes what matters into topics.`,
+            ),
       view: "memory",
       target: "memory-composer",
     },
@@ -391,10 +414,15 @@ export function Guide({
         "Соберите память, почту и календарь",
         "Gather memory, mail, and calendar",
       ),
-      detail: tr(
-        "Импортируйте чаты, заметки, Gmail и расписание встреч с этого Mac.",
-        "Import chats, notes, Gmail, and your meeting schedule from this Mac.",
-      ),
+      detail: isMac
+        ? tr(
+            "Импортируйте чаты, заметки, Gmail и расписание встреч с этого Mac.",
+            "Import chats, notes, Gmail, and your meeting schedule from this Mac.",
+          )
+        : tr(
+            "Импортируйте чаты, заметки, Gmail и расписание встреч с этого компьютера.",
+            "Import chats, notes, Gmail, and your meeting schedule from this computer.",
+          ),
       section: "memory",
     },
     {
@@ -427,7 +455,12 @@ export function Guide({
       </>,
       tr("Почта и Календарь", "Mail & Calendar"),
     ],
-    [<KeyRound size={13} />, tr("Пароли + Touch ID", "Passwords + Touch ID")],
+    [
+      <KeyRound size={13} />,
+      supportsBiometrics
+        ? tr("Пароли + Touch ID", "Passwords + Touch ID")
+        : tr("Сейф паролей", "Password Vault"),
+    ],
     [<Sparkles size={13} />, tr("Автосбор памяти", "Auto-harvest")],
   ] as const;
 
