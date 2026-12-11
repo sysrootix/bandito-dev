@@ -26,6 +26,7 @@ interface Props {
   create: (parentId: string) => void;
   createNote: (topicId: string) => void;
   onDeleteTopic: (id: string) => void;
+  onPrivacyChanged?: () => void | Promise<void>;
 }
 
 function storedFolders(key: string): Set<string> {
@@ -49,6 +50,7 @@ export function FolderTree({
   create,
   createNote,
   onDeleteTopic,
+  onPrivacyChanged,
 }: Props) {
   const [expanded, setExpanded] = useState(() => storedFolders(storageKey));
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -391,6 +393,7 @@ export function FolderTree({
                           id,
                           !menu.topic.private_by_default,
                         );
+                        await onPrivacyChanged?.();
                         open(id);
                       } catch (cause) {
                         setPrivacyError(errorMessage(cause));

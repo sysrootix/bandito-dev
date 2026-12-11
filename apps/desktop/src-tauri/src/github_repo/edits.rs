@@ -168,10 +168,28 @@ fn enqueue(map: &mut RepoMap, change: Change, note: &Note) {
     });
 }
 
+#[cfg(test)]
 pub(crate) fn save_note(
     vault: &Vault,
     topic_id: &str,
     edit: bandito_core::NoteEdit<'_>,
+) -> Result<(Note, Option<String>)> {
+    save_note_mode(vault, topic_id, edit, true)
+}
+
+pub(crate) fn save_note_deferred(
+    vault: &Vault,
+    topic_id: &str,
+    edit: bandito_core::NoteEdit<'_>,
+) -> Result<(Note, Option<String>)> {
+    save_note_mode(vault, topic_id, edit, false)
+}
+
+fn save_note_mode(
+    vault: &Vault,
+    topic_id: &str,
+    edit: bandito_core::NoteEdit<'_>,
+    flush_now: bool,
 ) -> Result<(Note, Option<String>)> {
     use bandito_core::NoteEdit;
     let _local = acquire_lock(vault, EDIT_LOCK)?;
@@ -194,13 +212,18 @@ pub(crate) fn save_note(
             Ok(Some((id.clone(), serde_json::to_string(&map)?)))
         })
         .map_err(|_| "Не удалось сохранить заметку и её изменение для GitHub.")?;
-    // A pull/push can be slow. While it owns the checkout, saving a note
-    // only appends its durable intent; the worker will drain it before import.
-    let checkout = lock_file(vault, CHECKOUT_LOCK)?;
-    let result = match checkout.try_lock() {
-        Ok(()) => verify_checkout(vault, &repo).and_then(|dir| flush(vault, &dir, &id, &mut map)),
-        Err(std::fs::TryLockError::WouldBlock) => Ok(()),
-        Err(std::fs::TryLockError::Error(_)) => Err(META_ERROR.to_string()),
+    // A pull/push or git flush on large repositories can take seconds.
+    // Interactive UI saves use flush_now=false so the durable outbox intent
+    // returns immediately (<20ms) and the background sync worker drains it.
+    let result = if flush_now {
+        let checkout = lock_file(vault, CHECKOUT_LOCK)?;
+        match checkout.try_lock() {
+            Ok(()) => verify_checkout(vault, &repo).and_then(|dir| flush(vault, &dir, &id, &mut map)),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(()),
+            Err(std::fs::TryLockError::Error(_)) => Err(META_ERROR.to_string()),
+        }
+    } else {
+        Ok(())
     };
     repo.note_count = map.file_map.len();
     repo.status = "pending".into();

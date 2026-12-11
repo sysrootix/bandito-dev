@@ -21,7 +21,9 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, State};
 
-pub(super) use edits::{create_folder, save_note};
+#[cfg(test)]
+pub(super) use edits::save_note;
+pub(super) use edits::{create_folder, save_note_deferred};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]

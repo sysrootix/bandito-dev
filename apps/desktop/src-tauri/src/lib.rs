@@ -86,7 +86,7 @@ async fn create_note(
     source: String,
 ) -> Result<Note> {
     github_repo::edit_note(app, state, move |vault| {
-        github_repo::save_note(
+        github_repo::save_note_deferred(
             vault,
             &topic_id,
             NoteEdit::Create {
@@ -156,7 +156,7 @@ async fn delete_note(
     note_id: String,
 ) -> Result<()> {
     github_repo::edit_note(app, state, move |vault| {
-        github_repo::save_note(vault, &topic_id, NoteEdit::Delete { id: &note_id })
+        github_repo::save_note_deferred(vault, &topic_id, NoteEdit::Delete { id: &note_id })
     })
     .await
     .map(drop)
@@ -186,7 +186,7 @@ async fn update_note(
     body: String,
 ) -> Result<Note> {
     github_repo::edit_note(app, state, move |vault| {
-        github_repo::save_note(
+        github_repo::save_note_deferred(
             vault,
             &topic_id,
             NoteEdit::Update {

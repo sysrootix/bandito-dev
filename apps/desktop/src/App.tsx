@@ -41,7 +41,7 @@ import type {
 import { FolderTree } from "./components/FolderTree";
 import { folderHierarchy } from "./components/folderHierarchy";
 import { CreateTopic } from "./components/CreateTopic";
-import { OpenTasks } from "./components/OpenTasks";
+import { TasksView } from "./components/TasksView";
 import {
   home,
   initialNavigation,
@@ -755,6 +755,7 @@ function Workspace({
                 setNewNote(id);
               }}
               onDeleteTopic={(id) => void act(() => backend.deleteTopic(id))}
+              onPrivacyChanged={reload}
             />
           )}
         </div>
@@ -928,7 +929,7 @@ function Workspace({
               />
             </div>
             {view === "tasks" && (
-              <OpenTasks
+              <TasksView
                 topics={topics}
                 open={openTopic}
                 act={act}
