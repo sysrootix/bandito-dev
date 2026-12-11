@@ -734,9 +734,49 @@ fn applying_brain_structure_is_opt_in_atomic_and_preserves_existing_content() ->
     assert!(first[1].private_by_default);
     assert_eq!(first[2].notes, [note]);
     assert_eq!(first[2].title, "Существующие проекты");
+    assert!(first[2].summary.is_empty());
+    assert!(first
+        .iter()
+        .filter(|t| t.id != "projects")
+        .all(|t| !t.summary.is_empty()));
     let index = fs::read(dir.path().join("INDEX.md"))?;
     assert_eq!(vault.apply_brain_structure()?, first);
     assert_eq!(fs::read(dir.path().join("INDEX.md"))?, index);
+    Ok(())
+}
+
+#[test]
+fn opening_legacy_brain_folders_adds_examples_once_and_keeps_edits() -> Result<()> {
+    let dir = tempdir()?;
+    let vault = Vault::open(dir.path())?;
+    let mut topics = vault.apply_brain_structure()?;
+    for topic in &mut topics {
+        topic.summary.clear();
+    }
+    topics[1].summary = "Моя памятка".into();
+    topics[2].title = "Мои планы".into();
+    let mut batch = Batch::default();
+    for topic in &topics {
+        batch.topic(topic)?;
+    }
+    batch.apply(dir.path())?;
+    fs::remove_file(dir.path().join(".bandito/brain-folder-examples-v1"))?;
+
+    let reopened = Vault::open(dir.path())?;
+    for (topic, (_, _, _, example)) in topics.iter_mut().zip(starter::BRAIN_FOLDERS) {
+        if topic.id != "me" && topic.id != "projects" {
+            topic.summary = example.into();
+        }
+        assert_eq!(reopened.get_topic(&topic.id)?.as_ref(), Some(&*topic));
+    }
+    topics[0].summary.clear();
+    let mut batch = Batch::default();
+    batch.topic(&topics[0])?;
+    batch.apply(dir.path())?;
+    assert_eq!(
+        Vault::open(dir.path())?.get_topic("inbox")?.as_ref(),
+        Some(&topics[0])
+    );
     Ok(())
 }
 

@@ -1,0 +1,111 @@
+.topic-note-list {
+  display: grid;
+  gap: 7px;
+}
+.topic-note-card {
+  position: relative;
+  display: grid;
+  gap: 5px;
+  width: 100%;
+  padding: 13px 40px 13px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.topic-note-card:hover {
+  background: var(--hover);
+}
+.topic-note-card > strong {
+  font-size: 14px;
+  line-height: 1.3;
+  font-weight: 580;
+}
+.topic-note-preview {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.topic-note-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--faint);
+}
+.topic-note-chevron {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--faint);
+}
+.topic-reader-inner {
+  max-width: 760px;
+  margin: 0 auto;
+}
+.topic-reader-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.topic-reader-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.topic-reader-back:hover {
+  color: var(--text);
+}
+.topic-reader-back span {
+  overflow-wrap: anywhere;
+}
+.topic-reader-heading {
+  display: grid;
+  gap: 10px;
+  margin: 26px 0 24px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+.topic-reader-heading h1 {
+  overflow-wrap: anywhere;
+  font-size: clamp(25px, 3vw, 36px);
+}
+.topic-reader-heading h1:focus {
+  outline: none;
+}
+.topic-note-editor textarea {
+  width: 100%;
+  min-height: min(45vh, 440px);
+  margin-bottom: 10px;
+  line-height: 1.6;
+}
+.topic-note-source {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--muted);
+  background: var(--canvas);
+}
+.topic-reader-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  color: var(--muted);
+  font-size: 12px;
+  border-radius: 7px;
+}
+.topic-reader-edit:hover {
+  color: var(--text);
+  background: var(--hover);
+}

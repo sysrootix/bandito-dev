@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import {
   ArrowRight,
   Check,
@@ -7,6 +7,7 @@ import {
   Keyboard,
   UserRound,
 } from "lucide-react";
+import { sections } from "../lib/navigation";
 import { APP_NAME } from "../config/brand";
 import { avatarAccept, avatarSource, readAvatarFile } from "../lib/avatar";
 import {
@@ -152,18 +153,26 @@ export function SettingsModal({
             Горячие клавиши
           </h3>
           <dl className="settings-shortcuts">
-            <dt>
-              <kbd>⌘ K</kbd>
-            </dt>
-            <dd>Быстрый поиск</dd>
-            <dt>
-              <kbd>⌘ ,</kbd>
-            </dt>
-            <dd>Открыть настройки</dd>
-            <dt>
-              <kbd>Esc</kbd>
-            </dt>
-            <dd>Закрыть окно</dd>
+            {[
+              ["⌘ [", "Назад"],
+              ["⌘ ]", "Вперёд"],
+              ["⌘ \\", "Показать или скрыть темы"],
+              ...sections.map((section, index) => [
+                "⌘ " + (index + 1),
+                section.title,
+              ]),
+              ["⌘ N", "Новая заметка в теме или новый разговор"],
+              ["⌘ K", "Быстрый поиск"],
+              ["⌘ ,", "Настройки"],
+              ["Esc", "Закрыть окно"],
+            ].map(([keys, action]) => (
+              <Fragment key={keys}>
+                <dt>
+                  <kbd>{keys}</kbd>
+                </dt>
+                <dd>{action}</dd>
+              </Fragment>
+            ))}
           </dl>
         </section>
       </div>

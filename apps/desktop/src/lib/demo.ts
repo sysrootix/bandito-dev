@@ -94,10 +94,10 @@ export function demoCreateTopic(
   return created;
 }
 export function demoApplyBrainStructure(vault: VaultSnapshot): Topic[] {
-  return brainFolders.map(([id, title, icon]) => {
+  return brainFolders.map(([id, title, icon, summary]) => {
     const existing = vault.topics.find((topic) => topic.id === id);
     if (existing) return existing;
-    const topic = emptyTopic(id, title, icon, "#453425", "", id === "me");
+    const topic = emptyTopic(id, title, icon, "#453425", summary, id === "me");
     topic.group = "Второй мозг";
     vault.topics.push(topic);
     return topic;

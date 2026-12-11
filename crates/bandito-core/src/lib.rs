@@ -98,10 +98,27 @@ impl Vault {
         };
         let _guard = transaction::lock(&vault.root)?;
         let new_vault = !storage::path(&vault.root, Path::new("topics"))?.try_exists()?;
+        let folder_examples =
+            storage::path(&vault.root, Path::new(".bandito/brain-folder-examples-v1"))?;
+        let needs_examples = !folder_examples.try_exists()?;
         let mut batch = Batch::default();
         if new_vault {
             for topic in starter::topics() {
                 batch.topic(&topic)?;
+            }
+        } else if needs_examples {
+            // The original preset created these folders with an empty summary.
+            for (id, title, icon, summary) in starter::BRAIN_FOLDERS {
+                if let Some(mut topic) = storage::metadata(&vault.root, id)? {
+                    if topic.group == "Второй мозг"
+                        && topic.title == title
+                        && topic.icon == icon
+                        && topic.summary.is_empty()
+                    {
+                        topic.summary = summary.into();
+                        batch.topic(&topic)?;
+                    }
+                }
             }
         }
         if storage::path(&vault.root, Path::new(".bandito/settings.json"))?.try_exists()? {
@@ -111,6 +128,11 @@ impl Vault {
         }
         transaction::rebuild(&vault.root)?;
         batch.apply(&vault.root)?;
+        if needs_examples {
+            // Mark only after committing the migration, including for a fresh vault.
+            // A user may subsequently choose to leave a folder description blank.
+            fs::File::create_new(folder_examples)?.sync_all()?;
+        }
         Ok(vault)
     }
 
@@ -242,18 +264,10 @@ impl Vault {
     }
 
     pub fn apply_brain_structure(&self) -> Result<Vec<Topic>> {
-        const SECTIONS: [(&str, &str, &str); 6] = [
-            ("inbox", "Входящие", "inbox"),
-            ("me", "О себе", "home"),
-            ("projects", "Проекты", "rocket"),
-            ("areas", "Сферы", "layers"),
-            ("knowledge", "База знаний", "book"),
-            ("archive", "Архив", "folder"),
-        ];
         let _guard = transaction::lock(&self.root)?;
         let mut sections = Vec::new();
         let mut batch = Batch::default();
-        for (id, title, icon) in SECTIONS {
+        for (id, title, icon, summary) in starter::BRAIN_FOLDERS {
             let topic = if let Some(existing) = storage::get_topic(&self.root, id)? {
                 existing
             } else {
@@ -261,7 +275,8 @@ impl Vault {
                     !self.topic_dir(id)?.try_exists()?,
                     "existing topic directory has no metadata: {id}"
                 );
-                let topic = empty_topic(id, "Второй мозг", title, icon, id == "me");
+                let mut topic = empty_topic(id, "Второй мозг", title, icon, id == "me");
+                topic.summary = summary.into();
                 batch.topic(&topic)?;
                 topic
             };

@@ -189,6 +189,25 @@
   margin-top: auto;
   padding-top: 14px;
 }
+.brain-folder-guide {
+  margin-bottom: 12px;
+  font-size: 12px;
+}
+.brain-folder-guide summary {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.brain-folder-guide dl {
+  margin: 8px 0 0;
+}
+.brain-folder-guide dt {
+  margin-top: 6px;
+  font-weight: 600;
+}
+.brain-folder-guide dd {
+  margin: 0;
+  color: var(--muted);
+}
 .links-actions {
   flex-wrap: wrap;
   gap: 6px;

@@ -1,0 +1,206 @@
+.markdown-view {
+  color: #d3d2d5;
+  font-size: 15px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.markdown-view :where(h1, h2, h3, h4, h5, h6) {
+  color: var(--text);
+  margin: 1.55em 0 0.45em;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.22;
+}
+.markdown-view h1 {
+  font-size: 1.8em;
+}
+.markdown-view h2 {
+  font-size: 1.45em;
+}
+.markdown-view h3 {
+  font-size: 1.18em;
+}
+.markdown-view h4 {
+  font-size: 1.05em;
+}
+.markdown-view
+  :where(
+    p,
+    ul,
+    ol,
+    blockquote,
+    .md-code,
+    .md-callout,
+    .md-table-scroll,
+    .md-transcript
+  ) {
+  margin: 0.85em 0;
+}
+.markdown-view > :first-child,
+.markdown-view :where(blockquote, li, .md-transcript > div) > :first-child {
+  margin-top: 0;
+}
+.markdown-view > :last-child,
+.markdown-view
+  :where(blockquote, li, .md-callout, .md-transcript > div)
+  > :last-child {
+  margin-bottom: 0;
+}
+.markdown-view strong {
+  color: var(--text);
+  font-weight: 630;
+}
+.markdown-view a {
+  color: #efb47f;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.markdown-view a:hover {
+  color: #ffd1ab;
+}
+.markdown-view :where(ul, ol) {
+  padding-inline-start: 1.7em;
+}
+.markdown-view li :where(ul, ol) {
+  margin: 0.25em 0;
+}
+.markdown-view li + li {
+  margin-top: 0.2em;
+}
+.markdown-view .md-task {
+  list-style: none;
+  position: relative;
+}
+.md-task > input {
+  position: absolute;
+  inset-inline-start: -1.55em;
+  top: 0.42em;
+  width: 1em;
+  height: 1em;
+  margin: 0;
+  accent-color: var(--green);
+}
+.markdown-view hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 1.6em 0;
+}
+.markdown-view blockquote {
+  padding: 0.1em 0 0.1em 1em;
+  color: var(--muted);
+  border-left: 3px solid #505057;
+}
+.markdown-view code,
+.md-code-bar > span {
+  font-family: "JetBrains Mono Variable", ui-monospace, monospace;
+}
+.markdown-view :not(pre) > code {
+  padding: 0.12em 0.34em;
+  border-radius: 4px;
+  color: #f0c8a4;
+  background: var(--hover);
+  font-size: 0.88em;
+}
+.md-code,
+.md-table-scroll,
+.md-transcript {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.md-code {
+  background: var(--rail);
+}
+.md-code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--muted);
+}
+.md-code-bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+}
+.md-code-bar button:hover {
+  color: var(--text);
+}
+.md-code pre {
+  margin: 0;
+  overflow: auto;
+  padding: 14px;
+  font-size: 0.86em;
+  line-height: 1.55;
+}
+.md-table-scroll {
+  overflow-x: auto;
+}
+.md-table-scroll table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92em;
+}
+.md-table-scroll :where(th, td) {
+  padding: 7px 12px;
+  text-align: left;
+  vertical-align: top;
+}
+.md-table-scroll th {
+  color: var(--text);
+  background: var(--surface);
+  font-weight: 550;
+}
+.md-table-scroll td {
+  border-top: 1px solid var(--line);
+}
+.md-callout {
+  --md-tone: #8ac3e0;
+  padding: 12px 15px;
+  border-left: 3px solid var(--md-tone);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--md-tone) 7%, var(--surface));
+}
+.md-callout-tip {
+  --md-tone: #81c2a3;
+}
+.md-callout-warning {
+  --md-tone: #e3ae70;
+}
+.md-callout-note {
+  --md-tone: #aba9cd;
+}
+.md-callout-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9em;
+  font-weight: 600;
+  color: var(--md-tone);
+}
+.md-callout-title + p {
+  margin-top: 4px;
+}
+.md-transcript {
+  background: var(--surface);
+}
+.md-transcript > summary {
+  padding: 12px 14px;
+  font-size: 0.9em;
+  color: var(--muted);
+}
+.md-transcript > summary:hover {
+  color: var(--text);
+}
+.md-transcript[open] > summary > svg:first-child {
+  transform: rotate(90deg);
+}
+.md-transcript > div {
+  padding: 15px;
+  border-top: 1px solid var(--line);
+}
