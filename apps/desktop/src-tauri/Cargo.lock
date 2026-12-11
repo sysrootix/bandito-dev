@@ -419,6 +419,7 @@ dependencies = [
  "csv",
  "dirs 5.0.1",
  "dom_query",
+ "dotenvy",
  "encoding_rs",
  "futures-util",
  "indexmap 2.14.2",
@@ -482,9 +483,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bandito-core",
+ "libc",
  "serde",
  "tempfile",
  "thiserror 2.0.21",
+ "wait-timeout",
 ]
 
 [[package]]
@@ -1269,6 +1272,12 @@ dependencies = [
  "selectors",
  "tendril",
 ]
+
+[[package]]
+name = "dotenvy"
+version = "0.15.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
 name = "downcast-rs"

@@ -187,7 +187,18 @@ pub(super) fn pristine(snapshot: &VaultSnapshot) -> Result<bool> {
     let snapshot = ignore_seed_times(snapshot.clone());
     let temp = tempfile::tempdir()?;
     let seed = Vault::open(temp.path())?.snapshot()?;
-    if ignore_seed_times(seed) == snapshot {
+    let mut seed = ignore_seed_times(seed);
+    if seed == snapshot {
+        return Ok(true);
+    }
+    // Before dynamic public access, each remote assistant started with only today.
+    for ai in &mut seed.settings.ai_connections {
+        if ai.allow_all_public {
+            ai.allow_all_public = false;
+            ai.allowed_topics = vec!["today".into()];
+        }
+    }
+    if seed == snapshot {
         return Ok(true);
     }
     let digest = Sha256::digest(serde_json::to_vec(&snapshot)?);
@@ -265,6 +276,7 @@ mod tests {
         assert!(pristine(&fresh)?);
         let mut legacy = fresh.clone();
         for ai in &mut legacy.settings.ai_connections {
+            ai.allow_all_public = false;
             ai.allowed_topics = ["today", "calls", "tokyo", "product"]
                 .map(String::from)
                 .into();

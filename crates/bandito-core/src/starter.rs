@@ -78,10 +78,7 @@ pub(crate) fn settings() -> VaultSettings {
     ]
     .into_iter()
     .map(|(id, name, icon, color, description)| {
-        let mut allowed_topics = vec!["today".into()];
-        if id == "local" {
-            allowed_topics.push("home".into());
-        }
+        let local = id == "local";
         AiConnection {
             id: id.into(),
             name: name.into(),
@@ -89,7 +86,14 @@ pub(crate) fn settings() -> VaultSettings {
             color: color.into(),
             description: description.into(),
             enabled: false,
-            allowed_topics,
+            allowed_topics: if local {
+                vec!["today".into(), "home".into()]
+            } else {
+                vec![]
+            },
+            allow_all_public: !local,
+            model: None,
+            reasoning_effort: None,
         }
     })
     .collect();

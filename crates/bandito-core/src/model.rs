@@ -47,6 +47,24 @@ pub struct SearchHit {
     pub snippet: String,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ReasoningEffort {
+    Low,
+    Medium,
+    High,
+}
+
+impl ReasoningEffort {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AiConnection {
     pub id: String,
@@ -56,6 +74,23 @@ pub struct AiConnection {
     pub enabled: bool,
     pub description: String,
     pub allowed_topics: Vec<String>,
+    // Omit unset preferences to preserve existing cloud snapshot digests.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_all_public: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<ReasoningEffort>,
+}
+
+impl AiConnection {
+    pub fn allows_topic(&self, topic: &Topic) -> bool {
+        if self.allow_all_public {
+            !topic.private_by_default
+        } else {
+            self.allowed_topics.contains(&topic.id)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

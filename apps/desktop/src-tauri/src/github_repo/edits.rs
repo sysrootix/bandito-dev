@@ -324,8 +324,8 @@ fn prepare(dir: &Path, map: &RepoMap, edit: &QueuedEdit) -> Result<Prepared> {
             return Err("Файл заметки отсутствует в карте репозитория.".into())
         }
         (None, _) => {
-            if map.file_map.len() >= 1000 {
-                return Err("В репозитории уже подключено 1000 заметок.".into());
+            if map.file_map.len() >= super::MAX_FILES {
+                return Err("В репозитории уже подключено 25 000 заметок.".into());
             }
             (new_path(dir, folder, note, map)?, None)
         }
@@ -454,6 +454,7 @@ pub(super) fn flush(vault: &Vault, dir: &Path, id: &str, map: &mut RepoMap) -> R
                     note_id: edit.note.id.clone(),
                     content_sha256: digest(content.as_bytes()),
                     note_sha256: import::note_digest(&edit.note),
+                    dates: None,
                 },
             );
         } else {

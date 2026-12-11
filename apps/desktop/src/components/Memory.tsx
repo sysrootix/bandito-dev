@@ -20,7 +20,12 @@ import {
 } from "lucide-react";
 import { backend, isDesktop } from "../lib/backend";
 import { APP_NAME } from "../config/brand";
-import type { ChatProvider, MemoryAnswer, Topic } from "../lib/model";
+import {
+  scopedTopicIds,
+  type ChatProvider,
+  type MemoryAnswer,
+  type Topic,
+} from "../lib/model";
 import { errorMessage, IconButton } from "./shared";
 import { SelectDropdown } from "./SelectDropdown";
 import { MemoryHarvester } from "./MemoryHarvester";
@@ -133,12 +138,17 @@ export function Memory({
     ? selectedTarget
     : (topics[0]?.id ?? "");
   const [scope, setScope] = useState("");
-  const allowedTopics = topics.filter((topic) =>
-    provider.allowedTopics.includes(topic.id),
-  );
+  const allowedTopics = useMemo(() => {
+    const ids = new Set(provider.allowedTopics);
+    return topics.filter((topic) => ids.has(topic.id));
+  }, [topics, provider.allowedTopics]);
   const askScope = allowedTopics.some((topic) => topic.id === scope)
     ? scope
     : "";
+  const visibleTopicIds = useMemo(
+    () => scopedTopicIds(allowedTopics, askScope),
+    [allowedTopics, askScope],
+  );
   const [attachment, setAttachment] = useState<{
     name: string;
     text: string;
@@ -303,18 +313,32 @@ export function Memory({
         };
         if (tab === "overview") report(answer);
       } else {
-        const result = await askMemory(question, askScope || undefined);
-        exchange = {
-          question,
-          answer: result.answer,
-          sources: result.sources,
-          author: result.providerLabel,
-          step: result.usedAi
-            ? "Ответ подготовил " +
-              result.providerLabel +
-              " по доступным темам."
-            : "Ответ получен с помощью локального поиска.",
-        };
+        const request = askMemory(question, askScope || undefined);
+        // A synchronous failure leaves the draft intact. Once accepted, the
+        // question belongs to the conversation, including any later error.
+        if (meetingQuestion === undefined) setDraft("");
+        try {
+          const result = await request;
+          exchange = {
+            question,
+            answer: result.answer,
+            sources: result.sources,
+            author: result.providerLabel,
+            step: result.usedAi
+              ? "Ответ подготовил " +
+                result.providerLabel +
+                " по доступным темам."
+              : "Ответ получен с помощью локального поиска.",
+          };
+        } catch (cause) {
+          exchange = {
+            question,
+            answer: errorMessage(cause),
+            sources: [],
+            author: APP_NAME,
+            step: "Не удалось получить ответ.",
+          };
+        }
       }
       setThreads((previous) => {
         const list = previous[scopeKey] ?? [];
@@ -334,7 +358,7 @@ export function Memory({
         meetingQuestion === undefined &&
         generation === draftGeneration.current
       ) {
-        setDraft((value) => (value === draft ? "" : value));
+        if (saving) setDraft((value) => (value === draft ? "" : value));
         setAttachment((value) => (value === attachment ? null : value));
         if (saving) setMode("ask");
       }
@@ -410,13 +434,13 @@ export function Memory({
     return entries
       .filter(
         ({ topic, note }) =>
-          (!askScope || topic.id === askScope) &&
+          visibleTopicIds.has(topic.id) &&
           [note.title, note.body, topic.title].some((text) =>
             text.toLocaleLowerCase("ru").includes(needle),
           ),
       )
       .slice(0, 5);
-  }, [entries, needle, tab, mode, dismissed, askScope]);
+  }, [entries, needle, tab, mode, dismissed, visibleTopicIds]);
   function write() {
     setMode("save");
     setDismissed(true);

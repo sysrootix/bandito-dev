@@ -89,7 +89,44 @@ export interface AiConnection {
   enabled: boolean;
   description: string;
   allowed_topics: string[];
+  allow_all_public?: boolean;
+  model?: string | null;
+  reasoning_effort?: "low" | "medium" | "high" | null;
 }
+export function canReadTopic(
+  connection: AiConnection | undefined,
+  topic: Topic,
+) {
+  if (!connection || connection.allow_all_public)
+    return !topic.private_by_default;
+  return (
+    connection.allowed_topics.includes(topic.id) &&
+    (connection.enabled || !topic.private_by_default)
+  );
+}
+
+// A folder filter can only descend through topics the assistant can already read.
+export function scopedTopicIds(allowed: Topic[], root?: string): Set<string> {
+  if (!root) return new Set(allowed.map((topic) => topic.id));
+  const ids = new Set<string>();
+  if (!allowed.some((topic) => topic.id === root)) return ids;
+  const children = new Map<string, string[]>();
+  for (const topic of allowed) {
+    if (!topic.parent_id) continue;
+    const siblings = children.get(topic.parent_id);
+    if (siblings) siblings.push(topic.id);
+    else children.set(topic.parent_id, [topic.id]);
+  }
+  const stack = [root];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (ids.has(id)) continue;
+    ids.add(id);
+    for (const child of children.get(id) ?? []) stack.push(child);
+  }
+  return ids;
+}
+
 export interface AppSource {
   id: string;
   name: string;
@@ -121,6 +158,7 @@ export interface VaultSnapshot {
   topics: Topic[];
   settings: VaultSettings;
 }
+export type RepoStage = "cloning" | "pulling" | "importing" | "pushing";
 export interface LinkedRepo {
   id: string;
   slug: string;

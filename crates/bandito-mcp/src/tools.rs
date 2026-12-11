@@ -219,6 +219,12 @@ impl McpServer {
                         .vault
                         .search(arg("query"), Some(&scope))
                         .map_err(vault_error)?;
+                    if hits.is_empty() {
+                        hits = self
+                            .vault
+                            .search_question(arg("query"), &scope)
+                            .map_err(vault_error)?;
+                    }
                     hits.retain(|hit| scope.contains(&hit.topic_id));
                     json!(hits)
                 }

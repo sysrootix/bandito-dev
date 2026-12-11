@@ -149,7 +149,7 @@ pub(super) async fn discover_environment() -> Result<DiscoveryReport> {
 pub(super) async fn connect_discovered_tool(
     state: State<'_, Shared>,
     tool_id: String,
-    allowed_topics: Vec<String>,
+    allowed_topics: Option<Vec<String>>,
 ) -> Result<String> {
     with_services(state, move |s| {
         let binary = bandito_binary()
@@ -159,17 +159,19 @@ pub(super) async fn connect_discovered_tool(
             .list_topics()
             .map_err(|_| "Не удалось проверить темы.")?;
         if !allowed_topics
+            .as_deref()
+            .unwrap_or_default()
             .iter()
             .all(|id| topics.iter().any(|t| &t.id == id && !t.private_by_default))
         {
             return Err("Выберите доступные темы из списка.".into());
         }
         DiscoveryEnv::system()
-            .connect_tool(
+            .connect_scoped_tool(
                 &tool_id,
                 binary.to_str().ok_or("Не удалось открыть bandito.")?,
                 s.vault.root(),
-                &allowed_topics,
+                allowed_topics.as_deref(),
             )
             .map_err(|_| {
                 "Не удалось изменить настройки приложения. Проверьте доступ к его файлам.".into()
@@ -224,17 +226,34 @@ pub(super) async fn import_granola_now(
     .await
 }
 
+#[derive(serde::Serialize)]
+pub(super) struct CreatedBackup {
+    remote_url: String,
+    status: Option<SyncStatus>,
+    sync_error: Option<String>,
+}
+
 #[tauri::command]
 pub(super) async fn github_create_repo_and_attach(
     state: State<'_, Shared>,
     repo_name: String,
-) -> Result<SyncStatus> {
-    with_services(state, move |s| {
-        let url = bandito_discover::github_create_private_repo(repo_name.trim())
-            .map_err(|_| "Проверьте имя, доступ к GitHub и список репозиториев перед повтором.")?;
-        sync_vault(s, Some(&url)).map_err(|_| {
-            "Репозиторий создан. Для повторной отправки выберите его в списке существующих.".into()
-        })
-    })
-    .await
+) -> Result<CreatedBackup> {
+    with_services(state, move |s| create_backup(s, &repo_name)).await
 }
+
+fn create_backup(s: &super::Services, repo_name: &str) -> Result<CreatedBackup> {
+    let url = bandito_discover::github_create_private_repo(repo_name.trim())
+        .map_err(|_| "Проверьте имя, доступ к GitHub и список репозиториев перед повтором.")?;
+    let (status, sync_error) = match sync_vault(s, Some(&url)) {
+        Ok(status) => (Some(status), None),
+        Err(error) => (None, Some(error)),
+    };
+    Ok(CreatedBackup {
+        remote_url: url,
+        status,
+        sync_error,
+    })
+}
+
+#[cfg(all(test, unix))]
+mod backup_tests;

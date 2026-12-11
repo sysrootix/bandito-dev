@@ -40,7 +40,6 @@
 .account-person,
 .protection-actions,
 .protection-section-title,
-.host-choice,
 .protection-sync,
 .protection-keys-heading {
   display: flex;
@@ -393,49 +392,6 @@
   grid-column: 1 / -1;
 }
 
-.host-list {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-.host-choice {
-  gap: 9px;
-  padding: 10px 12px;
-  min-width: 0;
-  border-radius: 11px;
-  border: 1px solid var(--line);
-  background: var(--canvas);
-}
-.host-choice > svg {
-  flex: none;
-  color: var(--muted);
-}
-.host-choice > span {
-  flex: 1;
-  min-width: 0;
-}
-.host-choice strong,
-.host-choice small {
-  display: block;
-  overflow-wrap: anywhere;
-}
-.host-choice small {
-  color: var(--muted);
-}
-.host-choice strong {
-  font-size: 13px;
-  font-weight: 520;
-}
-.host-choice:hover {
-  background: var(--hover);
-}
-.host-choice[aria-pressed="true"] {
-  border-color: #a2714a;
-}
-.host-choice[aria-pressed="true"] > svg {
-  color: #efac74;
-}
-
 .protection-restore .restore {
   padding: 0;
   border: 0;
@@ -476,9 +432,6 @@
     margin-top: 15px;
     padding-top: 13px;
     gap: 8px;
-  }
-  .host-list {
-    grid-template-columns: 1fr;
   }
   .protection-inline {
     flex-direction: column;

@@ -1,3 +1,8 @@
+mod ssh;
+mod transport;
+pub use ssh::valid_ssh_remote;
+pub use transport::wait_for_command;
+
 use anyhow::{bail, ensure, Context, Result};
 use bandito_core::{model::SyncStatus, Vault, VaultFileGuard};
 use std::{
@@ -6,6 +11,25 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
 };
+
+#[derive(Debug, thiserror::Error)]
+#[error("Git history contains private vault files. Check the backup before syncing.")]
+pub struct PrivateHistory;
+
+#[derive(Debug, thiserror::Error)]
+#[error("The configured Git fetch or push URL does not match the selected backup.")]
+pub struct DestinationMismatch;
+
+pub fn github_slug(url: &str) -> Option<&str> {
+    let slug = [
+        "https://github.com/",
+        "ssh://git@github.com/",
+        "git@github.com:",
+    ]
+    .iter()
+    .find_map(|prefix| url.strip_prefix(prefix))?;
+    Some(slug.strip_suffix(".git").unwrap_or(slug))
+}
 
 // Protect both layouts when a working tree contains files from different versions.
 const PRIVATE_PATHS: &[&str] = &[
@@ -22,11 +46,19 @@ const PRIVATE_PATHS: &[&str] = &[
     ".kora/cloud-session.json",
     ".kora/calendars.json",
     ".kora/secrets",
+    ".kora/google-accounts.json",
+    ".kora/linked",
+    ".kora/linked-maps",
+    ".kora/linked-repos.json",
 ];
 
 fn git() -> Command {
     let mut cmd = Command::new("git");
+    if std::env::var_os("GIT_SSH_COMMAND").is_none() && std::env::var_os("GIT_SSH").is_none() {
+        cmd.env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes -oConnectTimeout=10");
+    }
     cmd.env("GIT_TERMINAL_PROMPT", "0")
+        .env("GH_PROMPT_DISABLED", "1")
         // A noninteractive rebase keeps each original commit message.
         .env("GIT_EDITOR", "true")
         .env("GIT_ALLOW_PROTOCOL", "https:http:ssh:git:file");
@@ -47,16 +79,42 @@ fn value(out: Output) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_owned())
 }
 
+// Let Git ask the same GitHub CLI used by discovery for HTTPS credentials.
+// Existing system helpers still run first. No token enters argv or local maps.
+pub fn github_credentials(cmd: &mut Command, gh: Option<&Path>) {
+    if let Some(path) = gh.and_then(Path::to_str) {
+        let quoted = path.replace("'", "'\\''");
+        cmd.args([
+            "-c",
+            &format!(
+                "credential.https://github.com.helper=!'{}' auth git-credential",
+                quoted
+            ),
+        ]);
+    }
+}
+
 /// Git-backed backup & multi-device sync engine for a Bandito vault.
 pub struct SyncEngine {
     root: PathBuf,
+    gh: PathBuf,
+    network_timeout: std::time::Duration,
 }
 
 impl SyncEngine {
     pub fn new(root: impl AsRef<Path>) -> Self {
         Self {
             root: root.as_ref().to_path_buf(),
+            gh: "gh".into(),
+            network_timeout: transport::TIMEOUT,
         }
+    }
+
+    pub fn with_github_cli(mut self, path: Option<PathBuf>) -> Self {
+        if let Some(path) = path {
+            self.gh = path;
+        }
+        self
     }
 
     pub fn root(&self) -> &Path {
@@ -65,12 +123,19 @@ impl SyncEngine {
 
     // Pin both paths so a vault beneath another working tree cannot stage its parent's files.
     fn run(&self, args: &[&str]) -> Result<Output> {
-        output(
-            git()
-                .current_dir(&self.root)
-                .args(["--git-dir=.git", "--work-tree=."])
-                .args(args),
-        )
+        let mut cmd = git();
+        let network = matches!(args.first(), Some(&"fetch" | &"push" | &"ls-remote"));
+        if network {
+            github_credentials(&mut cmd, Some(&self.gh));
+        }
+        cmd.current_dir(&self.root)
+            .args(["--git-dir=.git", "--work-tree=."])
+            .args(args);
+        if network {
+            Ok(transport::output(&mut cmd, self.network_timeout)?)
+        } else {
+            output(&mut cmd)
+        }
     }
 
     fn read(&self, args: &[&str]) -> Result<String> {
@@ -112,7 +177,7 @@ impl SyncEngine {
             Err(err) => return Err(err.into()),
         };
         let mut additions = String::new();
-        for &rule in PRIVATE_PATHS {
+        for &rule in PRIVATE_PATHS.iter().chain([&"/.kora"]) {
             if !previous.lines().any(|line| line == rule) {
                 additions.push_str(rule);
                 additions.push('\n');
@@ -142,10 +207,15 @@ impl SyncEngine {
             )?)?;
         }
         self.configure_identity()?;
-        self.ensure_ignores()
+        self.prepare_index()
     }
 
     pub fn set_remote(&self, url: &str) -> Result<()> {
+        let _guard = VaultFileGuard::acquire(&self.root)?;
+        self.set_remote_locked(url)
+    }
+
+    fn set_remote_locked(&self, url: &str) -> Result<()> {
         ensure!(!url.trim().is_empty(), "Remote URL is empty");
         let previous = self.optional(&["config", "--get", "remote.origin.url"])?;
         if previous.as_deref() == Some(url) {
@@ -223,7 +293,7 @@ impl SyncEngine {
         self.commit_locked(message)
     }
 
-    fn commit_locked(&self, message: &str) -> Result<Option<String>> {
+    fn prepare_index(&self) -> Result<()> {
         let git_dir = self.git_dir()?;
         for operation in [
             "rebase-merge",
@@ -238,6 +308,17 @@ impl SyncEngine {
             );
         }
         self.ensure_ignores()?;
+        self.read(&["rm", "--cached", "-r", "--ignore-unmatch", "--", ".kora"])?;
+        ensure!(
+            self.read(&["ls-files", "--others", "--exclude-standard", "--", ".kora"])?
+                .is_empty(),
+            "Legacy vault files must remain ignored"
+        );
+        Ok(())
+    }
+
+    fn commit_locked(&self, message: &str) -> Result<Option<String>> {
+        self.prepare_index()?;
         // Nested .gitignore exceptions and previously tracked files can override the
         // root rules. Check both before staging private material.
         let mut args = vec![
@@ -266,13 +347,55 @@ impl SyncEngine {
         Ok(Some(self.read(&["rev-parse", "--short", "HEAD"])?))
     }
 
-    fn check_private_history(&self, revisions: &str) -> Result<()> {
-        let mut args = vec!["rev-list", "--full-history", "-1", revisions, "--"];
+    fn check_private_history(&self, revisions: &str, outgoing: bool) -> Result<()> {
+        let mut args = vec![
+            "log",
+            "--format=%H",
+            "--full-history",
+            "--diff-merges=separate",
+            "--no-renames",
+        ];
+        // A migration may delete private paths that were already backed up by an
+        // older client. Incoming deletions still need scrutiny before rebase.
+        if outgoing {
+            args.push("--diff-filter=AMT");
+        }
+        args.extend(["-1", revisions, "--"]);
         args.extend_from_slice(PRIVATE_PATHS);
-        ensure!(
-            self.read(&args)?.is_empty(),
-            "Git history contains private vault files. Check the backup before syncing."
-        );
+        if outgoing {
+            args.push(":(exclude,top,literal).kora/secrets/.secrets.lock");
+        }
+        ensure!(self.read(&args)?.is_empty(), PrivateHistory);
+        if outgoing {
+            // Old versions committed an empty synchronization lock. Check every
+            // version that the push would introduce, including intermediate commits.
+            let changes = self.read(&[
+                "log",
+                "--format=",
+                "--raw",
+                "--no-abbrev",
+                "--full-history",
+                "--diff-merges=separate",
+                "--no-renames",
+                "--diff-filter=AMT",
+                revisions,
+                "--",
+                ".kora/secrets/.secrets.lock",
+            ])?;
+            if !changes.is_empty() {
+                // Git computes the correct empty blob ID for either object format.
+                let empty_blob = self.read(&["hash-object", "--stdin"])?;
+                for line in changes.lines().filter(|line| !line.is_empty()) {
+                    let mut fields = line.split_ascii_whitespace();
+                    let mode = fields.nth(1);
+                    ensure!(
+                        matches!(mode, Some("100644" | "100755"))
+                            && fields.nth(1) == Some(empty_blob.as_str()),
+                        PrivateHistory
+                    );
+                }
+            }
+        }
         Ok(())
     }
 
@@ -305,30 +428,73 @@ impl SyncEngine {
         value(rebase).map(|_| ())
     }
 
+    /// Check each effective URL, including push-only overrides and Git rewrites.
+    pub fn verify_destination(&self, chosen: &str) -> Result<()> {
+        for args in [
+            &["remote", "get-url", "--all", "origin"][..],
+            &["remote", "get-url", "--push", "--all", "origin"][..],
+        ] {
+            let urls = self.read(args)?;
+            ensure!(
+                !urls.is_empty()
+                    && urls.lines().all(|url| {
+                        url == chosen
+                            || github_slug(chosen)
+                                .zip(github_slug(url))
+                                .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+                    }),
+                DestinationMismatch
+            );
+        }
+        Ok(())
+    }
+
+    /// Keep selecting, validating and using the destination inside one vault lock.
+    pub fn sync_verified_remote(&self, target: &str, configure: bool) -> Result<SyncStatus> {
+        let guard = VaultFileGuard::acquire(&self.root)?;
+        if configure {
+            self.set_remote_locked(target)?;
+        }
+        self.verify_destination(target)?;
+        self.sync_locked(&guard)
+    }
+
     pub fn sync_remote(&self) -> Result<SyncStatus> {
         let guard = VaultFileGuard::acquire(&self.root)?;
+        self.sync_locked(&guard)
+    }
+
+    fn sync_locked(&self, guard: &VaultFileGuard) -> Result<SyncStatus> {
         let branch = self
             .optional(&["symbolic-ref", "--quiet", "--short", "HEAD"])?
             .context("Switch to a local branch before syncing the vault")?;
         self.commit_locked("Save vault changes")?;
-        if self
-            .optional(&["config", "--get", "remote.origin.url"])?
-            .is_some()
-        {
+        if let Some(url) = self.optional(&["config", "--get", "remote.origin.url"])? {
             let reference = format!("refs/heads/{branch}");
-            let remote_ref =
-                self.run(&["ls-remote", "--exit-code", "--heads", "origin", &reference])?;
+            let ssh = if url.starts_with("ssh://") {
+                Some(ssh::Destination::parse(&url).context("Invalid SSH repository address")?)
+            } else {
+                None
+            };
+            let probe = ["ls-remote", "--exit-code", "--heads", "origin", &reference];
+            let mut remote_ref = self.run(&probe)?;
+            if !remote_ref.status.success() && remote_ref.status.code() != Some(2) {
+                if let Some(destination) = ssh {
+                    destination.initialize(self.network_timeout)?;
+                    remote_ref = self.run(&probe)?;
+                }
+            }
             if remote_ref.status.code() == Some(2) {
-                self.check_private_history("HEAD")?;
+                self.check_private_history("HEAD", true)?;
             } else {
                 value(remote_ref)?;
                 // Check the fetched history before Git can check out a private file
                 // over an ignored local credential. Rebase onto that exact revision.
                 self.read(&["fetch", "origin", &reference])?;
-                self.check_private_history("HEAD..FETCH_HEAD")?;
-                self.check_private_history("FETCH_HEAD..HEAD")?;
+                self.check_private_history("HEAD..FETCH_HEAD", false)?;
+                self.check_private_history("FETCH_HEAD..HEAD", true)?;
                 let original = self.read(&["rev-parse", "HEAD"])?;
-                let rebase = self.rebase_vault(&guard);
+                let rebase = self.rebase_vault(guard);
                 if rebase.is_err() {
                     let git_dir = self.git_dir()?;
                     if git_dir.join("rebase-merge").try_exists()?
@@ -376,8 +542,11 @@ impl SyncEngine {
         fs::create_dir_all(parent)?;
         let staging = tempfile::tempdir_in(parent)?;
         let checkout = staging.path().join("vault");
-        value(output(
-            git().args(["clone", "--", remote_url]).arg(&checkout),
+        let mut clone = git();
+        github_credentials(&mut clone, Some(Path::new("gh")));
+        value(transport::output(
+            clone.args(["clone", "--", remote_url]).arg(&checkout),
+            transport::TIMEOUT,
         )?)?;
         let engine = Self::new(&checkout);
         // A bare origin can default to an unborn or unrelated branch after main was pushed.

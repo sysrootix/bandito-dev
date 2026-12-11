@@ -211,12 +211,29 @@ function isGithubAddress(address: string) {
     address,
   );
 }
+function validSshPath(path: string) {
+  const parts = path.replace(/^\/(?:~\/)?/, "").split("/");
+  return (
+    path.startsWith("/") &&
+    parts.every(
+      (part) =>
+        part !== "." && part !== ".." && /^[A-Za-z0-9._@+-]+$/.test(part),
+    )
+  );
+}
 function isServerAddress(address: string) {
   try {
     const parsed = new URL(address);
+    if (parsed.protocol === "ssh:") {
+      const raw =
+        /^ssh:\/\/(?:[a-z0-9][a-z0-9._-]*@)?(?:[a-z0-9][a-z0-9._-]*|\[[a-f0-9:.]+\])(?::([0-9]+))?(\/.*)$/i.exec(
+          address,
+        );
+      return !!raw && (!raw[1] || Number(raw[1]) > 0) && validSshPath(raw[2]);
+    }
     return (
-      (parsed.protocol === "ssh:" ||
-        (parsed.protocol === "https:" && !parsed.username)) &&
+      parsed.protocol === "https:" &&
+      !parsed.username &&
       !!parsed.hostname &&
       !parsed.password &&
       parsed.pathname.length > 1 &&
@@ -229,12 +246,10 @@ function isServerAddress(address: string) {
   }
 }
 function hostAddress(alias: string, path: string) {
-  if (
-    !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(alias) ||
-    !/^(?:~?\/)[A-Za-z0-9._/@+-]+$/.test(path)
-  )
-    return "";
-  return `ssh://${alias}${path.startsWith("/") ? path : "/" + path}`;
+  const remotePath = path.startsWith("~/") ? "/" + path : path;
+  return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(alias) && validSshPath(remotePath)
+    ? `ssh://${alias}${remotePath}`
+    : "";
 }
 
 function GitBackup({
@@ -255,6 +270,8 @@ function GitBackup({
   const [sshAddress, setSshAddress] = useState("");
   const [repoName, setRepoName] = useState(APP_NAME.toLowerCase() + "-vault");
   const [repo, setRepo] = useState("");
+  const [createdRepo, setCreatedRepo] = useState("");
+  const [retryUrl, setRetryUrl] = useState("");
   const [alias, setAlias] = useState("");
   const [path, setPath] = useState(`~/${APP_NAME.toLowerCase()}-vault.git`);
   const [action, setAction] = useState("");
@@ -269,6 +286,11 @@ function GitBackup({
 
   useEffect(() => {
     let active = true;
+    function didSync(event: Event) {
+      active = false; // A delayed initial query must not overwrite the new status.
+      setStatus((event as CustomEvent<SyncStatus>).detail);
+    }
+    window.addEventListener("vault-backup-synced", didSync);
     backend
       .status()
       .then((result) => {
@@ -283,6 +305,7 @@ function GitBackup({
       });
     return () => {
       active = false;
+      window.removeEventListener("vault-backup-synced", didSync);
     };
   }, [report]);
 
@@ -303,17 +326,36 @@ function GitBackup({
       ) {
         throw new Error("Проверьте адрес репозитория.");
       }
-      const result =
-        source === "create"
-          ? await backend.githubCreate(repoName.trim())
-          : await backend.sync(target, source === "list");
+      let result: SyncStatus;
+      if (source === "create") {
+        const created = await backend.githubCreate(repoName.trim());
+        setGithubAddress(created.remote_url);
+        const slug = created.remote_url
+          .slice("https://github.com/".length)
+          .replace(/\.git$/, "");
+        setCreatedRepo(slug);
+        setRepo(slug);
+        if (refreshDiscovery) {
+          await refreshDiscovery().catch((cause) =>
+            report(errorMessage(cause)),
+          );
+        }
+        if (!created.status) {
+          setRetryUrl(created.remote_url);
+          throw new Error(
+            "Репозиторий создан. " +
+              (created.sync_error || "Не удалось отправить копию."),
+          );
+        }
+        result = created.status;
+      } else {
+        result = await backend.sync(target, source === "list");
+      }
+      setRetryUrl("");
       setStatus(result);
       if (area === "github") setGithubAddress(result.remote_url || target);
       else setSshAddress(result.remote_url || target);
-      await reload();
-      if (source === "create" && refreshDiscovery) {
-        await refreshDiscovery().catch((cause) => report(errorMessage(cause)));
-      }
+      await reload().catch((cause) => report(errorMessage(cause)));
       setFeedback({
         area,
         error: "",
@@ -363,7 +405,9 @@ function GitBackup({
   }
 
   const address = hostAddress(alias, path.trim());
-  const repos = github?.repos.filter((slug) => githubUrl(slug)) || [];
+  const repos = Array.from(
+    new Set([createdRepo, ...(github?.repos || [])]),
+  ).filter((slug) => githubUrl(slug));
   const savedRemote = status?.remote_url || "";
   return (
     <>
@@ -509,6 +553,15 @@ function GitBackup({
           </fieldset>
           {action === "github" && <p role="status">Подключаем репозиторий…</p>}
           {notice("github")}
+          {retryUrl && (
+            <button
+              className="pill"
+              disabled={!!action}
+              onClick={() => void attach("github", retryUrl, "list")}
+            >
+              Повторить отправку
+            </button>
+          )}
         </section>
         <section className="backup protection-block">
           <div className="section-line">
@@ -516,8 +569,8 @@ function GitBackup({
             <h2>Свой сервер · VPS / SSH</h2>
           </div>
           <p className="protection-description">
-            Сохраняйте копию на своём сервере через защищённое соединение. Для
-            этого на сервере нужен готовый Git-репозиторий.
+            Выберите сервер с установленным Git. Если по указанному SSH-пути ещё
+            нет репозитория, {APP_NAME} создаст его при подключении.
           </p>
           <p className="muted">
             {!discovery
@@ -536,32 +589,31 @@ function GitBackup({
             )}
           <fieldset disabled={!!action} className="fields protection-controls">
             {!!discovery?.ssh_hosts.length && (
-              <div className="host-list">
-                {discovery.ssh_hosts.map((host) => (
-                  <button
-                    key={host.alias}
-                    className="host-choice"
-                    type="button"
-                    aria-pressed={alias === host.alias}
-                    onClick={() => setAlias(host.alias)}
-                  >
-                    <Server size={15} />
-                    <span>
-                      <strong>{host.alias}</strong>
-                      {host.hostname && (
-                        <small>
-                          {host.user ? host.user + "@" : ""}
-                          {host.hostname}
-                          {host.port ? ":" + host.port : ""}
-                        </small>
-                      )}
-                    </span>
-                    {alias === host.alias && <Check size={14} />}
-                  </button>
-                ))}
+              <div className="protection-repo-field">
+                <label htmlFor="ssh-host">Сохранённый сервер</label>
+                <SelectDropdown
+                  id="ssh-host"
+                  label="Сохранённый сервер"
+                  placeholder="Выберите сервер"
+                  alwaysSearchable
+                  disabled={!!action}
+                  value={alias}
+                  onChange={setAlias}
+                  options={discovery.ssh_hosts.map((host) => ({
+                    value: host.alias,
+                    label: host.hostname
+                      ? host.alias +
+                        " · " +
+                        (host.user ? host.user + "@" : "") +
+                        host.hostname +
+                        (host.port ? ":" + host.port : "")
+                      : host.alias,
+                    icon: <Server size={15} />,
+                  }))}
+                />
               </div>
             )}
-            {alias && (
+            {!!discovery?.ssh_hosts.length && (
               <form
                 className="protection-inline"
                 onSubmit={(event) => {
@@ -570,11 +622,14 @@ function GitBackup({
                 }}
               >
                 <label>
-                  Путь к репозиторию на {alias}
+                  {alias
+                    ? "Путь к репозиторию на " + alias
+                    : "Путь к репозиторию"}
                   <input
                     required
                     spellCheck={false}
                     autoCapitalize="none"
+                    disabled={!alias}
                     value={path}
                     onChange={(e) => setPath(e.target.value)}
                   />
@@ -763,8 +818,8 @@ export function Protection({
           </button>
         </div>
         <p className="protection-key-privacy">
-          {APP_NAME} шифрует ключи на этом устройстве. Доступ агентов к отдельным
-          учётным записям можно включить в разделе «Пароли».
+          {APP_NAME} шифрует ключи на этом устройстве. Доступ агентов к
+          отдельным учётным записям можно включить в разделе «Пароли».
         </p>
         {secrets.length ? (
           secrets.map((s) => (

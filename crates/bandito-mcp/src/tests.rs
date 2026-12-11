@@ -90,6 +90,32 @@ fn folder_links_only_reveal_visible_parents() {
 }
 
 #[test]
+fn public_scope_searches_new_nested_notes_in_natural_language() {
+    let (_dir, server) = server(None);
+    let public = server
+        .vault()
+        .create_topic_nested("Экспедиция", "Планы", "folder", false, Some("today"))
+        .unwrap();
+    let private = server
+        .vault()
+        .create_topic_nested("Закрытая", "Планы", "folder", false, Some("home"))
+        .unwrap();
+    for topic in [&public, &private] {
+        server
+            .vault()
+            .create_note(&topic.id, "Маршрут", "Ремонт палатки займёт день.", "test")
+            .unwrap();
+    }
+    let rows = content(call(
+        &server,
+        "search_memory",
+        json!({"query": "Что известно о ремонте палатки?"}),
+    ));
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    assert_eq!(rows[0]["topic_id"], public.id);
+}
+
+#[test]
 fn scoped_topic_listing_search_and_writes() {
     let (_dir, mut server) = server(None);
     let public = content(call(&server, "list_topics", json!({})));

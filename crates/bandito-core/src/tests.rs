@@ -15,6 +15,22 @@ fn settings_without_an_avatar_keep_their_original_wire_format() -> Result<()> {
 }
 
 #[test]
+fn legacy_manual_access_survives_round_trip_without_widening() -> Result<()> {
+    let mut value = serde_json::to_value(&VaultSettings::default().ai_connections[0])?;
+    value.as_object_mut().unwrap().remove("allow_all_public");
+    value["allowed_topics"] = serde_json::json!(["today"]);
+    let connection: crate::model::AiConnection = serde_json::from_value(value.clone())?;
+    assert!(!connection.allow_all_public);
+    assert_eq!(serde_json::to_value(&connection)?, value);
+    let topics = crate::starter::topics();
+    assert!(connection.allows_topic(&topics[0]));
+    let mut later = topics[0].clone();
+    later.id = "new-folder".into();
+    assert!(!connection.allows_topic(&later));
+    Ok(())
+}
+
+#[test]
 fn onboarding_roundtrips_and_rebuilds_a_damaged_index() -> Result<()> {
     let dir = tempdir()?;
     let vault = Vault::open(dir.path())?;
@@ -36,8 +52,9 @@ fn onboarding_roundtrips_and_rebuilds_a_damaged_index() -> Result<()> {
         let allowed: &[&str] = if ai.id == "local" {
             &["today", "home"]
         } else {
-            &["today"]
+            &[]
         };
+        assert_eq!(ai.allow_all_public, ai.id != "local");
         assert_eq!(ai.allowed_topics, allowed);
     }
     assert_eq!(snapshot.settings.ai_connections.len(), 5);

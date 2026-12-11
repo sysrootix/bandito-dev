@@ -192,7 +192,7 @@ fn legacy_edit<T>(
 
 struct Server<'a> {
     command: &'a str,
-    args: [&'a str; 5],
+    args: Vec<&'a str>,
 }
 
 impl DiscoveryEnv {
@@ -203,24 +203,38 @@ impl DiscoveryEnv {
         vault_path: &Path,
         allowed_topics: &[String],
     ) -> Result<String> {
+        self.connect_scoped_tool(tool_id, bandito_bin, vault_path, Some(allowed_topics))
+    }
+
+    /// Without explicit IDs, the MCP server resolves all non-private topics per request.
+    pub fn connect_scoped_tool(
+        &self,
+        tool_id: &str,
+        bandito_bin: &str,
+        vault_path: &Path,
+        allowed_topics: Option<&[String]>,
+    ) -> Result<String> {
         ensure!(!bandito_bin.trim().is_empty(), "Missing Bandito executable");
         ensure!(!vault_path.as_os_str().is_empty(), "Missing vault path");
         ensure!(
             allowed_topics
+                .unwrap_or_default()
                 .iter()
                 .all(|s| !s.is_empty() && !s.contains(',')),
             "Topics must be individual topic IDs"
         );
-        let topics = allowed_topics.join(",");
+        let topics = allowed_topics.map(|ids| ids.join(","));
+        let mut args = vec![
+            "--vault",
+            vault_path.to_str().context("Vault path must be UTF-8")?,
+            "mcp",
+        ];
+        if let Some(topics) = topics.as_deref() {
+            args.extend(["--topics", topics]);
+        }
         let server = Server {
             command: bandito_bin,
-            args: [
-                "--vault",
-                vault_path.to_str().context("Vault path must be UTF-8")?,
-                "mcp",
-                "--topics",
-                &topics,
-            ],
+            args,
         };
         self.edit_client(Client::from_id(tool_id)?, Edit::Connect(&server))?;
         Ok(format!("{tool_id} connected"))
@@ -412,12 +426,16 @@ fn edit_toml(text: &str, edit: Edit, memory_cli: Option<&Path>) -> Result<Option
                 || !entry
                     .get("args")
                     .and_then(Item::as_array)
-                    .is_some_and(|args| args.iter().map(|v| v.as_str()).eq(server.args.map(Some)))
+                    .is_some_and(|args| {
+                        args.iter()
+                            .map(|v| v.as_str())
+                            .eq(server.args.iter().copied().map(Some))
+                    })
             {
                 entry.insert("command", toml_edit::value(server.command));
                 entry.insert(
                     "args",
-                    toml_edit::value(server.args.into_iter().collect::<Array>()),
+                    toml_edit::value(server.args.iter().copied().collect::<Array>()),
                 );
                 changed = true;
             }

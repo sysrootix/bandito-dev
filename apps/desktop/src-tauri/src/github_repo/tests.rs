@@ -1,4 +1,4 @@
-use super::{connect, disconnect, save_note, sync, RepoTarget};
+use super::{disconnect, save_note, LinkedRepoSyncResult, RepoTarget, Result};
 use bandito_core::{model::Note, NoteEdit, Vault};
 use std::{
     fs,
@@ -9,6 +9,13 @@ use tempfile::TempDir;
 
 const HELLO: &str = "00-inbox/hello.md";
 const README: &str = "20-projects/own/app/README.md";
+
+fn connect(vault: &Vault, target: &RepoTarget) -> Result<LinkedRepoSyncResult> {
+    super::connect(vault, target, &|_| {})
+}
+fn sync(vault: &Vault, id: &str) -> Result<LinkedRepoSyncResult> {
+    super::sync(vault, id, &|_| {})
+}
 
 fn git(repo: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -787,4 +794,148 @@ fn local_only_note_deletion_and_sparse_file_collisions_leave_remote_untouched() 
     let result = sync(&f.vault, &id).unwrap();
     assert_eq!(result.repo.status, "synced");
     assert_eq!(git(&f.remote(), &["rev-parse", "HEAD"]), old);
+}
+
+#[test]
+fn history_dates_survive_clone_and_correct_legacy_imports_without_losing_edits() {
+    let f = Fixture::new();
+    let file = "проекты/План работы.MD";
+    let edited = "проекты/Черновик.md";
+    let created = "2022-02-03T04:05:06+00:00";
+    let updated = "2024-03-04T05:06:07+00:00";
+    let commit = |date: &str| {
+        git(&f.peer, &["add", "."]);
+        let output = Command::new("git")
+            .current_dir(&f.peer)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_DATE", date)
+            .env("GIT_COMMITTER_DATE", date)
+            .args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "commit",
+                "-m",
+                "Dated fixture",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+    };
+    write(&f.peer, file, "FirstVersionMarker");
+    write(&f.peer, edited, "LocalDraftMarker");
+    commit(created);
+    write(&f.peer, file, "FinalVersionMarker");
+    commit(updated);
+    git(&f.peer, &["push"]);
+
+    let (id, checkout) = f.connect();
+    let saved = note(&f.vault, "FinalVersionMarker");
+    assert_eq!(saved.created_at, created);
+    assert_eq!(saved.updated_at, updated);
+    let draft = note(&f.vault, "LocalDraftMarker");
+    assert_eq!(draft.created_at, created);
+    assert_eq!(draft.updated_at, created);
+
+    // Reproduce a previous release: shallow repository, map with no dates,
+    // and notes stamped with their import time. One note is edited elsewhere.
+    git(&checkout, &["fetch", "--depth=1", "origin"]);
+    assert_eq!(
+        git(&checkout, &["rev-parse", "--is-shallow-repository"]),
+        "true"
+    );
+    let mut map = super::load_map(&f.vault, &id).unwrap();
+    for entry in map.file_map.values_mut() {
+        entry.dates = None;
+    }
+    super::save_map(&f.vault, &id, &map).unwrap();
+    for n in [&saved, &draft] {
+        let file = f
+            .vault
+            .root()
+            .join("topics")
+            .join(&n.topic_id)
+            .join("notes")
+            .join(format!("{}.md", n.id));
+        let contents = fs::read_to_string(&file)
+            .unwrap()
+            .replace(created, "2025-01-01T00:00:00+00:00")
+            .replace(updated, "2025-01-01T00:00:00+00:00");
+        fs::write(file, contents).unwrap();
+    }
+    f.vault
+        .update_note(&draft.topic_id, &draft.id, "IndependentEditMarker")
+        .unwrap();
+    let local_time = note(&f.vault, "IndependentEditMarker").updated_at;
+    let result = sync(&f.vault, &id).unwrap();
+    assert_eq!(result.updated_notes, 2);
+    assert_eq!(
+        git(&checkout, &["rev-parse", "--is-shallow-repository"]),
+        "false"
+    );
+    let migrated = note(&f.vault, "FinalVersionMarker");
+    assert_eq!(
+        (
+            migrated.id,
+            migrated.created_at.as_str(),
+            migrated.updated_at.as_str()
+        ),
+        (saved.id, created, updated)
+    );
+    let local = note(&f.vault, "IndependentEditMarker");
+    assert_eq!(
+        (local.id, local.created_at.as_str(), local.updated_at),
+        (draft.id, created, local_time)
+    );
+    assert_eq!(sync(&f.vault, &id).unwrap().updated_notes, 0);
+    assert_eq!(
+        git(&f.remote(), &["show", &format!("HEAD:{edited}")]),
+        "LocalDraftMarker"
+    );
+}
+
+#[test]
+fn new_note_is_pushed_after_importing_over_one_thousand_files() {
+    let f = Fixture::new();
+    for n in 0..1001 {
+        write(&f.peer, &format!("archive/{n}.md"), "Archived fixture");
+    }
+    git(&f.peer, &["add", "archive"]);
+    git(&f.peer, &["commit", "-m", "Seed large notebook"]);
+    git(&f.peer, &["push"]);
+
+    let (id, checkout) = f.connect();
+    let repo = super::lookup(&f.vault, &id).unwrap();
+    assert_eq!(repo.note_count, 1004);
+    let remote = f.remote();
+    let before = git(&remote, &["rev-parse", "HEAD"]);
+    let note = f.save(
+        &id,
+        &repo.root_topic_id,
+        NoteEdit::Create {
+            title: "New entry",
+            body: "AfterLimitMarker",
+            source: "Test",
+        },
+    );
+    let result = sync(&f.vault, &id).unwrap();
+    assert_eq!(result.pushed_commits, 1);
+    assert_eq!(result.repo.note_count, 1005);
+    let map = super::load_map(&f.vault, &id).unwrap();
+    assert!(map.outbox.is_empty());
+    let (path, _) = map
+        .file_map
+        .iter()
+        .find(|(_, e)| e.note_id == note.id)
+        .unwrap();
+    assert_eq!(
+        git(&remote, &["show", &format!("HEAD:{path}")]),
+        "# New entry\n\nAfterLimitMarker"
+    );
+    assert_eq!(git(&remote, &["rev-parse", "HEAD^"]), before);
+    assert_eq!(
+        git(&remote, &["rev-parse", "HEAD"]),
+        git(&checkout, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(sync(&f.vault, &id).unwrap().pushed_commits, 0);
 }

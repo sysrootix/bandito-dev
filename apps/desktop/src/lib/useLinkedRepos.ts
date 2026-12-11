@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { errorMessage } from "../components/shared";
 import { backend, isDesktop } from "./backend";
-import type { LinkedRepo, LinkedRepoSyncResult } from "./model";
+import type { LinkedRepo, LinkedRepoSyncResult, RepoStage } from "./model";
 
 function changed(result: LinkedRepoSyncResult, previous?: LinkedRepo) {
   return !!(
@@ -17,6 +17,7 @@ function changed(result: LinkedRepoSyncResult, previous?: LinkedRepo) {
 export function useLinkedRepos(reload: () => Promise<void>) {
   const [repos, setRepos] = useState<LinkedRepo[]>([]);
   const [pending, setPending] = useState("");
+  const [stage, setStage] = useState<RepoStage | null>(null);
   const [error, setError] = useState("");
   const [listError, setListError] = useState("");
   const inFlight = useRef(false);
@@ -45,6 +46,13 @@ export function useLinkedRepos(reload: () => Promise<void>) {
       if (inFlight.current || !alive.current) return false;
       inFlight.current = true;
       setPending(key);
+      setStage(
+        key === "connect"
+          ? "cloning"
+          : key === "focus" || key.startsWith("disconnect:")
+            ? null
+            : "pulling",
+      );
       if (!quiet) setError("");
       try {
         const needsReload = await job();
@@ -61,6 +69,7 @@ export function useLinkedRepos(reload: () => Promise<void>) {
         if (alive.current) {
           await refresh().catch(() => {});
           setPending("");
+          setStage(null);
         }
         inFlight.current = false;
       }
@@ -84,7 +93,7 @@ export function useLinkedRepos(reload: () => Promise<void>) {
           for (const repo of await refresh()) {
             if (!active) break;
             try {
-              const result = await backend.syncLinkedRepo(repo.id);
+              const result = await backend.syncLinkedRepo(repo.id, setStage);
               needsReload = changed(result, repo) || needsReload;
             } catch {
               // Pull can update the vault before push reports an error.
@@ -125,19 +134,20 @@ export function useLinkedRepos(reload: () => Promise<void>) {
   return {
     repos,
     pending,
+    stage,
     error,
     listError,
     refresh,
     clearError: () => setError(""),
     connect: (address: string) =>
       run("connect", async () => {
-        await backend.connectGithubRepo(address);
+        await backend.connectGithubRepo(address, setStage);
         return true;
       }),
     sync: (id: string) =>
       run(id, async () =>
         changed(
-          await backend.syncLinkedRepo(id),
+          await backend.syncLinkedRepo(id, setStage),
           repos.find((repo) => repo.id === id),
         ),
       ),

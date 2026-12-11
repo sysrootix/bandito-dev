@@ -18,10 +18,9 @@ use bandito_core::model::{
 };
 use bandito_core::{NoteEdit, Vault};
 use bandito_secrets::{SecretMeta, SecretVault};
-use bandito_sync::SyncEngine;
+use bandito_sync::{github_slug, SyncEngine};
 use std::{
     path::Path,
-    process::Command,
     sync::{Arc, Mutex},
 };
 use tauri::State;
@@ -283,59 +282,23 @@ fn valid_remote(url: &str) -> bool {
     if url.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
         return false;
     }
+    if url.starts_with("ssh://") {
+        return bandito_sync::valid_ssh_remote(url);
+    }
     if let Some(path) = url.strip_prefix("git@github.com:") {
         return path
             .split_once('/')
             .is_some_and(|(owner, repo)| !owner.is_empty() && !repo.is_empty());
     }
     tauri::Url::parse(url).is_ok_and(|u| {
-        matches!(u.scheme(), "https" | "ssh")
+        u.scheme() == "https"
             && u.host_str().is_some()
             && u.password().is_none()
-            && (u.scheme() == "ssh" || u.username().is_empty())
+            && u.username().is_empty()
             && u.path().len() > 1
             && u.query().is_none()
             && u.fragment().is_none()
     })
-}
-
-fn github_slug(url: &str) -> Option<&str> {
-    let slug = [
-        "https://github.com/",
-        "ssh://git@github.com/",
-        "git@github.com:",
-    ]
-    .iter()
-    .find_map(|prefix| url.strip_prefix(prefix))?;
-    Some(slug.strip_suffix(".git").unwrap_or(slug))
-}
-
-fn verify_git_destination(root: &Path, chosen: &str) -> Result<()> {
-    // An existing origin may have its own push URL or a global Git URL rewrite.
-    // Check every effective destination before syncing any vault contents.
-    for options in [vec!["--all"], vec!["--push", "--all"]] {
-        let output = Command::new("git")
-            .current_dir(root)
-            .args(["--git-dir=.git", "--work-tree=.", "remote", "get-url"])
-            .args(options)
-            .arg("origin")
-            .output()
-            .map_err(|_| "Не удалось проверить адрес хранилища.")?;
-        let urls = std::str::from_utf8(&output.stdout)
-            .map_err(|_| "Не удалось прочитать адрес хранилища.")?;
-        if !output.status.success()
-            || urls.lines().next().is_none()
-            || !urls.lines().all(|url| {
-                url == chosen
-                    || github_slug(chosen)
-                        .zip(github_slug(url))
-                        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
-            })
-        {
-            return Err("В настройках Git указан другой адрес для этой копии. Проверьте адрес получения и отправки.".into());
-        }
-    }
-    Ok(())
 }
 
 #[tauri::command]
@@ -362,22 +325,24 @@ fn sync_vault(s: &Services, remote_url: Option<&str>) -> Result<SyncStatus> {
     if !valid_remote(target) {
         return Err("Проверьте адрес хранилища. Используйте HTTPS или SSH.".into());
     }
-    if !status.is_git_repo {
-        s.sync
-            .init_repo()
-            .map_err(|_| "Не удалось подготовить папку")?;
-    }
+    // Existing vaults can still have legacy metadata staged by an older release.
+    s.sync
+        .init_repo()
+        .map_err(|_| "Не удалось подготовить папку для копии. Проверьте состояние Git.")?;
     cloud::verify_local_files_ignored(s.vault.root())?;
-    if let Some(url) = address {
-        s.sync
-            .set_remote(url)
-            .map_err(|_| "Не удалось сохранить адрес")?;
-    }
-    verify_git_destination(s.vault.root(), target)?;
-    let result = s
-        .sync
-        .sync_remote()
-        .map_err(|_| "Копия не отправлена. Проверьте сеть и доступ к хранилищу.")?;
+    let result = s.sync.sync_verified_remote(target, address.is_some()).map_err(|error| {
+        if error.is::<bandito_sync::DestinationMismatch>() {
+            return "В настройках Git указан другой адрес для этой копии. Проверьте адрес получения и отправки.";
+        }
+        if error.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::TimedOut) {
+            return "Сервер не ответил вовремя. Повторите синхронизацию.";
+        }
+        if error.is::<bandito_sync::PrivateHistory>() {
+            "В истории Git есть приватные файлы. Отправка остановлена. Проверьте историю резервной копии."
+        } else {
+            "Копия не отправлена. Проверьте сеть и доступ к хранилищу."
+        }
+    })?;
     if !result.is_git_repo || result.remote_url.is_none() || !result.synced {
         return Err("Хранилище пока не подтвердило синхронизацию.".into());
     }
@@ -437,7 +402,7 @@ pub fn run() {
     };
     let services = Services {
         vault: Vault::open(&root).expect("Не удалось открыть память"),
-        sync: SyncEngine::new(&root),
+        sync: SyncEngine::new(&root).with_github_cli(discovery::executable("gh")),
     };
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -555,7 +520,8 @@ mod tests {
 
     #[test]
     fn changing_the_origin_does_not_push_to_an_old_destination() {
-        use super::{verify_git_destination, Command, SyncEngine};
+        use super::SyncEngine;
+        use std::process::Command;
         let root = tempfile::tempdir().unwrap();
         let git = SyncEngine::new(root.path());
         git.init_repo().unwrap();
@@ -569,7 +535,7 @@ mod tests {
             .unwrap();
         assert!(status.success());
         git.set_remote(selected).unwrap();
-        assert!(verify_git_destination(root.path(), selected).is_err());
+        assert!(git.verify_destination(selected).is_err());
         assert!(Command::new("git")
             .current_dir(root.path())
             .args([
@@ -582,7 +548,7 @@ mod tests {
             .status()
             .unwrap()
             .success());
-        verify_git_destination(root.path(), selected).unwrap();
+        git.verify_destination(selected).unwrap();
     }
 
     #[test]

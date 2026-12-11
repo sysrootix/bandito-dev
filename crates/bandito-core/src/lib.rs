@@ -484,6 +484,12 @@ impl Vault {
         index::search(&transaction::connection(&self.root)?, query, allowed_topics)
     }
 
+    /// Find excerpts for a natural-language question inside an explicit access scope.
+    pub fn search_question(&self, question: &str, allowed: &[String]) -> Result<Vec<SearchHit>> {
+        let _guard = transaction::lock(&self.root)?;
+        index::search_question(&transaction::connection(&self.root)?, question, allowed)
+    }
+
     pub fn import_plugin_output(&self, output: &PluginOutput) -> Result<usize> {
         self.import_plugin_items(&output.plugin_id, &output.items, None)
     }

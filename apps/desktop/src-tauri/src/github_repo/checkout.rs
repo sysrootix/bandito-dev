@@ -1,12 +1,12 @@
 use super::{meta_path, repo_id, LinkedRepo, RepoTarget, Result, Vault};
+use bandito_sync::github_credentials;
 use std::{
-    fs,
+    fs::{self, File},
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Duration,
 };
-use wait_timeout::ChildExt;
 
 const INVALID: &str = "Укажите репозиторий GitHub в формате owner/repo или его HTTPS/SSH-адрес.";
 const CHECKOUT: &str = "Локальная папка связи изменилась. Проверьте адрес, ветку и каталог Git.";
@@ -63,11 +63,10 @@ pub(super) fn checkout_path(vault: &Vault, slug: &str) -> Result<PathBuf> {
 
 // Keep credentials and raw command diagnostics out of stored errors. Redirect
 // stdout to a private temporary file so a long listing cannot deadlock a pipe.
-fn run_bytes(cmd: &mut Command, message: &str) -> Result<Vec<u8>> {
+fn run_output(cmd: &mut Command, message: &str) -> Result<File> {
     let mut stdout = tempfile::tempfile().map_err(|_| message)?;
     cmd.env("GIT_TERMINAL_PROMPT", "0")
         .env("GH_PROMPT_DISABLED", "1")
-        .env("GIT_LITERAL_PATHSPECS", "1")
         .env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes -oConnectTimeout=10")
         .env("GIT_EDITOR", "true")
         .env("GIT_LFS_SKIP_SMUDGE", "1")
@@ -92,28 +91,20 @@ fn run_bytes(cmd: &mut Command, message: &str) -> Result<Vec<u8>> {
     ] {
         cmd.env_remove(key);
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    let mut child = cmd.spawn().map_err(|_| message)?;
-    match child.wait_timeout(Duration::from_secs(60)) {
-        Ok(Some(status)) if status.success() => (),
-        Ok(Some(_)) => return Err(message.into()),
-        _ => {
-            #[cfg(unix)]
-            unsafe {
-                libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
-            }
-            let _ = child.kill();
-            let _ = child.wait();
+    match bandito_sync::wait_for_command(cmd, Duration::from_secs(60)) {
+        Ok(status) if status.success() => (),
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
             return Err("Git не ответил вовремя. Повторите синхронизацию.".into());
         }
+        _ => return Err(message.into()),
     }
     stdout.seek(SeekFrom::Start(0)).map_err(|_| message)?;
+    Ok(stdout)
+}
+
+fn run_bytes(cmd: &mut Command, message: &str) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    stdout
+    run_output(cmd.env("GIT_LITERAL_PATHSPECS", "1"), message)?
         .take(32 * 1024 * 1024 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| message)?;
@@ -149,21 +140,6 @@ fn git_cmd(dir: &Path) -> Command {
     ]);
     cmd
 }
-// Let Git ask the same GitHub CLI used by discovery for HTTPS credentials.
-// Existing system helpers still run first. No token enters argv or local maps.
-fn github_credentials(cmd: &mut Command, gh: Option<&Path>) {
-    if let Some(path) = gh.and_then(Path::to_str) {
-        let quoted = path.replace("'", "'\\''");
-        cmd.args([
-            "-c",
-            &format!(
-                "credential.https://github.com.helper=!'{}' auth git-credential",
-                quoted
-            ),
-        ]);
-    }
-}
-
 pub(super) fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let error = match args.first().copied() {
         Some("push" | "pull" | "fetch") => NETWORK,
@@ -175,6 +151,27 @@ pub(super) fn git(dir: &Path, args: &[&str]) -> Result<String> {
     }
     run(cmd.args(args), error)
 }
+/// History can exceed the in-memory limit for a single Git command. The caller
+/// reads this private file one NUL-delimited record at a time.
+pub(super) fn history(dir: &Path) -> Result<File> {
+    run_output(
+        git_cmd(dir).env("GIT_LITERAL_PATHSPECS", "0").args([
+            "log",
+            "--topo-order",
+            "--format=%x00%ct",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--diff-merges=combined",
+            "--diff-filter=AM",
+            "HEAD",
+            "--",
+            ":(icase,glob)**/*.md",
+        ]),
+        "Не удалось прочитать историю файлов Git.",
+    )
+}
+
 fn no_operation(dir: &Path) -> Result<()> {
     for name in [
         "rebase-merge",
@@ -222,8 +219,7 @@ pub(super) fn clone_or_reuse(target: &RepoTarget, dir: &Path) -> Result<()> {
                     .arg(&dest)
                     .args([
                         "--",
-                        "--depth",
-                        "50",
+                        "--single-branch",
                         "--no-checkout",
                         "--no-recurse-submodules",
                     ]),
@@ -242,8 +238,7 @@ pub(super) fn clone_or_reuse(target: &RepoTarget, dir: &Path) -> Result<()> {
                 "-c",
                 "core.hooksPath=/dev/null",
                 "clone",
-                "--depth",
-                "50",
+                "--single-branch",
                 "--no-local",
                 "--no-checkout",
                 "--no-recurse-submodules",
@@ -279,7 +274,7 @@ pub(super) fn clone_or_reuse(target: &RepoTarget, dir: &Path) -> Result<()> {
     if head(&dest)?.is_some() {
         git(&dest, &["checkout", "--quiet"])?;
     } else {
-        // Shallow cloning an unborn repository installs no fetch refspec.
+        // An unborn repository may have no fetch refspec.
         git(
             &dest,
             &[
@@ -417,7 +412,14 @@ pub(super) fn ahead(dir: &Path) -> Result<usize> {
         .map_err(|_| CHECKOUT.into())
 }
 pub(super) fn pull(dir: &Path, branch: &str) -> Result<()> {
-    git(dir, &["fetch", "--no-recurse-submodules", "origin"])?;
+    // Older versions cloned just 50 commits. Recover the full branch history
+    // before dating those notes, including when the branch tip has not moved.
+    let mut fetch = vec!["fetch", "--no-recurse-submodules"];
+    if git(dir, &["rev-parse", "--is-shallow-repository"])? == "true" {
+        fetch.push("--unshallow");
+    }
+    fetch.push("origin");
+    git(dir, &fetch)?;
     if tracking(dir)?.is_none() {
         return Ok(());
     }
