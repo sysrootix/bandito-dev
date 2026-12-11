@@ -171,8 +171,8 @@ impl LinkedImport<'_> {
         let (topic, created) = match storage::metadata(self.vault.root(), id)? {
             Some(topic) => {
                 ensure!(
-                    topic.parent_id.as_deref() == parent && (!private || topic.private_by_default),
-                    "Папка «{title}» перемещена или её настройки доступа изменились."
+                    topic.parent_id.as_deref() == parent,
+                    "Папка «{title}» перемещена в другое место."
                 );
                 (topic, false)
             }
