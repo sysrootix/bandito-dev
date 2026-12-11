@@ -204,6 +204,30 @@ function hostAddress(alias: string, path: string) {
     : "";
 }
 
+function formatBackupDisplay(
+  target: "github" | "vps",
+  remoteUrl: string,
+): { title: string; subtitle: string } {
+  const trimmed = remoteUrl.trim();
+  if (target === "github") {
+    const match =
+      /(?:github\.com[:/])([\w.-]+\/[\w.-]+?)(?:\.git)?$/i.exec(trimmed);
+    if (match?.[1]) {
+      return { title: match[1], subtitle: trimmed };
+    }
+    return { title: trimmed, subtitle: "" };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.hostname) {
+      return { title: parsed.hostname, subtitle: trimmed };
+    }
+  } catch {
+    // Fallback to raw address below.
+  }
+  return { title: trimmed, subtitle: "" };
+}
+
 function GitBackup({
   hasCloudCopy,
   refreshDiscovery,
@@ -227,6 +251,8 @@ function GitBackup({
   const [alias, setAlias] = useState("");
   const [path, setPath] = useState(`~/${APP_NAME.toLowerCase()}-vault.git`);
   const [action, setAction] = useState("");
+  const [editingGithub, setEditingGithub] = useState(false);
+  const [editingVps, setEditingVps] = useState(false);
   const lock = useRef(false);
   const [feedback, setFeedback] = useState({
     area: "",
@@ -253,8 +279,14 @@ function GitBackup({
     setAction("disconnect");
     try {
       setStatus(await backend.disconnectBackup(target));
-      if (target === "github") { setGithubAddress(""); setRetryUrl(""); }
-      else setSshAddress("");
+      if (target === "github") {
+        setGithubAddress("");
+        setRetryUrl("");
+        setEditingGithub(false);
+      } else {
+        setSshAddress("");
+        setEditingVps(false);
+      }
       setFeedback({ area: target === "github" ? "github" : "ssh", message: "Копия отключена.", error: "" });
     } catch (cause) { report(errorMessage(cause)); }
     finally { lock.current = false; setAction(""); }
@@ -328,8 +360,13 @@ function GitBackup({
       }
       setRetryUrl("");
       setStatus(result);
-      if (area === "github") setGithubAddress(result.github?.remote_url || target);
-      else setSshAddress(result.vps?.remote_url || target);
+      if (area === "github") {
+        setGithubAddress(result.github?.remote_url || target);
+        setEditingGithub(false);
+      } else {
+        setSshAddress(result.vps?.remote_url || target);
+        setEditingVps(false);
+      }
       await reload().catch((cause) => report(errorMessage(cause)));
       setFeedback({
         area,
@@ -383,14 +420,81 @@ function GitBackup({
   const repos = Array.from(
     new Set([createdRepo, ...(github?.repos || [])]),
   ).filter((slug) => githubUrl(slug));
-  function targetStatus(target: "github" | "vps") {
+  const githubConnected = !!status?.github;
+  const vpsConnected = !!status?.vps;
+
+  function renderConnectedCard(target: "github" | "vps") {
     const backup = status?.[target];
     if (!backup) return null;
-    return <div className="protection-caption">
-      {isDesktop ? "Подключено" : "Демо-копия"} · <span className="selectable-text">{backup.remote_url}</span>
-      <p>{backup.synced ? "Копия актуальна" : "Ожидает синхронизации"}</p>
-      <button className="pill" disabled={!!action} onClick={() => void disconnect(target)}>Отключить</button>
-    </div>;
+    const display = formatBackupDisplay(target, backup.remote_url);
+    const area = target === "github" ? "github" : "ssh";
+    const isEditing = target === "github" ? editingGithub : editingVps;
+    const toggleEdit = () => {
+      if (target === "github") setEditingGithub((value) => !value);
+      else setEditingVps((value) => !value);
+    };
+    const isSyncing = action === area;
+
+    return (
+      <div
+        className="protection-connected-card"
+        data-synced={backup.synced ? "true" : "false"}
+      >
+        <div className="protection-connected-head">
+          <span
+            className={
+              "protection-connected-dot" + (backup.synced ? " synced" : "")
+            }
+            aria-hidden="true"
+          />
+          <div className="protection-connected-info">
+            <strong className="protection-connected-name selectable-text">
+              {display.title}
+            </strong>
+            <span className="protection-connected-state">
+              {!isDesktop && "Демо-копия · "}
+              {backup.synced ? "Копия актуальна" : "Ожидает синхронизации"}
+            </span>
+          </div>
+        </div>
+        {display.subtitle && (
+          <code className="protection-connected-url selectable-text">
+            {display.subtitle}
+          </code>
+        )}
+        <div className="protection-connected-actions">
+          <button
+            type="button"
+            className="primary"
+            disabled={!!action}
+            onClick={() => void attach(area, backup.remote_url)}
+          >
+            <RefreshCw
+              size={14}
+              className={isSyncing ? "protection-spin" : ""}
+            />
+            {isSyncing ? "Синхронизация…" : "Синхронизировать"}
+          </button>
+          <button
+            type="button"
+            className="pill"
+            disabled={!!action}
+            aria-expanded={isEditing}
+            onClick={toggleEdit}
+          >
+            {isEditing ? "Скрыть настройки" : "Изменить"}
+          </button>
+          <button
+            type="button"
+            className="protection-disconnect"
+            disabled={!!action}
+            onClick={() => void disconnect(target)}
+          >
+            Отключить
+          </button>
+        </div>
+      </div>
+    );
   }
   return (
     <>
@@ -405,25 +509,57 @@ function GitBackup({
           </span>
           <ChevronDown size={16} />
         </summary>
-        <details className="protection-disclosure" onToggle={event => {
-          if (event.currentTarget.open) void loadSelection();
-        }}>
-          <summary>Какие заметки копировать</summary>
-          <p>Общие заметки входят в обе копии. Приватные можно выбрать по одной.</p>
-          {selectionLoaded && privateNotes.length === 0 && <p>Приватных заметок пока нет.</p>}
-          {privateNotes.map(note => <label key={note.id}>
-            <input type="checkbox" disabled={!!action} checked={selection.includes(note.id)} onChange={async event => {
-              const next = event.target.checked ? [...selection, note.id] : selection.filter(id => id !== note.id);
-              setAction("selection");
-              try {
-                setSelection(await backend.backupNoteSelection(next));
-                setStatus(await backend.status());
-              }
-              catch (cause) { report(errorMessage(cause)); }
-              finally { setAction(""); }
-            }} /> {note.label}
-          </label>)}
-        </details>
+        <div className="protection-selection-block">
+          <details
+            className="protection-disclosure"
+            onToggle={(event) => {
+              if (event.currentTarget.open) void loadSelection();
+            }}
+          >
+            <summary>
+              Какие заметки копировать <ChevronDown size={13} />
+            </summary>
+            <div className="protection-selection-body">
+              <p className="protection-caption">
+                Общие заметки входят в обе копии. Приватные можно выбрать по
+                одной.
+              </p>
+              {selectionLoaded && privateNotes.length === 0 && (
+                <p className="protection-empty">Приватных заметок пока нет.</p>
+              )}
+              {privateNotes.length > 0 && (
+                <div className="protection-note-list">
+                  {privateNotes.map((note) => (
+                    <label key={note.id} className="protection-note-item">
+                      <input
+                        type="checkbox"
+                        disabled={!!action}
+                        checked={selection.includes(note.id)}
+                        onChange={async (event) => {
+                          const next = event.target.checked
+                            ? [...selection, note.id]
+                            : selection.filter((id) => id !== note.id);
+                          setAction("selection");
+                          try {
+                            setSelection(
+                              await backend.backupNoteSelection(next),
+                            );
+                            setStatus(await backend.status());
+                          } catch (cause) {
+                            report(errorMessage(cause));
+                          } finally {
+                            setAction("");
+                          }
+                        }}
+                      />
+                      <span>{note.label}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+          </details>
+        </div>
         <section className="backup protection-block">
           <div className="section-line">
             <Github size={19} />
@@ -444,110 +580,121 @@ function GitBackup({
             Храните копию памяти в закрытом репозитории своего GitHub. Доступ к
             ней будет у вас и у тех, кого вы пригласите.
           </p>
-          <p className="muted">
-            {!github
-              ? "Ищем GitHub на компьютере…"
-              : github.authenticated
-                ? `GitHub подключён${github.username ? " · @" + github.username : ""}`
-                : github.gh_installed
-                  ? "Чтобы выбрать закрытый репозиторий из списка, войдите через GitHub CLI. Также можно вставить адрес вручную."
-                  : "Вставьте адрес закрытого репозитория. Чтобы создать новый прямо здесь, подключите GitHub CLI."}
-          </p>
-          {targetStatus("github")}
-          <fieldset disabled={!!action} className="fields protection-controls">
-            {github?.authenticated && (
-              <>
-                <form
-                  className="protection-inline"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void attach("github", "", "create");
-                  }}
-                >
-                  <label>
-                    Новый приватный репозиторий
-                    <input
-                      required
-                      value={repoName}
-                      spellCheck={false}
-                      autoCapitalize="none"
-                      onChange={(e) => setRepoName(e.target.value)}
-                    />
-                  </label>
-                  <button
-                    className="pill"
-                    disabled={!repoComponent.test(repoName.trim())}
-                  >
-                    Создать приватный репозиторий
-                  </button>
-                </form>
-                {repos.length > 0 && (
+          {!githubConnected && (
+            <p className="muted">
+              {!github
+                ? "Ищем GitHub на компьютере…"
+                : github.authenticated
+                  ? `GitHub подключён${github.username ? " · @" + github.username : ""}`
+                  : github.gh_installed
+                    ? "Чтобы выбрать закрытый репозиторий из списка, войдите через GitHub CLI. Также можно вставить адрес вручную."
+                    : "Вставьте адрес закрытого репозитория. Чтобы создать новый прямо здесь, подключите GitHub CLI."}
+            </p>
+          )}
+          {renderConnectedCard("github")}
+          {(!githubConnected || editingGithub) && (
+            <fieldset disabled={!!action} className="fields protection-controls">
+              {githubConnected && (
+                <p className="muted protection-edit-hint">
+                  {github?.authenticated
+                    ? `GitHub подключён${github.username ? " · @" + github.username : ""}. Выберите другой репозиторий или укажите адрес вручную.`
+                    : "Укажите новый адрес закрытого репозитория."}
+                </p>
+              )}
+              {github?.authenticated && (
+                <>
                   <form
                     className="protection-inline"
                     onSubmit={(event) => {
                       event.preventDefault();
-                      void attach("github", githubUrl(repo), "list");
+                      void attach("github", "", "create");
                     }}
                   >
-                    <div className="protection-repo-field">
-                      <label htmlFor="github-repo">Выбрать существующий</label>
-                      <SelectDropdown
-                        id="github-repo"
-                        label="Выбрать существующий"
-                        value={repo}
-                        disabled={!!action}
-                        onChange={setRepo}
-                        options={[
-                          { value: "", label: "Выберите из списка" },
-                          ...repos.map((slug) => ({
-                            value: slug,
-                            label: slug,
-                            icon: <Github size={15} />,
-                          })),
-                        ]}
+                    <label>
+                      Новый приватный репозиторий
+                      <input
+                        required
+                        value={repoName}
+                        spellCheck={false}
+                        autoCapitalize="none"
+                        onChange={(e) => setRepoName(e.target.value)}
                       />
-                    </div>
-                    <button className="pill" disabled={!repos.includes(repo)}>
-                      Подключить
+                    </label>
+                    <button
+                      className="pill"
+                      disabled={!repoComponent.test(repoName.trim())}
+                    >
+                      Создать приватный репозиторий
                     </button>
                   </form>
-                )}
-              </>
-            )}
-            <details
-              className="protection-disclosure"
-              open={!github?.authenticated || !!githubAddress || undefined}
-            >
-              <summary>
-                Указать адрес GitHub вручную <ChevronDown size={13} />
-              </summary>
-              <form
-                className="protection-inline"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void attach("github", githubAddress);
-                }}
+                  {repos.length > 0 && (
+                    <form
+                      className="protection-inline"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void attach("github", githubUrl(repo), "list");
+                      }}
+                    >
+                      <div className="protection-repo-field">
+                        <label htmlFor="github-repo">Выбрать существующий</label>
+                        <SelectDropdown
+                          id="github-repo"
+                          label="Выбрать существующий"
+                          value={repo}
+                          disabled={!!action}
+                          onChange={setRepo}
+                          options={[
+                            { value: "", label: "Выберите из списка" },
+                            ...repos.map((slug) => ({
+                              value: slug,
+                              label: slug,
+                              icon: <Github size={15} />,
+                            })),
+                          ]}
+                        />
+                      </div>
+                      <button className="pill" disabled={!repos.includes(repo)}>
+                        Подключить
+                      </button>
+                    </form>
+                  )}
+                </>
+              )}
+              <details
+                className="protection-disclosure"
+                open={!github?.authenticated || undefined}
               >
-                <label>
-                  Адрес приватного репозитория
-                  <input
-                    required
-                    spellCheck={false}
-                    autoCapitalize="none"
-                    placeholder="https://github.com/имя/память.git"
-                    value={githubAddress}
-                    onChange={(e) => setGithubAddress(e.target.value)}
-                  />
-                </label>
-                <button
-                  className="pill"
-                  disabled={!isGithubAddress(githubAddress.trim())}
+                <summary>
+                  Указать адрес GitHub вручную <ChevronDown size={13} />
+                </summary>
+                <form
+                  className="protection-inline"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void attach("github", githubAddress);
+                  }}
                 >
-                  Синхронизировать
-                </button>
-              </form>
-            </details>
-          </fieldset>
+                  <label>
+                    Адрес приватного репозитория
+                    <input
+                      required
+                      spellCheck={false}
+                      autoCapitalize="none"
+                      placeholder="https://github.com/имя/память.git"
+                      value={githubAddress}
+                      onChange={(e) => setGithubAddress(e.target.value)}
+                    />
+                  </label>
+                  <button
+                    className="pill"
+                    disabled={!isGithubAddress(githubAddress.trim())}
+                  >
+                    Синхронизировать
+                  </button>
+                </form>
+              </details>
+            </fieldset>
+          )}
           {action === "github" && <p role="status">Подключаем репозиторий…</p>}
           {notice("github")}
           {retryUrl && (
@@ -569,105 +716,109 @@ function GitBackup({
             Выберите сервер с установленным Git. Если по указанному SSH-пути ещё
             нет репозитория, {APP_NAME} создаст его при подключении.
           </p>
-          <p className="muted">
-            {!discovery
-              ? "Ищем сохранённые серверы…"
-              : discovery.ssh_hosts.length
-                ? "Нашли сохранённые подключения на этом компьютере. Выберите сервер."
-                : "Сохранённых подключений пока нет. Введите адрес сервера вручную."}
-          </p>
-          {targetStatus("vps")}
-          <fieldset disabled={!!action} className="fields protection-controls">
-            {!!discovery?.ssh_hosts.length && (
-              <div className="protection-repo-field">
-                <label htmlFor="ssh-host">Сохранённый сервер</label>
-                <SelectDropdown
-                  id="ssh-host"
-                  label="Сохранённый сервер"
-                  placeholder="Выберите сервер"
-                  alwaysSearchable
-                  disabled={!!action}
-                  value={alias}
-                  onChange={setAlias}
-                  options={discovery.ssh_hosts.map((host) => ({
-                    value: host.alias,
-                    label: host.hostname
-                      ? host.alias +
-                        " · " +
-                        (host.user ? host.user + "@" : "") +
-                        host.hostname +
-                        (host.port ? ":" + host.port : "")
-                      : host.alias,
-                    icon: <Server size={15} />,
-                  }))}
-                />
-              </div>
-            )}
-            {!!discovery?.ssh_hosts.length && (
-              <form
-                className="protection-inline"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void attach("ssh", address);
-                }}
-              >
-                <label>
-                  {alias
-                    ? "Путь к репозиторию на " + alias
-                    : "Путь к репозиторию"}
-                  <input
-                    required
-                    spellCheck={false}
-                    autoCapitalize="none"
-                    disabled={!alias}
-                    value={path}
-                    onChange={(e) => setPath(e.target.value)}
+          {!vpsConnected && (
+            <p className="muted">
+              {!discovery
+                ? "Ищем сохранённые серверы…"
+                : discovery.ssh_hosts.length
+                  ? "Нашли сохранённые подключения на этом компьютере. Выберите сервер."
+                  : "Сохранённых подключений пока нет. Введите адрес сервера вручную."}
+            </p>
+          )}
+          {renderConnectedCard("vps")}
+          {(!vpsConnected || editingVps) && (
+            <fieldset disabled={!!action} className="fields protection-controls">
+              {!!discovery?.ssh_hosts.length && (
+                <div className="protection-repo-field">
+                  <label htmlFor="ssh-host">Сохранённый сервер</label>
+                  <SelectDropdown
+                    id="ssh-host"
+                    label="Сохранённый сервер"
+                    placeholder="Выберите сервер"
+                    alwaysSearchable
+                    disabled={!!action}
+                    value={alias}
+                    onChange={setAlias}
+                    options={discovery.ssh_hosts.map((host) => ({
+                      value: host.alias,
+                      label: host.hostname
+                        ? host.alias +
+                          " · " +
+                          (host.user ? host.user + "@" : "") +
+                          host.hostname +
+                          (host.port ? ":" + host.port : "")
+                        : host.alias,
+                      icon: <Server size={15} />,
+                    }))}
                   />
-                </label>
-                <button className="pill" disabled={!address}>
-                  Подключить и синхронизировать
-                </button>
-              </form>
-            )}
-            {alias && !address && (
-              <small className="muted">
-                Укажите путь от / или ~/ либо введите полный SSH-адрес вручную.
-              </small>
-            )}
-            <details
-              className="protection-disclosure"
-              open={!discovery?.ssh_hosts.length || !!sshAddress || undefined}
-            >
-              <summary>
-                Указать адрес сервера вручную <ChevronDown size={13} />
-              </summary>
-              <form
-                className="protection-inline"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void attach("ssh", sshAddress);
-                }}
-              >
-                <label>
-                  Адрес репозитория (SSH или HTTPS)
-                  <input
-                    required
-                    placeholder="ssh://git@server/путь/память.git"
-                    value={sshAddress}
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    onChange={(e) => setSshAddress(e.target.value)}
-                  />
-                </label>
-                <button
-                  className="pill"
-                  disabled={!isServerAddress(sshAddress.trim())}
+                </div>
+              )}
+              {!!discovery?.ssh_hosts.length && (
+                <form
+                  className="protection-inline"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void attach("ssh", address);
+                  }}
                 >
-                  Синхронизировать
-                </button>
-              </form>
-            </details>
-          </fieldset>
+                  <label>
+                    {alias
+                      ? "Путь к репозиторию на " + alias
+                      : "Путь к репозиторию"}
+                    <input
+                      required
+                      spellCheck={false}
+                      autoCapitalize="none"
+                      disabled={!alias}
+                      value={path}
+                      onChange={(e) => setPath(e.target.value)}
+                    />
+                  </label>
+                  <button className="pill" disabled={!address}>
+                    Подключить и синхронизировать
+                  </button>
+                </form>
+              )}
+              {alias && !address && (
+                <small className="muted">
+                  Укажите путь от / или ~/ либо введите полный SSH-адрес вручную.
+                </small>
+              )}
+              <details
+                className="protection-disclosure"
+                open={!discovery?.ssh_hosts.length || undefined}
+              >
+                <summary>
+                  Указать адрес сервера вручную <ChevronDown size={13} />
+                </summary>
+                <form
+                  className="protection-inline"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void attach("ssh", sshAddress);
+                  }}
+                >
+                  <label>
+                    Адрес репозитория (SSH или HTTPS)
+                    <input
+                      required
+                      placeholder="ssh://git@server/путь/память.git"
+                      value={sshAddress}
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      onChange={(e) => setSshAddress(e.target.value)}
+                    />
+                  </label>
+                  <button
+                    className="pill"
+                    disabled={!isServerAddress(sshAddress.trim())}
+                  >
+                    Синхронизировать
+                  </button>
+                </form>
+              </details>
+            </fieldset>
+          )}
           {action === "ssh" && <p role="status">Подключаем сервер…</p>}
           {notice("ssh")}
         </section>
