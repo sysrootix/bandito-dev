@@ -28,6 +28,7 @@ import avatar from "./assets/bandito-avatar.png";
 import "./styles/loading.css";
 import { APP_NAME } from "./config/brand";
 import { backend, isDesktop } from "./lib/backend";
+import { useI18n } from "./lib/i18n";
 import { listenForInterfaceSounds, listenForTypingSounds, playSound } from "./lib/sound";
 import { AccountButton, AuthScreen } from "./components/AuthScreen";
 import { UpdateBanner } from "./components/UpdateBanner";
@@ -51,6 +52,7 @@ import {
   initialNavigation,
   listenForHistorySwipe,
   navigate,
+  sectionTitle,
   sections,
   type Section,
   type SettingsTab,
@@ -76,6 +78,7 @@ import { TopicView } from "./components/TopicView";
 import { errorMessage, IconButton, Mark } from "./components/shared";
 const PasswordsView = lazy(() => import("./components/PasswordsView"));
 export default function App() {
+  const { tr } = useI18n();
   useEffect(listenForInterfaceSounds, []);
   useEffect(listenForTypingSounds, []);
   const [newAccount, setNewAccount] = useState(false);
@@ -109,8 +112,9 @@ export default function App() {
     };
   }, [refreshSession]);
   useEffect(() => {
-    if (!session?.signed_in) document.title = "Аккаунт · " + APP_NAME;
-  }, [session?.signed_in]);
+    if (!session?.signed_in)
+      document.title = tr("Аккаунт", "Account") + " · " + APP_NAME;
+  }, [session?.signed_in, tr]);
 
   if (!session) {
     return (
@@ -124,12 +128,12 @@ export default function App() {
           className={statusError ? "boot-error" : "loading-pill"}
           role={statusError ? "alert" : "status"}
         >
-          {statusError || "Проверяем аккаунт…"}
+          {statusError || tr("Проверяем аккаунт…", "Checking account…")}
         </p>
         {statusError && (
           <>
             <button className="pill" onClick={() => void refreshSession()}>
-              Проверить ещё раз
+              {tr("Проверить ещё раз", "Try again")}
             </button>
             <button
               className="text-button"
@@ -140,7 +144,7 @@ export default function App() {
                   .catch((e) => setStatusError(errorMessage(e)))
               }
             >
-              Выйти на этом устройстве
+              {tr("Выйти на этом устройстве", "Sign out on this device")}
             </button>
           </>
         )}
@@ -180,6 +184,7 @@ function Workspace({
   updateSession: (next: CloudSessionStatus) => void;
   refreshSession: () => Promise<void>;
 }) {
+  const { tr, locale } = useI18n();
   const [lastSettingsTab, setLastSettingsTab] = useState(rememberedSettingsTab);
   const [initialUsageAgent, setInitialUsageAgent] = useState<string>();
   const dock = useDockSnapshot();
@@ -494,7 +499,7 @@ function Workspace({
       ["codex", "Codex (ChatGPT)", "codex", "chatgpt"],
       ["claude", "Claude", "claude-code", "claude"],
       ["gemini", "Gemini", "gemini", "gemini"],
-      ["local", "Локальный поиск", "", "local"],
+      ["local", tr("Локальный поиск", "Local search"), "", "local"],
     ] as const
   ).map(([id, name, toolId, settingsId]) => {
     const tool = discovery?.ai_tools.find((item) => item.id === toolId);
@@ -564,7 +569,10 @@ function Workspace({
     if (provider.id !== "local" && !provider.connection?.enabled) {
       if (!(await updateAssistant({ enabled: true })))
         throw new Error(
-          "Не удалось включить помощника. Проверьте его доступ в разделе «Связи».",
+          tr(
+            "Не удалось включить помощника. Проверьте его доступ в разделе «Связи».",
+            "Couldn't enable the assistant. Check its access in Connections.",
+          ),
         );
     }
     return backend.askAiMemory({
@@ -574,7 +582,7 @@ function Workspace({
       displayName: session.display_name,
     });
   }
-  const title = sections.find((s) => s.id === view)?.title ?? "Настройки";
+  const title = sectionTitle(view, locale);
   useEffect(() => {
     document.title = title + " · " + APP_NAME;
   }, [title]);
@@ -598,7 +606,12 @@ function Workspace({
   const [accountBusy, setAccountBusy] = useState(false);
   async function changeAccount(work: () => Promise<void>) {
     if (accountLock.current)
-      throw new Error("Дождитесь завершения операции с аккаунтом.");
+      throw new Error(
+        tr(
+          "Дождитесь завершения операции с аккаунтом.",
+          "Wait for the current account operation to finish.",
+        ),
+      );
     accountLock.current = true;
     setAccountBusy(true);
     try {
@@ -620,9 +633,17 @@ function Workspace({
       await reload();
       if (notify) {
         const label = isDesktop
-          ? "Память синхронизирована"
-          : "Демо-копия обновлена в этом окне";
-        report(`${label}. Версия ${result.version}.`);
+          ? tr("Память синхронизирована", "Memory synced")
+          : tr(
+              "Демо-копия обновлена в этом окне",
+              "Demo copy updated in this window",
+            );
+        report(
+          tr(
+            `${label}. Версия ${result.version}.`,
+            `${label}. Version ${result.version}.`,
+          ),
+        );
       }
     } finally {
       await refreshSession();
@@ -630,12 +651,12 @@ function Workspace({
   }
   const vaultLoading = (
     <div className="page">
-      <h2>{loadError || "Открываем память…"}</h2>
+      <h2>{loadError || tr("Открываем память…", "Opening memory…")}</h2>
       {loadError && (
         <button
           onClick={() => reload().catch((e) => setLoadError(errorMessage(e)))}
         >
-          Повторить
+          {tr("Повторить", "Retry")}
         </button>
       )}
     </div>
@@ -650,29 +671,32 @@ function Workspace({
       }
     >
       {isDesktop && <div className="mac-title" data-tauri-drag-region />}
-      <nav aria-label="Разделы" className="rail">
+      <nav aria-label={tr("Разделы", "Sections")} className="rail">
         <button
           type="button"
           className="brand-mark"
-          data-tooltip="На главную"
-          aria-label={APP_NAME + " — на главную"}
+          data-tooltip={tr("На главную", "Home")}
+          aria-label={tr(`${APP_NAME} — на главную`, `${APP_NAME} — Home`)}
           onClick={() => go("memory")}
         >
           <Mark size={31} />
         </button>
         <div className="rail-links">
-          {sections.map((s) => (
-            <button
-              className={"rail-link" + (s.id === view ? " selected" : "")}
-              data-tooltip={s.title}
-              aria-label={s.title}
-              aria-current={s.id === view ? "page" : undefined}
-              key={s.id}
-              onClick={() => go(s.id)}
-            >
-              <s.icon size={21} strokeWidth={1.65} />
-            </button>
-          ))}
+          {sections.map((s) => {
+            const label = sectionTitle(s.id, locale);
+            return (
+              <button
+                className={"rail-link" + (s.id === view ? " selected" : "")}
+                data-tooltip={label}
+                aria-label={label}
+                aria-current={s.id === view ? "page" : undefined}
+                key={s.id}
+                onClick={() => go(s.id)}
+              >
+                <s.icon size={21} strokeWidth={1.65} />
+              </button>
+            );
+          })}
         </div>
         <div className="rail-end">
           <UsageDock
@@ -684,8 +708,8 @@ function Workspace({
           />
           <button
             className="rail-link"
-            aria-label="Гид"
-            data-tooltip="Гид"
+            aria-label={tr("Гид", "Guide")}
+            data-tooltip={tr("Гид", "Guide")}
             onClick={() => setGuide(true)}
           >
             <Compass size={19} />
@@ -694,8 +718,8 @@ function Workspace({
             type="button"
             className={"rail-link" + (view === "settings" ? " selected" : "")}
             aria-current={view === "settings" ? "page" : undefined}
-            aria-label="Настройки"
-            data-tooltip="Настройки"
+            aria-label={tr("Настройки", "Settings")}
+            data-tooltip={tr("Настройки", "Settings")}
             onClick={() => openSettings()}
           >
             <Settings size={20} strokeWidth={1.65} />
@@ -703,8 +727,8 @@ function Workspace({
           <button
             type="button"
             className="rail-link"
-            aria-label="Быстрый поиск"
-            data-tooltip="Быстрый поиск"
+            aria-label={tr("Быстрый поиск", "Quick search")}
+            data-tooltip={tr("Быстрый поиск", "Quick search")}
             onClick={() => setSearch(true)}
           >
             <Command size={18} />
@@ -713,7 +737,7 @@ function Workspace({
       </nav>
       {drawer && (
         <button
-          aria-label="Скрыть список тем"
+          aria-label={tr("Скрыть список тем", "Hide topics sidebar")}
           className="scrim"
           onClick={() => setDrawer(false)}
         />
@@ -726,12 +750,12 @@ function Workspace({
         <div className="brand-name" data-tauri-drag-region>
           {APP_NAME}
           <span> / </span>
-          <small>личная память</small>
+          <small>{tr("личная память", "personal memory")}</small>
         </div>
         <div className="sidebar-main">
           <button className="search-trigger" onClick={() => setSearch(true)}>
             <Glass size={15} />
-            <span>Быстрый поиск</span>
+            <span>{tr("Быстрый поиск", "Quick search")}</span>
             <kbd>⌘ K</kbd>
           </button>
           <button
@@ -739,14 +763,15 @@ function Workspace({
             onClick={() => go("memory")}
           >
             <Layers3 size={17} />
-            Вся память
+            {tr("Вся память", "All Memory")}
             <ChevronRight size={14} />
           </button>
           <div className="sidebar-label">
-            Мои темы<span>{topics.length}</span>
+            {tr("Мои темы", "My Topics")}
+            <span>{topics.length}</span>
             <IconButton
               data-tour="add-topic"
-              label="Создать тему"
+              label={tr("Создать тему", "Create topic")}
               disabled={!snapshot || busy}
               onClick={() => setCreateParent("")}
             >
@@ -788,24 +813,27 @@ function Workspace({
               aria-expanded={narrow ? drawer : !sidebarCollapsed}
               aria-label={
                 (narrow ? drawer : !sidebarCollapsed)
-                  ? "Свернуть список тем"
-                  : "Открыть список тем"
+                  ? tr("Свернуть список тем", "Collapse topics sidebar")
+                  : tr("Открыть список тем", "Open topics sidebar")
               }
-              title={"Показать или скрыть темы (⌘\\)"}
+              title={tr(
+                "Показать или скрыть темы (⌘\\)",
+                "Toggle topics sidebar (⌘\\)",
+              )}
               onClick={toggleSidebar}
             >
               <PanelLeft size={16} />
             </button>
             <div className="history-buttons">
               <IconButton
-                label="Назад (⌘[)"
+                label={tr("Назад (⌘[)", "Back (⌘[)")}
                 disabled={!canBack}
                 onClick={() => move(false)}
               >
                 <ChevronLeft size={17} />
               </IconButton>
               <IconButton
-                label="Вперёд (⌘])"
+                label={tr("Вперёд (⌘])", "Forward (⌘])")}
                 disabled={!canForward}
                 onClick={() => move(true)}
               >
@@ -814,10 +842,10 @@ function Workspace({
             </div>
             <button
               className="space-home"
-              title="Пространство — на главную"
+              title={tr("Пространство — на главную", "Workspace — Home")}
               onClick={() => go("memory")}
             >
-              Пространство
+              {tr("Пространство", "Workspace")}
             </button>
             <span className="slash">/</span>
             <strong>{title}</strong>
@@ -844,7 +872,7 @@ function Workspace({
           <Suspense
             fallback={
               <div className="page" role="status">
-                Открываем пароли…
+                {tr("Открываем пароли…", "Opening passwords…")}
               </div>
             }
           >
@@ -972,14 +1000,24 @@ function Workspace({
                     topics.find((t) => t.id === "today") ??
                     topics[0];
                   if (!target)
-                    throw new Error("Создайте тему для сохранения писем.");
+                    throw new Error(
+                      tr(
+                        "Создайте тему для сохранения писем.",
+                        "Create a topic to save emails.",
+                      ),
+                    );
                   await backend.createNote(
                     target.id,
-                    message.subject || "Письмо без темы",
+                    message.subject || tr("Письмо без темы", "Untitled email"),
                     body,
                     "Gmail",
                   );
-                  report("Письмо сохранено в теме «" + target.title + "».");
+                  report(
+                    tr(
+                      `Письмо сохранено в теме «${target.title}».`,
+                      `Email saved to "${target.title}".`,
+                    ),
+                  );
                   void reload().catch((e) => report(errorMessage(e)));
                 }}
                 ask={(question) => {
@@ -1078,7 +1116,10 @@ function Workspace({
       {notice && (
         <div role="status" className="toast">
           {notice}
-          <IconButton label="Скрыть сообщение" onClick={() => setNotice("")}>
+          <IconButton
+            label={tr("Скрыть сообщение", "Dismiss message")}
+            onClick={() => setNotice("")}
+          >
             <X size={13} />
           </IconButton>
         </div>

@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { APP_NAME, APP_VERSION } from "../config/brand";
 import { backend } from "../lib/backend";
+import { formatLocaleTag, useI18n, type Locale } from "../lib/i18n";
 import {
   startUpdatePolling,
   useUpdater,
@@ -15,11 +16,11 @@ import { MarkdownView } from "./MarkdownView";
 import { Modal } from "./shared";
 import "./update-banner.css";
 
-function formatReleaseDate(iso: string | null): string | null {
+function formatReleaseDate(iso: string | null, locale: Locale): string | null {
   if (!iso) return null;
   const parsed = new Date(iso);
   if (!Number.isFinite(parsed.getTime())) return null;
-  return parsed.toLocaleDateString("ru", {
+  return parsed.toLocaleDateString(formatLocaleTag(locale), {
     day: "numeric",
     month: "long",
     year: "numeric",
@@ -27,6 +28,7 @@ function formatReleaseDate(iso: string | null): string | null {
 }
 
 export function UpdateBanner() {
+  const { tr, locale } = useI18n();
   const { release, dismissed, dismiss } = useUpdater(APP_VERSION);
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [downloadStarted, setDownloadStarted] = useState(false);
@@ -51,27 +53,33 @@ export function UpdateBanner() {
     }
   }
 
-  const publishedLabel = formatReleaseDate(release.publishedAt);
+  const publishedLabel = formatReleaseDate(release.publishedAt, locale);
 
   return (
     <>
       {!dismissed && (
         <section
           className="update-banner"
-          aria-label={`Доступно обновление ${APP_NAME} v${release.version}`}
+          aria-label={tr(
+            `Доступно обновление ${APP_NAME} v${release.version}`,
+            `Update available: ${APP_NAME} v${release.version}`,
+          )}
         >
           <div className="update-banner-head">
             <span className="update-banner-badge" aria-hidden="true">
               <Sparkles size={13} />
             </span>
             <strong className="update-banner-title">
-              Доступно v{release.version}
+              {tr(`Доступно v${release.version}`, `v${release.version} available`)}
             </strong>
             <button
               type="button"
               className="update-banner-close"
-              aria-label="Скрыть уведомление об обновлении"
-              title="Скрыть"
+              aria-label={tr(
+                "Скрыть уведомление об обновлении",
+                "Dismiss update notification",
+              )}
+              title={tr("Скрыть", "Dismiss")}
               onClick={dismiss}
             >
               <X size={13} />
@@ -79,8 +87,10 @@ export function UpdateBanner() {
           </div>
           {downloadStarted && (
             <p className="update-banner-hint" role="status">
-              Загрузка открыта. Откройте .dmg и перетащите {APP_NAME} в
-              «Программы».
+              {tr(
+                `Загрузка открыта. Откройте .dmg и перетащите ${APP_NAME} в «Программы».`,
+                `Download started. Open the .dmg and drag ${APP_NAME} to Applications.`,
+              )}
             </p>
           )}
           <div className="update-banner-actions">
@@ -90,14 +100,14 @@ export function UpdateBanner() {
               onClick={() => void startDownload(release.downloadUrl)}
             >
               <ArrowDownToLine size={13} />
-              Обновить
+              {tr("Обновить", "Update")}
             </button>
             <button
               type="button"
               className="update-banner-secondary"
               onClick={() => setChangelogOpen(true)}
             >
-              Что нового
+              {tr("Что нового", "What's new")}
             </button>
           </div>
         </section>
@@ -117,21 +127,35 @@ export function UpdateBanner() {
                 </time>
               )}
               <span className="update-changelog-current">
-                Текущая: v{APP_VERSION}
+                {tr(`Текущая: v${APP_VERSION}`, `Current: v${APP_VERSION}`)}
               </span>
             </div>
             <div className="update-changelog-body selectable-text">
               <MarkdownView
                 markdown={
                   release.body ||
-                  "Исправления ошибок, улучшения производительности и стабильности."
+                  tr(
+                    "Исправления ошибок, улучшения производительности и стабильности.",
+                    "Bug fixes, performance improvements, and stability updates.",
+                  )
                 }
               />
             </div>
             <p className="update-changelog-guide">
-              После скачивания откройте{" "}
-              <code>{release.assetName || ".dmg"}</code>, перетащите {APP_NAME}{" "}
-              в папку «Программы» с заменой и перезапустите приложение.
+              {locale === "en" ? (
+                <>
+                  After downloading, open{" "}
+                  <code>{release.assetName || ".dmg"}</code>, drag {APP_NAME}{" "}
+                  into Applications to replace the existing app, and relaunch.
+                </>
+              ) : (
+                <>
+                  После скачивания откройте{" "}
+                  <code>{release.assetName || ".dmg"}</code>, перетащите{" "}
+                  {APP_NAME} в папку «Программы» с заменой и перезапустите
+                  приложение.
+                </>
+              )}
             </p>
             <footer className="update-changelog-footer">
               <button
@@ -140,7 +164,7 @@ export function UpdateBanner() {
                 onClick={() => void startDownload(release.htmlUrl)}
               >
                 <ExternalLink size={14} />
-                Открыть на GitHub
+                {tr("Открыть на GitHub", "Open on GitHub")}
               </button>
               <button
                 type="button"
@@ -148,7 +172,7 @@ export function UpdateBanner() {
                 onClick={() => void startDownload(release.downloadUrl)}
               >
                 <ArrowDownToLine size={15} />
-                Скачать обновление
+                {tr("Скачать обновление", "Download update")}
               </button>
             </footer>
           </div>

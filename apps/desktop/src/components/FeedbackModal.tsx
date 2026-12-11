@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { Bug, CheckCircle2, Lightbulb, Send } from "lucide-react";
 import { APP_NAME, APP_VERSION } from "../config/brand";
 import { backend } from "../lib/backend";
+import { tr as translatePair, useI18n, type Locale } from "../lib/i18n";
 import { Modal } from "./shared";
 
 type FeedbackKind = "bug" | "idea";
@@ -15,7 +16,7 @@ function detectOsLabel(): string {
   return "Desktop";
 }
 
-function friendlyFeedbackError(cause: unknown): string {
+function friendlyFeedbackError(cause: unknown, locale: Locale): string {
   const raw =
     typeof cause === "string"
       ? cause
@@ -24,12 +25,17 @@ function friendlyFeedbackError(cause: unknown): string {
         : "";
   const trimmed = raw.trim();
   if (!trimmed || /load failed|failed to fetch|networkerror/i.test(trimmed)) {
-    return "Не удалось отправить сообщение. Проверьте подключение к сети.";
+    return translatePair(
+      "Не удалось отправить сообщение. Проверьте подключение к сети.",
+      "Couldn't send feedback. Check your internet connection.",
+      locale,
+    );
   }
   return trimmed;
 }
 
 export function FeedbackModal({ onClose }: { onClose: () => void }) {
+  const { tr, locale } = useI18n();
   const titleRef = useRef<HTMLInputElement>(null);
   const [kind, setKind] = useState<FeedbackKind>("bug");
   const [title, setTitle] = useState("");
@@ -47,12 +53,17 @@ export function FeedbackModal({ onClose }: { onClose: () => void }) {
     const cleanTitle = title.trim();
     const cleanBody = body.trim();
     if (!cleanTitle) {
-      setError("Укажите короткий заголовок.");
+      setError(tr("Укажите короткий заголовок.", "Enter a short title."));
       titleRef.current?.focus();
       return;
     }
     if (!cleanBody) {
-      setError("Опишите подробнее проблему или идею.");
+      setError(
+        tr(
+          "Опишите подробнее проблему или идею.",
+          "Describe the issue or idea in more detail.",
+        ),
+      );
       return;
     }
 
@@ -67,7 +78,7 @@ export function FeedbackModal({ onClose }: { onClose: () => void }) {
       });
       setSubmitted(true);
     } catch (cause) {
-      setError(friendlyFeedbackError(cause));
+      setError(friendlyFeedbackError(cause, locale));
     } finally {
       setSubmitting(false);
     }
@@ -75,7 +86,7 @@ export function FeedbackModal({ onClose }: { onClose: () => void }) {
 
   return (
     <Modal
-      title="Написать разработчику"
+      title={tr("Написать разработчику", "Send feedback")}
       close={onClose}
       initialFocus={submitted ? undefined : titleRef}
     >
@@ -84,10 +95,17 @@ export function FeedbackModal({ onClose }: { onClose: () => void }) {
           <span className="feedback-success-icon" aria-hidden="true">
             <CheckCircle2 size={28} strokeWidth={1.8} />
           </span>
-          <h3>Спасибо! Сообщение отправлено разработчику</h3>
+          <h3>
+            {tr(
+              "Спасибо! Сообщение отправлено разработчику",
+              "Thanks! Your feedback has been sent",
+            )}
+          </h3>
           <p>
-            Мы получили ваше обращение и приложили версию {APP_NAME} v
-            {APP_VERSION}.
+            {tr(
+              `Мы получили ваше обращение и приложили версию ${APP_NAME} v${APP_VERSION}.`,
+              `We received your message and included ${APP_NAME} v${APP_VERSION}.`,
+            )}
           </p>
           <div className="feedback-success-actions">
             <button
@@ -95,7 +113,7 @@ export function FeedbackModal({ onClose }: { onClose: () => void }) {
               className="feedback-submit-btn"
               onClick={onClose}
             >
-              Закрыть
+              {tr("Закрыть", "Close")}
             </button>
           </div>
         </div>
@@ -108,7 +126,7 @@ export function FeedbackModal({ onClose }: { onClose: () => void }) {
           <div
             className="feedback-segmented"
             role="radiogroup"
-            aria-label="Тип обращения"
+            aria-label={tr("Тип обращения", "Feedback type")}
           >
             <button
               type="button"
@@ -120,7 +138,7 @@ export function FeedbackModal({ onClose }: { onClose: () => void }) {
               onClick={() => setKind("bug")}
             >
               <Bug size={14} strokeWidth={1.8} />
-              <span>Ошибка</span>
+              <span>{tr("Ошибка", "Bug")}</span>
             </button>
             <button
               type="button"
@@ -132,12 +150,12 @@ export function FeedbackModal({ onClose }: { onClose: () => void }) {
               onClick={() => setKind("idea")}
             >
               <Lightbulb size={14} strokeWidth={1.8} />
-              <span>Идея</span>
+              <span>{tr("Идея", "Idea")}</span>
             </button>
           </div>
 
           <label className="feedback-field">
-            <span>Заголовок</span>
+            <span>{tr("Заголовок", "Title")}</span>
             <input
               ref={titleRef}
               type="text"
@@ -146,8 +164,14 @@ export function FeedbackModal({ onClose }: { onClose: () => void }) {
               disabled={submitting}
               placeholder={
                 kind === "bug"
-                  ? "Например: не открывается вкладка при нажатии"
-                  : "Например: быстрый экспорт заметок в Markdown"
+                  ? tr(
+                      "Например: не открывается вкладка при нажатии",
+                      "e.g. Tab doesn't open on click",
+                    )
+                  : tr(
+                      "Например: быстрый экспорт заметок в Markdown",
+                      "e.g. Quick export of notes to Markdown",
+                    )
               }
               onChange={(event) => {
                 setTitle(event.target.value);
@@ -157,7 +181,7 @@ export function FeedbackModal({ onClose }: { onClose: () => void }) {
           </label>
 
           <label className="feedback-field">
-            <span>Описание</span>
+            <span>{tr("Описание", "Description")}</span>
             <textarea
               rows={5}
               maxLength={5000}
@@ -165,8 +189,14 @@ export function FeedbackModal({ onClose }: { onClose: () => void }) {
               disabled={submitting}
               placeholder={
                 kind === "bug"
-                  ? "Что вы делали, что ожидали увидеть и что произошло?"
-                  : "Расскажите, как эта функция поможет в ежедневной работе."
+                  ? tr(
+                      "Что вы делали, что ожидали увидеть и что произошло?",
+                      "What did you do, what did you expect, and what happened?",
+                    )
+                  : tr(
+                      "Расскажите, как эта функция поможет в ежедневной работе.",
+                      "Tell us how this feature would help your daily workflow.",
+                    )
               }
               onChange={(event) => {
                 setBody(event.target.value);
@@ -200,7 +230,7 @@ export function FeedbackModal({ onClose }: { onClose: () => void }) {
               disabled={submitting}
               onClick={onClose}
             >
-              Отмена
+              {tr("Отмена", "Cancel")}
             </button>
             <button
               type="submit"
@@ -208,7 +238,11 @@ export function FeedbackModal({ onClose }: { onClose: () => void }) {
               disabled={submitting}
             >
               <Send size={13} strokeWidth={1.9} />
-              <span>{submitting ? "Отправляем…" : "Отправить"}</span>
+              <span>
+                {submitting
+                  ? tr("Отправляем…", "Sending…")
+                  : tr("Отправить", "Send")}
+              </span>
             </button>
           </footer>
         </form>

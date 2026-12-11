@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { reservedTopicIds, type Topic } from "../lib/model";
 import { setTopicPrivacy } from "../lib/api";
+import { useI18n } from "../lib/i18n";
 import { errorMessage } from "./shared";
 import type { FolderHierarchy } from "./folderHierarchy";
 import { TopicIcon } from "./shared";
@@ -52,6 +53,7 @@ export function FolderTree({
   onDeleteTopic,
   onPrivacyChanged,
 }: Props) {
+  const { tr } = useI18n();
   const [expanded, setExpanded] = useState(() => storedFolders(storageKey));
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [menu, setMenu] = useState<{
@@ -144,10 +146,18 @@ export function FolderTree({
   function branch(topic: Topic) {
     const children = hierarchy.children.get(topic.id);
     const isOpen = expanded.has(topic.id);
-    const label = (isOpen ? "Свернуть " : "Раскрыть ") + topic.title;
-    const addLabel = "Создать тему внутри «" + topic.title + "»";
+    const label =
+      (isOpen ? tr("Свернуть ", "Collapse ") : tr("Раскрыть ", "Expand ")) +
+      topic.title;
+    const addLabel = tr(
+      `Создать тему внутри «${topic.title}»`,
+      `Create topic inside "${topic.title}"`,
+    );
     const confirming = confirmId === topic.id;
-    const deleteLabel = `Удалить тему «${topic.title}»`;
+    const deleteLabel = tr(
+      `Удалить тему «${topic.title}»`,
+      `Delete topic "${topic.title}"`,
+    );
     return (
       <li key={topic.id}>
         <div
@@ -194,7 +204,10 @@ export function FolderTree({
               <i>{topic.unread}</i>
             ) : (
               topic.private_by_default && (
-                <LockKeyhole size={12} aria-label="Приватная тема" />
+                <LockKeyhole
+                  size={12}
+                  aria-label={tr("Приватная тема", "Private topic")}
+                />
               )
             )}
           </button>
@@ -241,13 +254,16 @@ export function FolderTree({
                     tabIndex={-1}
                     aria-label={deleteLabel + "?"}
                   >
-                    Удалить?
+                    {tr("Удалить?", "Delete?")}
                   </span>
                   <button
                     type="button"
                     className="folder-action folder-confirm"
-                    aria-label={`Подтвердить удаление темы «${topic.title}»`}
-                    title="Подтвердить удаление"
+                    aria-label={tr(
+                      `Подтвердить удаление темы «${topic.title}»`,
+                      `Confirm deleting topic "${topic.title}"`,
+                    )}
+                    title={tr("Подтвердить удаление", "Confirm deletion")}
                     disabled={busy}
                     onClick={() => {
                       setConfirmId(null);
@@ -264,8 +280,16 @@ export function FolderTree({
                 className={
                   "folder-action" + (confirming ? "" : " folder-reveal")
                 }
-                aria-label={confirming ? "Отменить удаление" : deleteLabel}
-                title={confirming ? "Отменить удаление" : deleteLabel}
+                aria-label={
+                  confirming
+                    ? tr("Отменить удаление", "Cancel deletion")
+                    : deleteLabel
+                }
+                title={
+                  confirming
+                    ? tr("Отменить удаление", "Cancel deletion")
+                    : deleteLabel
+                }
                 disabled={busy}
                 onClick={() => setConfirmId(confirming ? null : topic.id)}
               >
@@ -286,7 +310,7 @@ export function FolderTree({
   }
 
   return (
-    <nav className="folder-tree" aria-label="Папки и темы">
+    <nav className="folder-tree" aria-label={tr("Папки и темы", "Folders and topics")}>
       {Array.from(hierarchy.groups, ([group, roots]) => (
         <div className="topic-group" key={group}>
           <h3>{group}</h3>
@@ -300,7 +324,10 @@ export function FolderTree({
             ref={popup}
             className="folder-menu"
             role="menu"
-            aria-label={"Действия с папкой «" + menu.topic.title + "»"}
+            aria-label={tr(
+              `Действия с папкой «${menu.topic.title}»`,
+              `Actions for folder "${menu.topic.title}"`,
+            )}
             onMouseDown={(e) => {
               // WebKit otherwise blurs the menu before dispatching the button click.
               if (e.button === 0) e.preventDefault();
@@ -333,7 +360,10 @@ export function FolderTree({
             {confirmMenu ? (
               <>
                 <span className="folder-menu-question">
-                  Удалить папку «{menu.topic.title}» и её заметки?
+                  {tr(
+                    `Удалить папку «${menu.topic.title}» и её заметки?`,
+                    `Delete folder "${menu.topic.title}" and its notes?`,
+                  )}
                 </span>
                 <button
                   type="button"
@@ -341,7 +371,7 @@ export function FolderTree({
                   onClick={() => setConfirmMenu(false)}
                 >
                   <X size={15} />
-                  Отмена
+                  {tr("Отмена", "Cancel")}
                 </button>
                 <button
                   type="button"
@@ -351,7 +381,7 @@ export function FolderTree({
                   onClick={() => choose(onDeleteTopic)}
                 >
                   <Trash2 size={15} />
-                  Подтвердить удаление
+                  {tr("Подтвердить удаление", "Confirm deletion")}
                 </button>
               </>
             ) : (
@@ -363,7 +393,7 @@ export function FolderTree({
                   onClick={() => choose(createNote)}
                 >
                   <FilePlus size={15} />
-                  Новая заметка
+                  {tr("Новая заметка", "New Note")}
                 </button>
                 <button
                   type="button"
@@ -372,7 +402,7 @@ export function FolderTree({
                   onClick={() => choose(create)}
                 >
                   <FolderPlus size={15} />
-                  Новая подпапка
+                  {tr("Новая подпапка", "New Subfolder")}
                 </button>
                 <button
                   type="button"
@@ -405,8 +435,8 @@ export function FolderTree({
                 >
                   <LockKeyhole size={15} />
                   {menu.topic.private_by_default
-                    ? "Открыть для AI"
-                    : "Сделать приватной"}
+                    ? tr("Открыть для AI", "Allow AI")
+                    : tr("Сделать приватной", "Make Private")}
                 </button>
                 {!reservedTopicIds.includes(menu.topic.id) && (
                   <>
@@ -419,7 +449,7 @@ export function FolderTree({
                       onClick={() => setConfirmMenu(true)}
                     >
                       <Trash2 size={15} />
-                      Удалить папку
+                      {tr("Удалить папку", "Delete Folder")}
                     </button>
                   </>
                 )}

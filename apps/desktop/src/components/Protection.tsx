@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { APP_NAME } from "../config/brand";
 import { backend, isDesktop } from "../lib/backend";
+import { formatLocaleTag, useI18n } from "../lib/i18n";
 import type {
   CloudSessionStatus,
   DiscoveryReport,
@@ -35,6 +36,7 @@ interface AccountProps {
 }
 
 function CloudBackup({ busy, session, sync }: AccountProps) {
+  const { tr, locale } = useI18n();
   const [error, setError] = useState("");
   const [resolving, setResolving] = useState<"" | "push" | "pull">("");
   const isConflict = error.includes("Копии памяти различаются");
@@ -63,7 +65,7 @@ function CloudBackup({ busy, session, sync }: AccountProps) {
   const updatedAt = session.updated_at ? new Date(session.updated_at) : null;
   const copyDate =
     updatedAt && Number.isFinite(updatedAt.getTime())
-      ? updatedAt.toLocaleString("ru", {
+      ? updatedAt.toLocaleString(formatLocaleTag(locale), {
           day: "numeric",
           month: "short",
           hour: "2-digit",
@@ -71,14 +73,14 @@ function CloudBackup({ busy, session, sync }: AccountProps) {
         })
       : null;
   const syncLabel = busy
-    ? "Синхронизируем…"
+    ? tr("Синхронизируем…", "Syncing…")
     : error
-      ? "Не удалось обновить копию"
+      ? tr("Не удалось обновить копию", "Couldn't update backup")
       : hasCopy
         ? isDesktop
-          ? "Копия в облаке"
-          : "Демо-копия в этом окне"
-        : "Первая копия ещё не создана";
+          ? tr("Копия в облаке", "Backed up in cloud")
+          : tr("Демо-копия в этом окне", "Demo backup in this window")
+        : tr("Первая копия ещё не создана", "No backup created yet");
   return (
     <section
       data-tour="cloud-sync-card"
@@ -114,7 +116,9 @@ function CloudBackup({ busy, session, sync }: AccountProps) {
           <div className="protection-actions">
             <button className="primary" disabled={busy} onClick={syncNow}>
               <RefreshCw size={15} />
-              {busy ? "Синхронизация…" : "Синхронизировать сейчас"}
+              {busy
+                ? tr("Синхронизация…", "Syncing…")
+                : tr("Синхронизировать сейчас", "Sync now")}
             </button>
           </div>
         </>
@@ -132,16 +136,19 @@ function CloudBackup({ busy, session, sync }: AccountProps) {
                 onClick={() => void resolveConflict("push")}
               >
                 {resolving === "push"
-                  ? "Отправляем…"
-                  : "Отправить копию с этого Mac"}
+                  ? tr("Отправляем…", "Uploading…")
+                  : tr(
+                      "Отправить копию с этого Mac",
+                      "Upload copy from this Mac",
+                    )}
               </button>
               <button
                 disabled={busy || !!resolving}
                 onClick={() => void resolveConflict("pull")}
               >
                 {resolving === "pull"
-                  ? "Загружаем…"
-                  : "Загрузить из облака"}
+                  ? tr("Загружаем…", "Downloading…")
+                  : tr("Загрузить из облака", "Download from cloud")}
               </button>
             </div>
           )}
@@ -241,6 +248,7 @@ function GitBackup({
   reload: () => Promise<void>;
   report: Report;
 }) {
+  const { tr } = useI18n();
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [githubAddress, setGithubAddress] = useState("");
   const [sshAddress, setSshAddress] = useState("");
@@ -287,7 +295,11 @@ function GitBackup({
         setSshAddress("");
         setEditingVps(false);
       }
-      setFeedback({ area: target === "github" ? "github" : "ssh", message: "Копия отключена.", error: "" });
+      setFeedback({
+        area: target === "github" ? "github" : "ssh",
+        message: tr("Копия отключена.", "Backup disconnected."),
+        error: "",
+      });
     } catch (cause) { report(errorMessage(cause)); }
     finally { lock.current = false; setAction(""); }
   }
@@ -331,7 +343,9 @@ function GitBackup({
         source !== "create" &&
         !(area === "github" ? isGithubAddress(target) : isServerAddress(target))
       ) {
-        throw new Error("Проверьте адрес репозитория.");
+        throw new Error(
+          tr("Проверьте адрес репозитория.", "Check the repository address."),
+        );
       }
       let result: SyncStatus;
       if (source === "create") {
@@ -350,8 +364,9 @@ function GitBackup({
         if (!created.status) {
           setRetryUrl(created.remote_url);
           throw new Error(
-            "Репозиторий создан. " +
-              (created.sync_error || "Не удалось отправить копию."),
+            tr("Репозиторий создан. ", "Repository created. ") +
+              (created.sync_error ||
+                tr("Не удалось отправить копию.", "Couldn't push backup.")),
           );
         }
         result = created.status;
@@ -372,8 +387,11 @@ function GitBackup({
         area,
         error: "",
         message: isDesktop
-          ? "Копия синхронизирована."
-          : "Демо-копия обновлена в этом окне.",
+          ? tr("Копия синхронизирована.", "Backup synced.")
+          : tr(
+              "Демо-копия обновлена в этом окне.",
+              "Demo backup updated in this window.",
+            ),
       });
     } catch (cause) {
       await backend.status().then(setStatus).catch(() => {});
@@ -452,8 +470,10 @@ function GitBackup({
               {display.title}
             </strong>
             <span className="protection-connected-state">
-              {!isDesktop && "Демо-копия · "}
-              {backup.synced ? "Копия актуальна" : "Ожидает синхронизации"}
+              {!isDesktop && tr("Демо-копия · ", "Demo backup · ")}
+              {backup.synced
+                ? tr("Копия актуальна", "Up to date")
+                : tr("Ожидает синхронизации", "Pending sync")}
             </span>
           </div>
         </div>
@@ -473,7 +493,9 @@ function GitBackup({
               size={14}
               className={isSyncing ? "protection-spin" : ""}
             />
-            {isSyncing ? "Синхронизация…" : "Синхронизировать"}
+            {isSyncing
+              ? tr("Синхронизация…", "Syncing…")
+              : tr("Синхронизировать", "Sync")}
           </button>
           <button
             type="button"
@@ -482,7 +504,9 @@ function GitBackup({
             aria-expanded={isEditing}
             onClick={toggleEdit}
           >
-            {isEditing ? "Скрыть настройки" : "Изменить"}
+            {isEditing
+              ? tr("Скрыть настройки", "Hide settings")
+              : tr("Изменить", "Edit")}
           </button>
           <button
             type="button"
@@ -490,7 +514,7 @@ function GitBackup({
             disabled={!!action}
             onClick={() => void disconnect(target)}
           >
-            Отключить
+            {tr("Отключить", "Disconnect")}
           </button>
         </div>
       </div>
@@ -504,8 +528,13 @@ function GitBackup({
             <Layers3 size={19} />
           </span>
           <span>
-            <strong>Дополнительные копии</strong>
-            <small>Для продвинутых · GitHub и свой сервер</small>
+            <strong>{tr("Дополнительные копии", "Additional backups")}</strong>
+            <small>
+              {tr(
+                "Для продвинутых · GitHub и свой сервер",
+                "Advanced · GitHub and personal server",
+              )}
+            </small>
           </span>
           <ChevronDown size={16} />
         </summary>
@@ -517,15 +546,20 @@ function GitBackup({
             }}
           >
             <summary>
-              Какие заметки копировать <ChevronDown size={13} />
+              {tr("Какие заметки копировать", "Which notes to back up")}{" "}
+              <ChevronDown size={13} />
             </summary>
             <div className="protection-selection-body">
               <p className="protection-caption">
-                Общие заметки входят в обе копии. Приватные можно выбрать по
-                одной.
+                {tr(
+                  "Общие заметки входят в обе копии. Приватные можно выбрать по одной.",
+                  "Shared notes are included in both backups. Private notes can be selected individually.",
+                )}
               </p>
               {selectionLoaded && privateNotes.length === 0 && (
-                <p className="protection-empty">Приватных заметок пока нет.</p>
+                <p className="protection-empty">
+                  {tr("Приватных заметок пока нет.", "No private notes yet.")}
+                </p>
               )}
               {privateNotes.length > 0 && (
                 <div className="protection-note-list">
@@ -563,32 +597,50 @@ function GitBackup({
         <section className="backup protection-block">
           <div className="section-line">
             <Github size={19} />
-            <h2>Личный GitHub</h2>
+            <h2>{tr("Личный GitHub", "Personal GitHub")}</h2>
             {refreshDiscovery && (
               <button
                 className="pill protection-refresh"
                 disabled={!!action}
                 onClick={refresh}
-                aria-label="Обновить список GitHub и серверов"
+                aria-label={tr(
+                  "Обновить список GitHub и серверов",
+                  "Refresh GitHub and server list",
+                )}
               >
                 <RefreshCw size={13} />
-                <span>{action === "refresh" ? "Проверяем…" : "Обновить"}</span>
+                <span>
+                  {action === "refresh"
+                    ? tr("Проверяем…", "Checking…")
+                    : tr("Обновить", "Refresh")}
+                </span>
               </button>
             )}
           </div>
           <p className="protection-description">
-            Храните копию памяти в закрытом репозитории своего GitHub. Доступ к
-            ней будет у вас и у тех, кого вы пригласите.
+            {tr(
+              "Храните копию памяти в закрытом репозитории своего GitHub. Доступ к ней будет у вас и у тех, кого вы пригласите.",
+              "Keep a backup of your memory in a private GitHub repository. Only you and people you invite will have access.",
+            )}
           </p>
           {!githubConnected && (
             <p className="muted">
               {!github
-                ? "Ищем GitHub на компьютере…"
+                ? tr(
+                    "Ищем GitHub на компьютере…",
+                    "Looking for GitHub on this computer…",
+                  )
                 : github.authenticated
-                  ? `GitHub подключён${github.username ? " · @" + github.username : ""}`
+                  ? `${tr("GitHub подключён", "GitHub connected")}${github.username ? " · @" + github.username : ""}`
                   : github.gh_installed
-                    ? "Чтобы выбрать закрытый репозиторий из списка, войдите через GitHub CLI. Также можно вставить адрес вручную."
-                    : "Вставьте адрес закрытого репозитория. Чтобы создать новый прямо здесь, подключите GitHub CLI."}
+                    ? tr(
+                        "Чтобы выбрать закрытый репозиторий из списка, войдите через GitHub CLI. Также можно вставить адрес вручную.",
+                        "Sign in with GitHub CLI to pick a private repository from the list, or paste an address manually.",
+                      )
+                    : tr(
+                        "Вставьте адрес закрытого репозитория. Чтобы создать новый прямо здесь, подключите GitHub CLI.",
+                        "Paste a private repository URL. Connect GitHub CLI to create a new one right here.",
+                      )}
             </p>
           )}
           {renderConnectedCard("github")}
@@ -597,8 +649,14 @@ function GitBackup({
               {githubConnected && (
                 <p className="muted protection-edit-hint">
                   {github?.authenticated
-                    ? `GitHub подключён${github.username ? " · @" + github.username : ""}. Выберите другой репозиторий или укажите адрес вручную.`
-                    : "Укажите новый адрес закрытого репозитория."}
+                    ? tr(
+                        `GitHub подключён${github.username ? " · @" + github.username : ""}. Выберите другой репозиторий или укажите адрес вручную.`,
+                        `GitHub connected${github.username ? " · @" + github.username : ""}. Pick another repository or enter an address manually.`,
+                      )
+                    : tr(
+                        "Укажите новый адрес закрытого репозитория.",
+                        "Enter a new private repository URL.",
+                      )}
                 </p>
               )}
               {github?.authenticated && (
@@ -611,7 +669,10 @@ function GitBackup({
                     }}
                   >
                     <label>
-                      Новый приватный репозиторий
+                      {tr(
+                        "Новый приватный репозиторий",
+                        "New private repository",
+                      )}
                       <input
                         required
                         value={repoName}
@@ -624,7 +685,10 @@ function GitBackup({
                       className="pill"
                       disabled={!repoComponent.test(repoName.trim())}
                     >
-                      Создать приватный репозиторий
+                      {tr(
+                        "Создать приватный репозиторий",
+                        "Create private repository",
+                      )}
                     </button>
                   </form>
                   {repos.length > 0 && (
@@ -636,15 +700,20 @@ function GitBackup({
                       }}
                     >
                       <div className="protection-repo-field">
-                        <label htmlFor="github-repo">Выбрать существующий</label>
+                        <label htmlFor="github-repo">
+                          {tr("Выбрать существующий", "Choose existing")}
+                        </label>
                         <SelectDropdown
                           id="github-repo"
-                          label="Выбрать существующий"
+                          label={tr("Выбрать существующий", "Choose existing")}
                           value={repo}
                           disabled={!!action}
                           onChange={setRepo}
                           options={[
-                            { value: "", label: "Выберите из списка" },
+                            {
+                              value: "",
+                              label: tr("Выберите из списка", "Choose from list"),
+                            },
                             ...repos.map((slug) => ({
                               value: slug,
                               label: slug,
@@ -654,7 +723,7 @@ function GitBackup({
                         />
                       </div>
                       <button className="pill" disabled={!repos.includes(repo)}>
-                        Подключить
+                        {tr("Подключить", "Connect")}
                       </button>
                     </form>
                   )}
@@ -665,7 +734,11 @@ function GitBackup({
                 open={!github?.authenticated || undefined}
               >
                 <summary>
-                  Указать адрес GitHub вручную <ChevronDown size={13} />
+                  {tr(
+                    "Указать адрес GitHub вручную",
+                    "Enter GitHub URL manually",
+                  )}{" "}
+                  <ChevronDown size={13} />
                 </summary>
                 <form
                   className="protection-inline"
@@ -675,12 +748,18 @@ function GitBackup({
                   }}
                 >
                   <label>
-                    Адрес приватного репозитория
+                    {tr(
+                      "Адрес приватного репозитория",
+                      "Private repository URL",
+                    )}
                     <input
                       required
                       spellCheck={false}
                       autoCapitalize="none"
-                      placeholder="https://github.com/имя/память.git"
+                      placeholder={tr(
+                        "https://github.com/имя/память.git",
+                        "https://github.com/username/memory.git",
+                      )}
                       value={githubAddress}
                       onChange={(e) => setGithubAddress(e.target.value)}
                     />
@@ -689,13 +768,17 @@ function GitBackup({
                     className="pill"
                     disabled={!isGithubAddress(githubAddress.trim())}
                   >
-                    Синхронизировать
+                    {tr("Синхронизировать", "Sync")}
                   </button>
                 </form>
               </details>
             </fieldset>
           )}
-          {action === "github" && <p role="status">Подключаем репозиторий…</p>}
+          {action === "github" && (
+            <p role="status">
+              {tr("Подключаем репозиторий…", "Connecting repository…")}
+            </p>
+          )}
           {notice("github")}
           {retryUrl && (
             <button
@@ -703,26 +786,34 @@ function GitBackup({
               disabled={!!action}
               onClick={() => void attach("github", retryUrl, "list")}
             >
-              Повторить отправку
+              {tr("Повторить отправку", "Retry push")}
             </button>
           )}
         </section>
         <section className="backup protection-block">
           <div className="section-line">
             <Server size={19} />
-            <h2>Свой сервер · VPS / SSH</h2>
+            <h2>{tr("Свой сервер · VPS / SSH", "Personal server · VPS / SSH")}</h2>
           </div>
           <p className="protection-description">
-            Выберите сервер с установленным Git. Если по указанному SSH-пути ещё
-            нет репозитория, {APP_NAME} создаст его при подключении.
+            {tr(
+              `Выберите сервер с установленным Git. Если по указанному SSH-пути ещё нет репозитория, ${APP_NAME} создаст его при подключении.`,
+              `Pick a server with Git installed. If there is no repository at the SSH path yet, ${APP_NAME} will create one when connecting.`,
+            )}
           </p>
           {!vpsConnected && (
             <p className="muted">
               {!discovery
-                ? "Ищем сохранённые серверы…"
+                ? tr("Ищем сохранённые серверы…", "Looking for saved servers…")
                 : discovery.ssh_hosts.length
-                  ? "Нашли сохранённые подключения на этом компьютере. Выберите сервер."
-                  : "Сохранённых подключений пока нет. Введите адрес сервера вручную."}
+                  ? tr(
+                      "Нашли сохранённые подключения на этом компьютере. Выберите сервер.",
+                      "Found saved SSH connections on this computer. Pick a server.",
+                    )
+                  : tr(
+                      "Сохранённых подключений пока нет. Введите адрес сервера вручную.",
+                      "No saved SSH connections yet. Enter a server address manually.",
+                    )}
             </p>
           )}
           {renderConnectedCard("vps")}
@@ -730,11 +821,13 @@ function GitBackup({
             <fieldset disabled={!!action} className="fields protection-controls">
               {!!discovery?.ssh_hosts.length && (
                 <div className="protection-repo-field">
-                  <label htmlFor="ssh-host">Сохранённый сервер</label>
+                  <label htmlFor="ssh-host">
+                    {tr("Сохранённый сервер", "Saved server")}
+                  </label>
                   <SelectDropdown
                     id="ssh-host"
-                    label="Сохранённый сервер"
-                    placeholder="Выберите сервер"
+                    label={tr("Сохранённый сервер", "Saved server")}
+                    placeholder={tr("Выберите сервер", "Select a server")}
                     alwaysSearchable
                     disabled={!!action}
                     value={alias}
@@ -763,8 +856,11 @@ function GitBackup({
                 >
                   <label>
                     {alias
-                      ? "Путь к репозиторию на " + alias
-                      : "Путь к репозиторию"}
+                      ? tr(
+                          `Путь к репозиторию на ${alias}`,
+                          `Repository path on ${alias}`,
+                        )
+                      : tr("Путь к репозиторию", "Repository path")}
                     <input
                       required
                       spellCheck={false}
@@ -775,13 +871,16 @@ function GitBackup({
                     />
                   </label>
                   <button className="pill" disabled={!address}>
-                    Подключить и синхронизировать
+                    {tr("Подключить и синхронизировать", "Connect & sync")}
                   </button>
                 </form>
               )}
               {alias && !address && (
                 <small className="muted">
-                  Укажите путь от / или ~/ либо введите полный SSH-адрес вручную.
+                  {tr(
+                    "Укажите путь от / или ~/ либо введите полный SSH-адрес вручную.",
+                    "Enter a path starting with / or ~/, or enter a full SSH address manually.",
+                  )}
                 </small>
               )}
               <details
@@ -789,7 +888,11 @@ function GitBackup({
                 open={!discovery?.ssh_hosts.length || undefined}
               >
                 <summary>
-                  Указать адрес сервера вручную <ChevronDown size={13} />
+                  {tr(
+                    "Указать адрес сервера вручную",
+                    "Enter server address manually",
+                  )}{" "}
+                  <ChevronDown size={13} />
                 </summary>
                 <form
                   className="protection-inline"
@@ -799,10 +902,16 @@ function GitBackup({
                   }}
                 >
                   <label>
-                    Адрес репозитория (SSH или HTTPS)
+                    {tr(
+                      "Адрес репозитория (SSH или HTTPS)",
+                      "Repository URL (SSH or HTTPS)",
+                    )}
                     <input
                       required
-                      placeholder="ssh://git@server/путь/память.git"
+                      placeholder={tr(
+                        "ssh://git@server/путь/память.git",
+                        "ssh://git@server/path/memory.git",
+                      )}
                       value={sshAddress}
                       autoCapitalize="none"
                       spellCheck={false}
@@ -813,13 +922,15 @@ function GitBackup({
                     className="pill"
                     disabled={!isServerAddress(sshAddress.trim())}
                   >
-                    Синхронизировать
+                    {tr("Синхронизировать", "Sync")}
                   </button>
                 </form>
               </details>
             </fieldset>
           )}
-          {action === "ssh" && <p role="status">Подключаем сервер…</p>}
+          {action === "ssh" && (
+            <p role="status">{tr("Подключаем сервер…", "Connecting server…")}</p>
+          )}
           {notice("ssh")}
         </section>
       </details>
@@ -830,37 +941,69 @@ function GitBackup({
               <ShieldCheck size={19} />
             </span>
             <span>
-              <strong>Проверить восстановление при потере Mac</strong>
-              <small>Как вернуть память на новом компьютере</small>
+              <strong>
+                {tr(
+                  "Проверить восстановление при потере Mac",
+                  "Verify recovery if your Mac is lost",
+                )}
+              </strong>
+              <small>
+                {tr(
+                  "Как вернуть память на новом компьютере",
+                  "How to restore your memory on a new computer",
+                )}
+              </small>
             </span>
             <ChevronDown size={15} />
           </summary>
           <ol>
             <li>
-              <strong>Проверьте копию</strong>
+              <strong>{tr("Проверьте копию", "Check your backup")}</strong>
               <small>
                 {!isDesktop
-                  ? "В деморежиме копия хранится только в этом окне."
+                  ? tr(
+                      "В деморежиме копия хранится только в этом окне.",
+                      "In demo mode, the backup is stored only in this window.",
+                    )
                   : hasCloudCopy
-                    ? "У вашего аккаунта есть облачная копия."
+                    ? tr(
+                        "У вашего аккаунта есть облачная копия.",
+                        "Your account has a cloud backup.",
+                      )
                     : confirmed
-                      ? "Дополнительное хранилище подтвердило синхронизацию."
-                      : "Перед переносом нажмите «Синхронизировать сейчас», чтобы создать облачную копию."}
+                      ? tr(
+                          "Дополнительное хранилище подтвердило синхронизацию.",
+                          "Your secondary backup confirmed sync.",
+                        )
+                      : tr(
+                          "Перед переносом нажмите «Синхронизировать сейчас», чтобы создать облачную копию.",
+                          'Before migrating, click "Sync now" to create a cloud backup.',
+                        )}
               </small>
             </li>
             <li>
-              <strong>На новом компьютере</strong>
+              <strong>
+                {tr("На новом компьютере", "On your new computer")}
+              </strong>
               <small>
                 {confirmed && !hasCloudCopy
-                  ? `Скачайте репозиторий и импортируйте папки с Markdown через импорт заметок в ${APP_NAME}.`
-                  : `Для восстановления из облака откройте ${APP_NAME}, войдите в тот же аккаунт и нажмите «Синхронизировать сейчас».`}
+                  ? tr(
+                      `Скачайте репозиторий и импортируйте папки с Markdown через импорт заметок в ${APP_NAME}.`,
+                      `Clone the repository and import the Markdown folders using note import in ${APP_NAME}.`,
+                    )
+                  : tr(
+                      `Для восстановления из облака откройте ${APP_NAME}, войдите в тот же аккаунт и нажмите «Синхронизировать сейчас».`,
+                      `To restore from the cloud, open ${APP_NAME}, sign in to the same account, and click "Sync now".`,
+                    )}
               </small>
             </li>
             <li>
-              <strong>Проверьте содержимое</strong>
+              <strong>{tr("Проверьте содержимое", "Verify your data")}</strong>
               <small>
-                Проверьте последнюю запись и список задач. Для зашифрованных
-                секретов понадобится отдельно сохранённый ключ.
+                {tr(
+                  "Проверьте последнюю запись и список задач. Для зашифрованных секретов понадобится отдельно сохранённый ключ.",
+                  "Check your latest note and task list. Encrypted secrets require your separately saved recovery key.",
+                )}
               </small>
             </li>
           </ol>
@@ -892,6 +1035,7 @@ export function Protection({
   discovery: DiscoveryReport | null;
   reload: () => Promise<void>;
 }) {
+  const { tr } = useI18n();
   const [secrets, setSecrets] = useState<SecretMeta[]>([]);
   const [pending, setPending] = useState(false);
   const secretLock = useRef(false);
@@ -925,18 +1069,21 @@ export function Protection({
     <div className="protection-page">
       <CloudBackup {...account} />
       <section className="settings-card settings-local">
-        <h3>Локальная папка памяти</h3>
+        <h3>{tr("Локальная папка памяти", "Local memory folder")}</h3>
         <code>{vaultPath}</code>
         <div className="settings-option">
           <div>
-            <strong>Структура Brain</strong>
+            <strong>{tr("Структура Brain", "Brain structure")}</strong>
             <small>
-              Папки для входящих, проектов, заметок о себе и дневника.
+              {tr(
+                "Папки для входящих, проектов, заметок о себе и дневника.",
+                "Folders for inbox, projects, personal notes, and journal.",
+              )}
             </small>
           </div>
           {brainReady ? (
             <span className="settings-ready">
-              <Check size={15} /> Применена
+              <Check size={15} /> {tr("Применена", "Applied")}
             </span>
           ) : (
             <button
@@ -944,7 +1091,7 @@ export function Protection({
               disabled={busy}
               onClick={() => void applyBrain()}
             >
-              Применить
+              {tr("Применить", "Apply")}
             </button>
           )}
         </div>
@@ -963,7 +1110,7 @@ export function Protection({
           <span className="protection-icon">
             <LockKeyhole size={19} />
           </span>
-          <h2>Приватность и пароли</h2>
+          <h2>{tr("Приватность и пароли", "Privacy & passwords")}</h2>
         </div>
         <div className="setting-row protection-biometric">
           <span className="glyph">
@@ -971,7 +1118,12 @@ export function Protection({
           </span>
           <div className="row-copy">
             <strong>Touch ID</strong>
-            <small>Подтверждать сохранение ключей отпечатком пальца</small>
+            <small>
+              {tr(
+                "Подтверждать сохранение ключей отпечатком пальца",
+                "Confirm saving keys with your fingerprint",
+              )}
+            </small>
           </div>
           <Toggle
             label="Touch ID"
@@ -986,15 +1138,17 @@ export function Protection({
           />
         </div>
         <div className="protection-keys-heading">
-          <h3>Сохранённые ключи</h3>
+          <h3>{tr("Сохранённые ключи", "Saved keys")}</h3>
           <button className="pill" onClick={() => setModal(true)}>
             <Plus size={14} />
-            Добавить ключ
+            {tr("Добавить ключ", "Add key")}
           </button>
         </div>
         <p className="protection-key-privacy">
-          {APP_NAME} шифрует ключи на этом устройстве. Доступ агентов к
-          отдельным учётным записям можно включить в разделе «Пароли».
+          {tr(
+            `${APP_NAME} шифрует ключи на этом устройстве. Доступ агентов к отдельным учётным записям можно включить в разделе «Пароли».`,
+            `${APP_NAME} encrypts keys on this device. You can grant agents access to specific credentials in Passwords.`,
+          )}
         </p>
         {secrets.length ? (
           secrets.map((s) => (
@@ -1008,11 +1162,13 @@ export function Protection({
             </div>
           ))
         ) : (
-          <div className="protection-empty">Пока нет сохранённых ключей.</div>
+          <div className="protection-empty">
+            {tr("Пока нет сохранённых ключей.", "No saved keys yet.")}
+          </div>
         )}
       </section>
       {modal && (
-        <Modal title="Добавить ключ" close={close}>
+        <Modal title={tr("Добавить ключ", "Add key")} close={close}>
           <form
             className="fields"
             onSubmit={async (e) => {
@@ -1036,11 +1192,17 @@ export function Protection({
           >
             <p>
               {isDesktop
-                ? "Ключ хранится в зашифрованном виде на этом устройстве."
-                : "В деморежиме сохраняются только название и описание. Используйте пример ключа."}
+                ? tr(
+                    "Ключ хранится в зашифрованном виде на этом устройстве.",
+                    "The key is stored encrypted on this device.",
+                  )
+                : tr(
+                    "В деморежиме сохраняются только название и описание. Используйте пример ключа.",
+                    "In demo mode, only the name and description are saved. Use a sample key.",
+                  )}
             </p>
             <label>
-              Название
+              {tr("Название", "Name")}
               <input
                 autoFocus
                 value={name}
@@ -1048,7 +1210,7 @@ export function Protection({
               />
             </label>
             <label>
-              Ключ или пароль
+              {tr("Ключ или пароль", "Key or password")}
               <input
                 type="password"
                 autoComplete="new-password"
@@ -1057,7 +1219,7 @@ export function Protection({
               />
             </label>
             <label>
-              Описание
+              {tr("Описание", "Description")}
               <input value={note} onChange={(e) => setNote(e.target.value)} />
             </label>
             {error && <p role="alert">{error}</p>}
@@ -1066,7 +1228,7 @@ export function Protection({
               disabled={pending || !name.trim() || !value}
             >
               <Check size={15} />
-              Сохранить ключ
+              {tr("Сохранить ключ", "Save key")}
             </button>
           </form>
         </Modal>

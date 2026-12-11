@@ -13,7 +13,8 @@ import {
   UserRound,
 } from "lucide-react";
 import { APP_NAME, APP_VERSION } from "../config/brand";
-import { sections, type SettingsTab } from "../lib/navigation";
+import { useI18n } from "../lib/i18n";
+import { sectionTitle, sections, type SettingsTab } from "../lib/navigation";
 import { openChangelogModal, useUpdater } from "../lib/updater";
 import {
   getTypingEnabled,
@@ -30,31 +31,21 @@ import { FeedbackModal } from "./FeedbackModal";
 import { Toggle } from "./shared";
 import "./settings-view.css";
 
-const tabs = [
-  { id: "profile", title: "Профиль", icon: UserRound },
-  { id: "appearance", title: "Внешний вид и звуки", icon: SlidersHorizontal },
-  { id: "storage", title: "Хранилище и копии", icon: HardDrive },
-  { id: "models", title: "Модели AI", icon: Sparkles },
-] as const;
+const tabIds: readonly SettingsTab[] = [
+  "profile",
+  "appearance",
+  "storage",
+  "models",
+];
 
 export function rememberedSettingsTab(): SettingsTab {
   try {
     const value = localStorage.getItem("bandito.settings.tab");
-    return tabs.find((item) => item.id === value)?.id ?? "appearance";
+    return tabIds.find((id) => id === value) ?? "appearance";
   } catch {
     return "appearance";
   }
 }
-
-const shortcuts = [
-  ["Быстрый поиск", "⌘K"],
-  ["Назад", "⌘["],
-  ["Вперёд", "⌘]"],
-  ["Показать или скрыть темы", "⌘\\"],
-  ["Настройки", "⌘,"],
-  ["Новая заметка или разговор", "⌘N"],
-  ...sections.map((section, index) => [section.title, `⌘${index + 1}`]),
-];
 
 interface Assistant {
   id: "codex" | "claude" | "gemini" | "local";
@@ -64,14 +55,22 @@ interface Assistant {
 }
 
 function TypingSoundSettings() {
+  const { tr } = useI18n();
   const [enabled, setEnabled] = useState(getTypingEnabled);
   const [style, setStyle] = useState(getTypingStyle);
+  const localizedTypingLabels: Record<TypingStyle, string> = {
+    soft: tr("Мягкий тактильный", "Soft tactile"),
+    thock: tr("Механика Thock", "Mechanical Thock"),
+    typewriter: tr("Печатная машинка", "Typewriter"),
+    subtle: tr("Тихий шёпот", "Subtle whisper"),
+  };
+  const typingLabel = tr("Звук клавиш при печати", "Typing sound");
   return (
     <>
       <div className="settings-option">
-        <strong>Звук клавиш при печати</strong>
+        <strong>{typingLabel}</strong>
         <Toggle
-          label="Звук клавиш при печати"
+          label={typingLabel}
           checked={enabled}
           onChange={() => {
             setTypingEnabled(!enabled);
@@ -85,9 +84,14 @@ function TypingSoundSettings() {
         data-sound-preview
       >
         <SelectDropdown
-          label="Стиль звука клавиш"
+          label={tr("Стиль звука клавиш", "Typing sound style")}
           value={style}
-          options={Object.entries(typingLabels).map(([value, label]) => ({ value, label }))}
+          options={(Object.keys(typingLabels) as TypingStyle[]).map(
+            (value) => ({
+              value,
+              label: localizedTypingLabels[value] ?? typingLabels[value],
+            }),
+          )}
           onChange={(value) => {
             const next = value as TypingStyle;
             setTypingStyle(next);
@@ -95,7 +99,7 @@ function TypingSoundSettings() {
           }}
         />
         <button type="button" className="pill" onClick={previewTyping}>
-          Проверить звук
+          {tr("Проверить звук", "Test sound")}
         </button>
       </div>
     </>
@@ -125,7 +129,38 @@ export function SettingsView({
   openLinks: () => void;
   discoveryStatus: "loading" | "ready" | "error";
 }) {
+  const { tr, locale } = useI18n();
   const panel = useRef<HTMLElement>(null);
+  const tabs = [
+    { id: "profile" as const, title: tr("Профиль", "Profile"), icon: UserRound },
+    {
+      id: "appearance" as const,
+      title: tr("Внешний вид и звуки", "Appearance & sounds"),
+      icon: SlidersHorizontal,
+    },
+    {
+      id: "storage" as const,
+      title: tr("Хранилище и копии", "Storage & backups"),
+      icon: HardDrive,
+    },
+    {
+      id: "models" as const,
+      title: tr("Модели AI", "AI models"),
+      icon: Sparkles,
+    },
+  ];
+  const shortcuts: [string, string][] = [
+    [tr("Быстрый поиск", "Quick search"), "⌘K"],
+    [tr("Назад", "Back"), "⌘["],
+    [tr("Вперёд", "Forward"), "⌘]"],
+    [tr("Показать или скрыть темы", "Toggle topics sidebar"), "⌘\\"],
+    [tr("Настройки", "Settings"), "⌘,"],
+    [tr("Новая заметка или разговор", "New note or conversation"), "⌘N"],
+    ...sections.map(
+      (section, index) =>
+        [sectionTitle(section.id, locale), `⌘${index + 1}`] as [string, string],
+    ),
+  ];
   const active = tabs.find((item) => item.id === tab)!;
   const updater = useUpdater(APP_VERSION);
   const [manualCheckDone, setManualCheckDone] = useState(false);
@@ -150,11 +185,19 @@ export function SettingsView({
     if (panel.current) panel.current.scrollTop = 0;
   }, [tab]);
 
+  const collapseSidebarLabel = tr(
+    "Сворачивать список тем",
+    "Collapse topics sidebar",
+  );
+
   return (
     <div className="settings-view">
-      <h1>Настройки</h1>
+      <h1>{tr("Настройки", "Settings")}</h1>
       <div className="settings-layout">
-        <nav aria-label="Разделы настроек" className="settings-nav">
+        <nav
+          aria-label={tr("Разделы настроек", "Settings sections")}
+          className="settings-nav"
+        >
           {tabs.map(({ id, icon: Icon, title }) => (
             <button
               key={id}
@@ -189,10 +232,13 @@ export function SettingsView({
                 />
                 <span>
                   {updater.release
-                    ? `Доступно v${updater.release.version}`
+                    ? tr(
+                        `Доступно v${updater.release.version}`,
+                        `v${updater.release.version} available`,
+                      )
                     : updater.status === "checking"
-                      ? "Проверяем…"
-                      : "Проверить обновления"}
+                      ? tr("Проверяем…", "Checking…")
+                      : tr("Проверить обновления", "Check for updates")}
                 </span>
               </button>
               <button
@@ -201,17 +247,21 @@ export function SettingsView({
                 onClick={() => setFeedbackOpen(true)}
               >
                 <MessageSquarePlus size={13} />
-                <span>Написать разработчику</span>
+                <span>{tr("Написать разработчику", "Send feedback")}</span>
               </button>
             </div>
             {manualCheckDone && updater.status === "up-to-date" && (
               <p className="settings-update-note ok" role="status">
-                Установлена последняя версия
+                {tr("Установлена последняя версия", "You're up to date")}
               </p>
             )}
             {manualCheckDone && updater.status === "error" && (
               <p className="settings-update-note error" role="status">
-                {updater.error || "Не удалось проверить обновления"}
+                {updater.error ||
+                  tr(
+                    "Не удалось проверить обновления",
+                    "Couldn't check for updates",
+                  )}
               </p>
             )}
           </div>
@@ -227,25 +277,34 @@ export function SettingsView({
             <>
               <LanguageSelector variant="card" />
               <div className="settings-card">
-                <SoundPackSelector label="Звук нажатия" />
+                <SoundPackSelector label={tr("Звук нажатия", "Click sound")} />
                 <TypingSoundSettings />
                 <div className="settings-option">
                   <div>
-                    <strong>Сворачивать список тем</strong>
+                    <strong>{collapseSidebarLabel}</strong>
                     <small>
-                      На широком экране темы можно снова открыть кнопкой{" "}
-                      <PanelLeft size={12} />.
+                      {locale === "en" ? (
+                        <>
+                          On wide screens, you can reopen topics anytime with{" "}
+                          <PanelLeft size={12} />.
+                        </>
+                      ) : (
+                        <>
+                          На широком экране темы можно снова открыть кнопкой{" "}
+                          <PanelLeft size={12} />.
+                        </>
+                      )}
                     </small>
                   </div>
                   <Toggle
-                    label="Сворачивать список тем"
+                    label={collapseSidebarLabel}
                     checked={collapsed}
                     onChange={() => setCollapsed(!collapsed)}
                   />
                 </div>
               </div>
               <div className="settings-card">
-                <h3>Сочетания клавиш</h3>
+                <h3>{tr("Сочетания клавиш", "Keyboard shortcuts")}</h3>
                 <dl className="settings-shortcuts">
                   {shortcuts.map(([action, keys]) => (
                     <div key={keys}>
@@ -276,27 +335,29 @@ export function SettingsView({
                         data-connected={assistant.connected}
                       >
                         {discoveryStatus === "loading"
-                          ? "Проверяем…"
+                          ? tr("Проверяем…", "Checking…")
                           : discoveryStatus === "error"
-                            ? "Статус недоступен"
+                            ? tr("Статус недоступен", "Status unavailable")
                             : assistant.connected
-                              ? "Подключён"
+                              ? tr("Подключён", "Connected")
                               : assistant.available
-                                ? "Доступен"
-                                : "Не подключён"}
+                                ? tr("Доступен", "Available")
+                                : tr("Не подключён", "Not connected")}
                       </span>
                     </div>
                   ),
               )}
               <div className="settings-chat-default">
-                <h3>Помощник в чате</h3>
+                <h3>{tr("Помощник в чате", "Chat assistant")}</h3>
                 <p>
-                  Сейчас выбран «{activeAssistant}». Сменить его можно в
-                  «Памяти». По умолчанию чат открывает первого подключённого
-                  помощника. Если их нет, в чате работает локальный поиск.
+                  {tr(
+                    `Сейчас выбран «${activeAssistant}». Сменить его можно в «Памяти». По умолчанию чат открывает первого подключённого помощника. Если их нет, в чате работает локальный поиск.`,
+                    `Currently selected: "${activeAssistant}". You can switch it in Memory. By default, chat uses the first connected assistant, or local search if none are connected.`,
+                  )}
                 </p>
                 <button className="pill" onClick={openLinks}>
-                  Открыть связи <ArrowUpRight size={15} />
+                  {tr("Открыть связи", "Open connections")}{" "}
+                  <ArrowUpRight size={15} />
                 </button>
               </div>
             </div>
