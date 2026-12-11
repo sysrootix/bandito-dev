@@ -22,6 +22,20 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
+  bandito-cloud:
+    name: Bandito Cloud (clippy & test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server/bandito-cloud -> target
+      - run: cargo clippy --manifest-path server/bandito-cloud/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --manifest-path server/bandito-cloud/Cargo.toml
+
   desktop-web:
     name: Desktop frontend (typecheck & build)
     runs-on: ubuntu-latest

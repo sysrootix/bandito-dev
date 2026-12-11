@@ -50,6 +50,12 @@ impl Db {
                 return Err(err.into());
             }
         }
+        // Idempotent migration for existing databases created before downloads.platform existed.
+        if let Err(err) = conn.execute("ALTER TABLE downloads ADD COLUMN platform TEXT", []) {
+            if !err.to_string().contains("duplicate column name") {
+                return Err(err.into());
+            }
+        }
         Ok(db)
     }
 

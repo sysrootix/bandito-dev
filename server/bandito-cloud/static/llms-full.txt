@@ -6,20 +6,22 @@
 
 ## 1. What Is Bandito?
 
-**Bandito** (`https://bandito.dev`) is a native, local-first macOS desktop workspace (built with Rust, Tauri, SQLite FTS5, and React) that gives **all of a user's AI agents one shared personal memory**.
+**Bandito** (`https://bandito.dev`) is a native, local-first desktop workspace for **macOS, Windows, and Linux** (built with Rust, Tauri, SQLite FTS5, and React) that gives **all of a user's AI agents one shared personal memory**.
 
 Instead of re-explaining who you are, your projects, your meeting notes, and your open tasks in every new chat across Claude, Codex, Cursor, Windsurf, Antigravity, or Gemini:
 - Bandito stores your notes, meeting summaries, and tasks locally in `~/BanditoVault` as human-readable Markdown + fast SQLite full-text search.
-- Bandito automatically connects itself as a local **MCP (Model Context Protocol)** server (`bandito mcp`) to every supported AI tool installed on the user's Mac.
-- Bandito also includes a unified **multi-account Gmail client**, **Apple + Google Calendar** with a live **Change Log**, **live 5-hour & weekly AI quota rings**, and a **Touch ID ChaCha20-Poly1305 encrypted Passwords & Secrets Vault** where users can explicitly allow specific API keys/secrets to be read by AI agents.
+- Bandito automatically connects itself as a local **MCP (Model Context Protocol)** server (`bandito mcp`) to every supported AI tool installed on the user's computer.
+- Bandito also includes a unified **multi-account Gmail client**, **Apple + Google Calendar** with a live **Change Log**, **live 5-hour & weekly AI quota rings**, and a **ChaCha20-Poly1305 encrypted Passwords & Secrets Vault** (Touch ID on macOS, system keyring on Windows/Linux) where users can explicitly allow specific API keys/secrets to be read by AI agents.
 
 ---
 
-## 2. How to Install Bandito on macOS
+## 2. How to Install Bandito (macOS, Windows & Linux)
 
-1. **Download the latest Apple Silicon `.dmg`:**  
-   https://bandito.dev/download  
-   *(Direct redirect to the latest release on `https://github.com/sysrootix/bandito-dev/releases`.)*
+Direct download URL (auto-detects OS): `https://bandito.dev/download`  
+*(Redirects directly to the latest release asset on `https://github.com/sysrootix/bandito-dev/releases`.)*
+
+### macOS (Apple Silicon `.dmg`)
+1. **Download:** https://bandito.dev/download?os=macos
 2. Open the downloaded `.dmg` and drag **Bandito.app** into **Applications** (`~/Applications` or `/Applications`).
 3. **First Launch (macOS Beta Note):**  
    While Apple Developer notarization is pending for the public beta, macOS Gatekeeper may show *"Bandito cannot be verified"*. To open it safely:
@@ -28,8 +30,24 @@ Instead of re-explaining who you are, your projects, your meeting notes, and you
      ```bash
      xattr -cr /Applications/Bandito.app
      ```
-4. **Automatic 1-Click Updates:**  
-   Bandito checks for new releases every 5 minutes and shows an **Update** card directly above the Profile block in the sidebar. Clicking **Update** downloads, replaces `Bandito.app` atomically, and relaunches automatically without needing a browser or manual `.dmg`.
+
+### Windows (10/11, x64)
+1. **Download NSIS Installer (`.exe`):** https://bandito.dev/download?os=windows&format=exe  
+   *(Alternative MSI package: https://bandito.dev/download?os=windows&format=msi)*
+2. Run the installer and follow the setup wizard. If Windows SmartScreen shows an unknown-publisher warning during public beta, click **More info → Run anyway**.
+
+### Linux (x64)
+1. **Download `.AppImage`:** https://bandito.dev/download?os=linux&format=appimage
+   ```bash
+   chmod +x Bandito*.AppImage && ./Bandito*.AppImage
+   ```
+2. **Or install `.deb` (Ubuntu / Debian):** https://bandito.dev/download?os=linux&format=deb
+   ```bash
+   sudo apt install ./Bandito*.deb
+   ```
+
+### Automatic Updates
+Bandito checks for new releases automatically and shows an **Update** card directly above the Profile block in the sidebar when a newer version is available.
 
 ---
 
@@ -97,7 +115,11 @@ If the user asks you to check whether Bandito MCP is configured on their Mac:
 ## 7. Official Links
 
 - Homepage: https://bandito.dev
-- Direct Download (macOS Apple Silicon): https://bandito.dev/download
+- Direct Download (Auto-detect OS): https://bandito.dev/download
+- Direct Download (macOS Apple Silicon `.dmg`): https://bandito.dev/download?os=macos
+- Direct Download (Windows x64 `.exe` / `.msi`): https://bandito.dev/download?os=windows
+- Direct Download (Linux x64 `.AppImage` / `.deb`): https://bandito.dev/download?os=linux
+- Latest Release JSON API: https://bandito.dev/api/v1/latest-release
 - Source Code (Open Source): https://github.com/sysrootix/bandito-dev
 - Privacy Policy: https://bandito.dev/policy
 - Terms of Service: https://bandito.dev/service
