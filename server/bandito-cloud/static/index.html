@@ -104,9 +104,18 @@
         font-weight: 680;
         letter-spacing: -1.4px;
       }
-      .brand .icon {
-        width: 37px;
-        height: 33px;
+      .brand .brand-icon {
+        width: 34px;
+        height: 34px;
+        border-radius: 8px;
+        object-fit: cover;
+        display: block;
+        flex: none;
+      }
+      footer .brand .brand-icon {
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
       }
       nav {
         display: flex;
@@ -295,6 +304,8 @@
         padding: 23px 12px;
         background: #151518;
         border-right: 1px solid var(--line);
+        min-width: 0;
+        overflow: hidden;
       }
       .side-label,
       .pane-label {
@@ -309,6 +320,7 @@
       }
       .tabs {
         display: grid;
+        grid-template-columns: minmax(0, 1fr);
         gap: 3px;
       }
       .tabs button {
@@ -323,6 +335,11 @@
         color: #aaa7a6;
         font-size: 13px;
         border-radius: 7px;
+        min-width: 0;
+        max-width: 100%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       .tabs .icon {
         width: 16px;
@@ -729,27 +746,32 @@
           0 0 70px #ec813411;
       }
       .hero .app {
-        grid-template-columns: 134px 1fr;
+        grid-template-columns: 162px 1fr;
         min-height: 297px;
       }
       .hero .screen {
         padding: 19px 17px;
       }
       .hero .sidebar {
-        padding: 20px 7px;
+        padding: 20px 10px;
       }
       .hero .tabs button {
         font-size: 12px;
-        gap: 6px;
+        gap: 7px;
+        padding: 8px 9px;
       }
       .window-brand {
         display: flex;
         align-items: center;
-        gap: 5px;
+        gap: 6px;
       }
-      .window-brand .icon {
-        width: 16px;
-        height: 14px;
+      .window-brand .brand-icon {
+        width: 17px;
+        height: 17px;
+        border-radius: 4px;
+        object-fit: cover;
+        display: block;
+        flex: none;
       }
       .hero h1 {
         font-size: clamp(45px, 4.4vw, 68px);
@@ -1182,7 +1204,7 @@
     <header class="top">
       <div class="wrap top-inner">
         <a class="brand" href="#top" aria-label="Bandito, в начало">
-          <svg class="icon" aria-hidden="true"><use href="#i-raccoon" /></svg>
+          <img class="brand-icon" src="/bandito-avatar.png" alt="" width="34" height="34" />
           Bandito
         </a>
         <nav aria-label="Основная навигация">
@@ -1259,9 +1281,7 @@
                 <i></i>
               </div>
               <span class="window-brand">
-                <svg class="icon" aria-hidden="true">
-                  <use href="#i-raccoon" />
-                </svg>
+                <img class="brand-icon" src="/bandito-avatar.png" alt="" width="17" height="17" />
                 Bandito
               </span>
               <span class="status">На этом Mac</span>
@@ -1801,7 +1821,7 @@
     <footer>
       <div class="wrap">
         <a class="brand" href="#top" aria-label="Bandito, в начало">
-          <svg class="icon" aria-hidden="true"><use href="#i-raccoon" /></svg>
+          <img class="brand-icon" src="/bandito-avatar.png" alt="" width="34" height="34" />
           Bandito
         </a>
         <nav aria-label="Ссылки в подвале">
