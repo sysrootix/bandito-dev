@@ -1,0 +1,1514 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="robots" content="noindex,nofollow" />
+    <link rel="icon" href="/bandito-avatar.png" />
+    <title>Bandito Admin — Панель владельца</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0d0d10;
+        --panel: #16161a;
+        --panel-hi: #1f1f24;
+        --panel-hover: #25252b;
+        --text: #f6f3ee;
+        --muted: #9e9b99;
+        --subtle: #706d6b;
+        --accent: #eb8728;
+        --accent-hover: #f39a4e;
+        --accent-dim: rgba(235, 135, 40, 0.14);
+        --green: #34d399;
+        --green-dim: rgba(52, 211, 153, 0.14);
+        --blue: #60a5fa;
+        --blue-dim: rgba(96, 165, 250, 0.14);
+        --amber: #fbbf24;
+        --amber-dim: rgba(251, 191, 36, 0.14);
+        --red: #f87171;
+        --red-dim: rgba(248, 113, 113, 0.14);
+        --line: #2a2a30;
+        --line-soft: rgba(255, 255, 255, 0.07);
+        --radius: 14px;
+        --radius-sm: 10px;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-family:
+          Geist,
+          -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          sans-serif;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--bg);
+        color: var(--text);
+        min-height: 100%;
+        -webkit-font-smoothing: antialiased;
+        font-size: 14px;
+        line-height: 1.5;
+      }
+
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+
+      button {
+        cursor: pointer;
+      }
+
+      button:focus-visible,
+      input:focus-visible,
+      select:focus-visible {
+        outline: 2px solid var(--accent-hover);
+        outline-offset: 2px;
+      }
+
+      .hidden {
+        display: none !important;
+      }
+
+      .mono {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .num {
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Login Screen */
+      .login-screen {
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background:
+          radial-gradient(
+            620px 340px at 50% 0%,
+            rgba(235, 135, 40, 0.12),
+            transparent 70%
+          ),
+          var(--bg);
+      }
+
+      .login-card {
+        width: 100%;
+        max-width: 400px;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        padding: 32px 28px;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+      }
+
+      .login-brand {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        margin-bottom: 24px;
+      }
+
+      .login-brand img {
+        width: 56px;
+        height: 56px;
+        border-radius: 14px;
+        border: 1px solid var(--line);
+        margin-bottom: 14px;
+        object-fit: cover;
+      }
+
+      .login-brand h1 {
+        margin: 0 0 6px;
+        font-size: 20px;
+        font-weight: 650;
+        letter-spacing: -0.02em;
+      }
+
+      .login-brand p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        margin-bottom: 16px;
+      }
+
+      .field label {
+        font-size: 12px;
+        font-weight: 550;
+        color: var(--muted);
+      }
+
+      .field input {
+        width: 100%;
+        height: 42px;
+        padding: 0 13px;
+        background: var(--panel-hi);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        color: var(--text);
+        transition: border-color 0.15s ease;
+      }
+
+      .field input:focus {
+        border-color: var(--accent);
+        outline: none;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        height: 36px;
+        padding: 0 14px;
+        border-radius: var(--radius-sm);
+        border: 1px solid transparent;
+        font-size: 13px;
+        font-weight: 600;
+        transition:
+          background 0.15s ease,
+          border-color 0.15s ease,
+          opacity 0.15s ease;
+      }
+
+      .btn:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+
+      .btn-primary {
+        width: 100%;
+        height: 42px;
+        background: var(--accent);
+        color: #ffffff;
+        font-size: 14px;
+      }
+
+      .btn-primary:hover:not(:disabled) {
+        background: var(--accent-hover);
+      }
+
+      .btn-ghost {
+        background: var(--panel-hi);
+        border-color: var(--line);
+        color: var(--text);
+      }
+
+      .btn-ghost:hover:not(:disabled) {
+        background: var(--panel-hover);
+        border-color: #3a3a42;
+      }
+
+      .btn-danger {
+        background: transparent;
+        border-color: rgba(248, 113, 113, 0.28);
+        color: var(--red);
+        height: 30px;
+        padding: 0 10px;
+        font-size: 12px;
+      }
+
+      .btn-danger:hover:not(:disabled) {
+        background: var(--red-dim);
+        border-color: rgba(248, 113, 113, 0.5);
+      }
+
+      .login-error {
+        margin-top: 12px;
+        padding: 10px 12px;
+        border-radius: var(--radius-sm);
+        background: var(--red-dim);
+        border: 1px solid rgba(248, 113, 113, 0.3);
+        color: #fecaca;
+        font-size: 13px;
+        text-align: center;
+      }
+
+      /* Top Bar */
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 20;
+        background: rgba(13, 13, 16, 0.86);
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
+        border-bottom: 1px solid var(--line-soft);
+      }
+
+      .topbar-inner {
+        max-width: 1240px;
+        margin: 0 auto;
+        padding: 0 24px;
+        height: 62px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 16px;
+        font-weight: 650;
+        letter-spacing: -0.02em;
+      }
+
+      .brand img {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+        object-fit: cover;
+        border: 1px solid var(--line);
+      }
+
+      .brand-badge {
+        font-size: 11px;
+        font-weight: 600;
+        padding: 2px 7px;
+        border-radius: 999px;
+        background: var(--accent-dim);
+        color: var(--accent-hover);
+        letter-spacing: 0.01em;
+      }
+
+      .topbar-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .updated-at {
+        font-size: 12px;
+        color: var(--muted);
+        margin-right: 4px;
+      }
+
+      /* Main Container */
+      .container {
+        max-width: 1240px;
+        margin: 0 auto;
+        padding: 24px 24px 64px;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+
+      /* KPI Grid */
+      .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 14px;
+      }
+
+      .kpi-card {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 18px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        transition: border-color 0.15s ease;
+      }
+
+      .kpi-card:hover {
+        border-color: #3a3a42;
+      }
+
+      .kpi-label {
+        font-size: 12px;
+        font-weight: 550;
+        color: var(--muted);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .kpi-value {
+        font-size: 28px;
+        font-weight: 680;
+        letter-spacing: -0.03em;
+        line-height: 1.15;
+        color: var(--text);
+      }
+
+      .kpi-sub {
+        font-size: 12px;
+        color: var(--muted);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+      }
+
+      .pill-accent {
+        color: var(--accent-hover);
+        font-weight: 600;
+      }
+
+      .pill-green {
+        color: var(--green);
+        font-weight: 600;
+      }
+
+      /* Panels */
+      .two-col {
+        display: grid;
+        grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+        gap: 14px;
+      }
+
+      .panel {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 20px;
+      }
+
+      .panel-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        margin-bottom: 16px;
+      }
+
+      .panel-title {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 640;
+        letter-spacing: -0.01em;
+      }
+
+      .panel-sub {
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      /* Activity Chart */
+      .chart-legend {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      .legend-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .legend-dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 3px;
+        display: inline-block;
+      }
+
+      .chart-wrap {
+        position: relative;
+        width: 100%;
+      }
+
+      .chart-svg {
+        width: 100%;
+        height: 230px;
+        display: block;
+        overflow: visible;
+      }
+
+      .chart-tooltip {
+        position: absolute;
+        pointer-events: none;
+        background: #222228;
+        border: 1px solid #3c3c46;
+        border-radius: 10px;
+        padding: 9px 12px;
+        font-size: 12px;
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+        z-index: 5;
+        min-width: 168px;
+        transition: opacity 0.1s ease;
+      }
+
+      .chart-tooltip-date {
+        font-weight: 650;
+        margin-bottom: 5px;
+        color: var(--text);
+      }
+
+      .chart-tooltip-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 14px;
+        color: var(--muted);
+      }
+
+      .chart-tooltip-row strong {
+        color: var(--text);
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Referrers */
+      .ref-list {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .ref-item {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+
+      .ref-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 10px;
+        font-size: 13px;
+      }
+
+      .ref-source {
+        font-weight: 550;
+        color: var(--text);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .ref-meta {
+        color: var(--muted);
+        font-size: 12px;
+        flex: none;
+      }
+
+      .ref-track {
+        height: 7px;
+        background: var(--panel-hi);
+        border-radius: 999px;
+        overflow: hidden;
+      }
+
+      .ref-fill {
+        height: 100%;
+        background: linear-gradient(90deg, var(--accent), var(--accent-hover));
+        border-radius: 999px;
+        min-width: 4px;
+      }
+
+      /* Filter Pills */
+      .pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .pill-btn {
+        height: 30px;
+        padding: 0 12px;
+        border-radius: 999px;
+        border: 1px solid var(--line);
+        background: var(--panel-hi);
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 560;
+        transition:
+          background 0.15s ease,
+          color 0.15s ease,
+          border-color 0.15s ease;
+      }
+
+      .pill-btn:hover {
+        color: var(--text);
+        border-color: #3c3c45;
+      }
+
+      .pill-btn.active {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #ffffff;
+      }
+
+      /* Feedback Cards */
+      .feedback-list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .fb-card {
+        background: var(--panel-hi);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 15px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .fb-top {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+
+      .fb-title-wrap {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        min-width: 0;
+      }
+
+      .fb-title {
+        font-size: 14px;
+        font-weight: 620;
+        color: var(--text);
+        word-break: break-word;
+      }
+
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 620;
+        flex: none;
+      }
+
+      .badge-bug {
+        background: var(--red-dim);
+        color: var(--red);
+      }
+
+      .badge-idea {
+        background: var(--blue-dim);
+        color: var(--blue);
+      }
+
+      .fb-controls {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: none;
+      }
+
+      .status-select {
+        height: 30px;
+        padding: 0 26px 0 10px;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+        background: var(--panel);
+        color: var(--text);
+        font-size: 12px;
+        font-weight: 560;
+        cursor: pointer;
+      }
+
+      .status-select[data-status="new"] {
+        border-color: rgba(235, 135, 40, 0.45);
+        color: var(--accent-hover);
+      }
+
+      .status-select[data-status="in_progress"] {
+        border-color: rgba(251, 191, 36, 0.45);
+        color: var(--amber);
+      }
+
+      .status-select[data-status="done"] {
+        border-color: rgba(52, 211, 153, 0.45);
+        color: var(--green);
+      }
+
+      .status-select[data-status="dismissed"] {
+        color: var(--muted);
+      }
+
+      .fb-body {
+        margin: 0;
+        color: #dedbd6;
+        font-size: 13px;
+        white-space: pre-wrap;
+        word-break: break-word;
+        line-height: 1.55;
+      }
+
+      .fb-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      /* Users Table */
+      .table-wrap {
+        width: 100%;
+        overflow-x: auto;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        min-width: 680px;
+      }
+
+      th,
+      td {
+        text-align: left;
+        padding: 11px 12px;
+        border-bottom: 1px solid var(--line-soft);
+        vertical-align: middle;
+      }
+
+      th {
+        font-size: 11px;
+        font-weight: 620;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--muted);
+        background: rgba(255, 255, 255, 0.015);
+      }
+
+      tbody tr:hover {
+        background: rgba(255, 255, 255, 0.025);
+      }
+
+      tbody tr:last-child td {
+        border-bottom: none;
+      }
+
+      .user-name {
+        font-weight: 580;
+        color: var(--text);
+      }
+
+      .user-email {
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      .empty-state {
+        padding: 28px 16px;
+        text-align: center;
+        color: var(--muted);
+        font-size: 13px;
+        background: var(--panel-hi);
+        border: 1px dashed var(--line);
+        border-radius: 12px;
+      }
+
+      .toast {
+        position: fixed;
+        right: 20px;
+        bottom: 20px;
+        z-index: 40;
+        background: #222228;
+        border: 1px solid #3c3c46;
+        color: var(--text);
+        padding: 10px 14px;
+        border-radius: 10px;
+        font-size: 13px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      }
+
+      @media (max-width: 980px) {
+        .kpi-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .two-col {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      @media (max-width: 620px) {
+        .topbar-inner {
+          padding: 0 14px;
+        }
+        .updated-at {
+          display: none;
+        }
+        .container {
+          padding: 16px 14px 48px;
+        }
+        .kpi-grid {
+          grid-template-columns: 1fr;
+        }
+        .panel {
+          padding: 16px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Login Screen -->
+    <main id="login-view" class="login-screen hidden">
+      <div class="login-card">
+        <div class="login-brand">
+          <img src="/bandito-avatar.png" alt="Bandito" />
+          <h1>Панель владельца Bandito</h1>
+          <p>Закрытая аналитика, пользователи и фидбек</p>
+        </div>
+        <form id="login-form" autocomplete="off">
+          <div class="field">
+            <label for="token-input">Admin Token</label>
+            <input
+              id="token-input"
+              type="password"
+              placeholder="Введите токен администратора"
+              required
+              autocomplete="current-password"
+            />
+          </div>
+          <button id="login-btn" class="btn btn-primary" type="submit">
+            Войти
+          </button>
+          <div id="login-error" class="login-error hidden" role="alert"></div>
+        </form>
+      </div>
+    </main>
+
+    <!-- Dashboard -->
+    <div id="app-view" class="hidden">
+      <header class="topbar">
+        <div class="topbar-inner">
+          <div class="brand">
+            <img src="/bandito-avatar.png" alt="Bandito" />
+            <span>Bandito Admin</span>
+            <span class="brand-badge">Founder</span>
+          </div>
+          <div class="topbar-actions">
+            <span id="updated-at" class="updated-at"></span>
+            <button id="refresh-btn" class="btn btn-ghost" type="button">
+              Обновить
+            </button>
+            <button id="logout-btn" class="btn btn-ghost" type="button">
+              Выйти
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main class="container">
+        <!-- 6 KPI Cards -->
+        <section class="kpi-grid" aria-label="Ключевые метрики">
+          <article class="kpi-card">
+            <div class="kpi-label">Всего пользователей</div>
+            <div id="kpi-users" class="kpi-value num">0</div>
+            <div id="kpi-users-sub" class="kpi-sub"></div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">Скачиваний .dmg</div>
+            <div id="kpi-downloads" class="kpi-value num">0</div>
+            <div id="kpi-downloads-sub" class="kpi-sub"></div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">Активные синхронизации</div>
+            <div id="kpi-sync" class="kpi-value num">0</div>
+            <div id="kpi-sync-sub" class="kpi-sub"></div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">Устройства</div>
+            <div id="kpi-devices" class="kpi-value num">0</div>
+            <div class="kpi-sub">Активных сессий в облаке</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">Облачное хранилище</div>
+            <div id="kpi-storage" class="kpi-value num">0 МБ</div>
+            <div class="kpi-sub">Суммарный объём снимков</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">Новые отзывы</div>
+            <div id="kpi-feedback" class="kpi-value num">0</div>
+            <div id="kpi-feedback-sub" class="kpi-sub"></div>
+          </article>
+        </section>
+
+        <!-- Activity Chart + Referrers -->
+        <section class="two-col">
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title">Активность за 14 дней</h2>
+                <div class="panel-sub">Скачивания .dmg и новые регистрации по дням (UTC)</div>
+              </div>
+              <div class="chart-legend">
+                <span class="legend-item">
+                  <span class="legend-dot" style="background: var(--accent)"></span>
+                  Скачивания
+                </span>
+                <span class="legend-item">
+                  <span class="legend-dot" style="background: var(--green)"></span>
+                  Регистрации
+                </span>
+              </div>
+            </div>
+            <div id="chart-wrap" class="chart-wrap">
+              <svg id="activity-chart" class="chart-svg" viewBox="0 0 680 230" role="img" aria-label="График активности за 14 дней"></svg>
+              <div id="chart-tooltip" class="chart-tooltip hidden"></div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title">Источники скачиваний</h2>
+                <div class="panel-sub">Переходы по Referer</div>
+              </div>
+            </div>
+            <div id="referrers-list" class="ref-list"></div>
+          </div>
+        </section>
+
+        <!-- Feedback -->
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">Фидбек (Баги и Идеи)</h2>
+              <div class="panel-sub">Последние 100 обращений из приложения</div>
+            </div>
+            <div id="feedback-filters" class="pills" role="tablist">
+              <button class="pill-btn active" type="button" data-filter="all">Все</button>
+              <button class="pill-btn" type="button" data-filter="new">Новые</button>
+              <button class="pill-btn" type="button" data-filter="bug">Ошибки</button>
+              <button class="pill-btn" type="button" data-filter="idea">Идеи</button>
+            </div>
+          </div>
+          <div id="feedback-list" class="feedback-list"></div>
+        </section>
+
+        <!-- Recent Users -->
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">Последние пользователи</h2>
+              <div class="panel-sub">50 последних регистраций (без паролей и содержимого заметок)</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Имя</th>
+                  <th>Email</th>
+                  <th>Регистрация</th>
+                  <th>Устройства</th>
+                  <th>Синхронизация</th>
+                  <th>Хранилище</th>
+                </tr>
+              </thead>
+              <tbody id="users-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div id="toast" class="toast hidden" role="status"></div>
+
+    <script>
+      (function () {
+        const state = {
+          data: null,
+          feedbackFilter: "all",
+        };
+
+        const els = {
+          loginView: document.getElementById("login-view"),
+          appView: document.getElementById("app-view"),
+          loginForm: document.getElementById("login-form"),
+          tokenInput: document.getElementById("token-input"),
+          loginBtn: document.getElementById("login-btn"),
+          loginError: document.getElementById("login-error"),
+          refreshBtn: document.getElementById("refresh-btn"),
+          logoutBtn: document.getElementById("logout-btn"),
+          updatedAt: document.getElementById("updated-at"),
+          kpiUsers: document.getElementById("kpi-users"),
+          kpiUsersSub: document.getElementById("kpi-users-sub"),
+          kpiDownloads: document.getElementById("kpi-downloads"),
+          kpiDownloadsSub: document.getElementById("kpi-downloads-sub"),
+          kpiSync: document.getElementById("kpi-sync"),
+          kpiSyncSub: document.getElementById("kpi-sync-sub"),
+          kpiDevices: document.getElementById("kpi-devices"),
+          kpiStorage: document.getElementById("kpi-storage"),
+          kpiFeedback: document.getElementById("kpi-feedback"),
+          kpiFeedbackSub: document.getElementById("kpi-feedback-sub"),
+          chartWrap: document.getElementById("chart-wrap"),
+          chartSvg: document.getElementById("activity-chart"),
+          chartTooltip: document.getElementById("chart-tooltip"),
+          referrersList: document.getElementById("referrers-list"),
+          feedbackFilters: document.getElementById("feedback-filters"),
+          feedbackList: document.getElementById("feedback-list"),
+          usersTbody: document.getElementById("users-tbody"),
+          toast: document.getElementById("toast"),
+        };
+
+        let toastTimer = null;
+        function showToast(msg) {
+          els.toast.textContent = msg;
+          els.toast.classList.remove("hidden");
+          clearTimeout(toastTimer);
+          toastTimer = setTimeout(() => {
+            els.toast.classList.add("hidden");
+          }, 2600);
+        }
+
+        function showLogin(errorText) {
+          els.appView.classList.add("hidden");
+          els.loginView.classList.remove("hidden");
+          if (errorText) {
+            els.loginError.textContent = errorText;
+            els.loginError.classList.remove("hidden");
+          } else {
+            els.loginError.classList.add("hidden");
+          }
+          els.tokenInput.focus();
+        }
+
+        function showApp() {
+          els.loginView.classList.add("hidden");
+          els.appView.classList.remove("hidden");
+        }
+
+        function fmtInt(n) {
+          return Number(n || 0).toLocaleString("ru-RU");
+        }
+
+        function fmtBytes(bytes) {
+          const b = Number(bytes || 0);
+          if (b === 0) return "0 Б";
+          if (b < 1024) return b + " Б";
+          if (b < 1024 * 1024) return (b / 1024).toFixed(1) + " КБ";
+          if (b < 1024 * 1024 * 1024) return (b / (1024 * 1024)).toFixed(2) + " МБ";
+          return (b / (1024 * 1024 * 1024)).toFixed(2) + " ГБ";
+        }
+
+        function fmtDate(iso) {
+          if (!iso) return "—";
+          const d = new Date(iso);
+          if (Number.isNaN(d.getTime())) return iso;
+          return d.toLocaleString("ru-RU", {
+            day: "2-digit",
+            month: "2-digit",
+            year: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+          });
+        }
+
+        function fmtShortDay(isoDate) {
+          const parts = String(isoDate).split("-");
+          if (parts.length !== 3) return isoDate;
+          return parts[2] + "." + parts[1];
+        }
+
+        function el(tag, className, text) {
+          const node = document.createElement(tag);
+          if (className) node.className = className;
+          if (text !== undefined && text !== null) node.textContent = text;
+          return node;
+        }
+
+        function renderKpis(o) {
+          els.kpiUsers.textContent = fmtInt(o.total_users);
+          els.kpiUsersSub.replaceChildren(
+            el("span", "pill-green", "+" + fmtInt(o.users_today) + " сегодня"),
+            el("span", "", "·"),
+            el("span", "", "+" + fmtInt(o.users_7d) + " за 7д"),
+          );
+
+          els.kpiDownloads.textContent = fmtInt(o.total_downloads);
+          const conv =
+            o.total_downloads > 0
+              ? ((o.total_users / o.total_downloads) * 100).toFixed(1)
+              : "0.0";
+          els.kpiDownloadsSub.replaceChildren(
+            el("span", "pill-accent", conv + "% в рег."),
+            el("span", "", "·"),
+            el("span", "", "+" + fmtInt(o.downloads_today) + " сегодня / " + fmtInt(o.downloads_7d) + " за 7д"),
+          );
+
+          els.kpiSync.textContent = fmtInt(o.active_sync_24h);
+          els.kpiSyncSub.replaceChildren(
+            el("span", "pill-green", "за 24ч"),
+            el("span", "", "·"),
+            el("span", "", fmtInt(o.active_sync_7d) + " за 7д"),
+          );
+
+          els.kpiDevices.textContent = fmtInt(o.total_devices);
+          els.kpiStorage.textContent = (Number(o.total_storage_bytes || 0) / (1024 * 1024)).toFixed(2) + " МБ";
+
+          els.kpiFeedback.textContent = fmtInt(o.new_feedback);
+          els.kpiFeedbackSub.replaceChildren(
+            el("span", o.new_feedback > 0 ? "pill-accent" : "", "требуют внимания"),
+            el("span", "", "·"),
+            el("span", "", "всего " + fmtInt(o.total_feedback)),
+          );
+        }
+
+        function renderChart(days) {
+          const svg = els.chartSvg;
+          const ns = "http://www.w3.org/2000/svg";
+          while (svg.firstChild) svg.removeChild(svg.firstChild);
+
+          const W = 680;
+          const H = 230;
+          const padL = 34;
+          const padR = 10;
+          const padT = 14;
+          const padB = 30;
+          const plotW = W - padL - padR;
+          const plotH = H - padT - padB;
+
+          const list = Array.isArray(days) ? days : [];
+          const maxVal = Math.max(
+            4,
+            ...list.map((d) => Math.max(d.downloads || 0, d.registrations || 0)),
+          );
+
+          // Grid lines
+          const ticks = 4;
+          for (let i = 0; i <= ticks; i++) {
+            const val = Math.round((maxVal / ticks) * i);
+            const y = padT + plotH - (plotH * i) / ticks;
+            const line = document.createElementNS(ns, "line");
+            line.setAttribute("x1", padL);
+            line.setAttribute("x2", W - padR);
+            line.setAttribute("y1", y);
+            line.setAttribute("y2", y);
+            line.setAttribute("stroke", "rgba(255,255,255,0.07)");
+            line.setAttribute("stroke-width", "1");
+            svg.appendChild(line);
+
+            const label = document.createElementNS(ns, "text");
+            label.setAttribute("x", padL - 8);
+            label.setAttribute("y", y + 4);
+            label.setAttribute("text-anchor", "end");
+            label.setAttribute("fill", "#7c7977");
+            label.setAttribute("font-size", "11");
+            label.textContent = String(val);
+            svg.appendChild(label);
+          }
+
+          if (!list.length) return;
+
+          const groupW = plotW / list.length;
+          const barW = Math.min(14, Math.max(6, (groupW - 10) / 2));
+          const gap = 3;
+
+          list.forEach((d, idx) => {
+            const cx = padL + idx * groupW + groupW / 2;
+            const dlH = ((d.downloads || 0) / maxVal) * plotH;
+            const regH = ((d.registrations || 0) / maxVal) * plotH;
+
+            // Hover highlight zone
+            const hit = document.createElementNS(ns, "rect");
+            hit.setAttribute("x", padL + idx * groupW);
+            hit.setAttribute("y", padT);
+            hit.setAttribute("width", groupW);
+            hit.setAttribute("height", plotH);
+            hit.setAttribute("fill", "transparent");
+            hit.style.cursor = "pointer";
+
+            const dlRect = document.createElementNS(ns, "rect");
+            dlRect.setAttribute("x", cx - barW - gap / 2);
+            dlRect.setAttribute("y", padT + plotH - Math.max(dlH, d.downloads > 0 ? 3 : 0));
+            dlRect.setAttribute("width", barW);
+            dlRect.setAttribute("height", Math.max(dlH, d.downloads > 0 ? 3 : 0));
+            dlRect.setAttribute("rx", "3");
+            dlRect.setAttribute("fill", "#eb8728");
+
+            const regRect = document.createElementNS(ns, "rect");
+            regRect.setAttribute("x", cx + gap / 2);
+            regRect.setAttribute("y", padT + plotH - Math.max(regH, d.registrations > 0 ? 3 : 0));
+            regRect.setAttribute("width", barW);
+            regRect.setAttribute("height", Math.max(regH, d.registrations > 0 ? 3 : 0));
+            regRect.setAttribute("rx", "3");
+            regRect.setAttribute("fill", "#34d399");
+
+            svg.appendChild(dlRect);
+            svg.appendChild(regRect);
+            svg.appendChild(hit);
+
+            // Show every other label to keep axis clean
+            if (idx % 2 === 0 || idx === list.length - 1) {
+              const xLabel = document.createElementNS(ns, "text");
+              xLabel.setAttribute("x", cx);
+              xLabel.setAttribute("y", H - 8);
+              xLabel.setAttribute("text-anchor", "middle");
+              xLabel.setAttribute("fill", "#8c8986");
+              xLabel.setAttribute("font-size", "11");
+              xLabel.textContent = fmtShortDay(d.date);
+              svg.appendChild(xLabel);
+            }
+
+            hit.addEventListener("mouseenter", () => {
+              hit.setAttribute("fill", "rgba(255,255,255,0.04)");
+              const tip = els.chartTooltip;
+              tip.replaceChildren(
+                el("div", "chart-tooltip-date", d.date),
+                makeTipRow("Скачивания", fmtInt(d.downloads)),
+                makeTipRow("Регистрации", fmtInt(d.registrations)),
+                makeTipRow("Синхронизации", fmtInt(d.active_syncs)),
+              );
+              tip.classList.remove("hidden");
+              const rect = els.chartWrap.getBoundingClientRect();
+              const xPx = (cx / W) * rect.width;
+              const left = Math.min(
+                Math.max(8, xPx - 84),
+                Math.max(8, rect.width - 180),
+              );
+              tip.style.left = left + "px";
+              tip.style.top = "8px";
+            });
+
+            hit.addEventListener("mouseleave", () => {
+              hit.setAttribute("fill", "transparent");
+              els.chartTooltip.classList.add("hidden");
+            });
+          });
+        }
+
+        function makeTipRow(label, value) {
+          const row = el("div", "chart-tooltip-row");
+          row.appendChild(el("span", "", label));
+          row.appendChild(el("strong", "", value));
+          return row;
+        }
+
+        function renderReferrers(referrers) {
+          els.referrersList.replaceChildren();
+          if (!referrers || !referrers.length) {
+            els.referrersList.appendChild(
+              el("div", "empty-state", "Пока нет данных о скачиваниях"),
+            );
+            return;
+          }
+          const total = referrers.reduce((sum, r) => sum + (r.count || 0), 0) || 1;
+          const max = Math.max(...referrers.map((r) => r.count || 0), 1);
+
+          referrers.forEach((r) => {
+            const pct = ((r.count / total) * 100).toFixed(1);
+            const width = Math.max(3, (r.count / max) * 100);
+            const item = el("div", "ref-item");
+            const row = el("div", "ref-row");
+            row.appendChild(el("span", "ref-source", r.source));
+            row.appendChild(
+              el("span", "ref-meta num", fmtInt(r.count) + " (" + pct + "%)"),
+            );
+            const track = el("div", "ref-track");
+            const fill = el("div", "ref-fill");
+            fill.style.width = width + "%";
+            track.appendChild(fill);
+            item.appendChild(row);
+            item.appendChild(track);
+            els.referrersList.appendChild(item);
+          });
+        }
+
+        function renderFeedback() {
+          const items = (state.data && state.data.feedback) || [];
+          const counts = {
+            all: items.length,
+            new: items.filter((i) => i.status === "new").length,
+            bug: items.filter((i) => i.kind === "bug").length,
+            idea: items.filter((i) => i.kind === "idea").length,
+          };
+
+          const labels = {
+            all: "Все",
+            new: "Новые",
+            bug: "Ошибки",
+            idea: "Идеи",
+          };
+          els.feedbackFilters.querySelectorAll(".pill-btn").forEach((btn) => {
+            const key = btn.dataset.filter;
+            btn.textContent = labels[key] + " (" + counts[key] + ")";
+            btn.classList.toggle("active", key === state.feedbackFilter);
+          });
+
+          const filtered = items.filter((item) => {
+            if (state.feedbackFilter === "all") return true;
+            if (state.feedbackFilter === "new") return item.status === "new";
+            return item.kind === state.feedbackFilter;
+          });
+
+          els.feedbackList.replaceChildren();
+          if (!filtered.length) {
+            els.feedbackList.appendChild(
+              el("div", "empty-state", "Нет обращений в этой категории"),
+            );
+            return;
+          }
+
+          const statuses = [
+            ["new", "Новое"],
+            ["in_progress", "В работе"],
+            ["done", "Готово"],
+            ["dismissed", "Отклонено"],
+          ];
+
+          filtered.forEach((item) => {
+            const card = el("article", "fb-card");
+            const top = el("div", "fb-top");
+
+            const titleWrap = el("div", "fb-title-wrap");
+            const kindBadge = el(
+              "span",
+              "badge " + (item.kind === "bug" ? "badge-bug" : "badge-idea"),
+              item.kind === "bug" ? "Ошибка" : "Идея",
+            );
+            titleWrap.appendChild(kindBadge);
+            titleWrap.appendChild(el("span", "fb-title", item.title));
+
+            const controls = el("div", "fb-controls");
+            const select = el("select", "status-select");
+            select.dataset.status = item.status || "new";
+            select.setAttribute("aria-label", "Статус обращения");
+            statuses.forEach(([val, lbl]) => {
+              const opt = document.createElement("option");
+              opt.value = val;
+              opt.textContent = lbl;
+              if (val === (item.status || "new")) opt.selected = true;
+              select.appendChild(opt);
+            });
+            select.addEventListener("change", () =>
+              updateFeedbackStatus(item.id, select.value, select),
+            );
+
+            const delBtn = el("button", "btn btn-danger", "Удалить");
+            delBtn.type = "button";
+            delBtn.addEventListener("click", () => deleteFeedback(item.id, delBtn));
+
+            controls.appendChild(select);
+            controls.appendChild(delBtn);
+
+            top.appendChild(titleWrap);
+            top.appendChild(controls);
+
+            const body = el("p", "fb-body", item.body);
+            const meta = el("div", "fb-meta");
+            meta.appendChild(el("span", "", item.user_email || "Аноним"));
+            meta.appendChild(el("span", "mono", "v" + item.app_version));
+            meta.appendChild(el("span", "", item.os_info));
+            meta.appendChild(el("span", "num", fmtDate(item.created_at)));
+
+            card.appendChild(top);
+            card.appendChild(body);
+            card.appendChild(meta);
+            els.feedbackList.appendChild(card);
+          });
+        }
+
+        function renderUsers(users) {
+          els.usersTbody.replaceChildren();
+          if (!users || !users.length) {
+            const tr = document.createElement("tr");
+            const td = el("td", "empty-state", "Пользователей пока нет");
+            td.colSpan = 6;
+            tr.appendChild(td);
+            els.usersTbody.appendChild(tr);
+            return;
+          }
+
+          users.forEach((u) => {
+            const tr = document.createElement("tr");
+            tr.appendChild(el("td", "user-name", u.display_name || "—"));
+            tr.appendChild(el("td", "user-email", u.email));
+            tr.appendChild(el("td", "num", fmtDate(u.created_at)));
+            tr.appendChild(el("td", "num", fmtInt(u.device_count)));
+            const syncText =
+              u.sync_version > 0
+                ? "v" + u.sync_version + " · " + fmtDate(u.updated_at)
+                : "Не синхр.";
+            tr.appendChild(el("td", "num", syncText));
+            tr.appendChild(el("td", "mono", fmtBytes(u.payload_bytes)));
+            els.usersTbody.appendChild(tr);
+          });
+        }
+
+        async function loadStats() {
+          els.refreshBtn.disabled = true;
+          try {
+            const resp = await fetch("/api/v1/admin/stats", {
+              credentials: "same-origin",
+            });
+            if (resp.status === 401) {
+              showLogin("");
+              return;
+            }
+            if (resp.status === 503) {
+              showLogin("Админ-панель отключена на сервере (ADMIN_TOKEN не задан).");
+              return;
+            }
+            if (!resp.ok) {
+              throw new Error("HTTP " + resp.status);
+            }
+            const data = await resp.json();
+            state.data = data;
+            showApp();
+            renderKpis(data.overview);
+            renderChart(data.daily_14d);
+            renderReferrers(data.referrers);
+            renderFeedback();
+            renderUsers(data.users);
+            els.updatedAt.textContent =
+              "Обновлено " +
+              new Date().toLocaleTimeString("ru-RU", {
+                hour: "2-digit",
+                minute: "2-digit",
+                second: "2-digit",
+              });
+          } catch (err) {
+            showToast("Ошибка загрузки: " + err.message);
+          } finally {
+            els.refreshBtn.disabled = false;
+          }
+        }
+
+        async function updateFeedbackStatus(id, status, selectEl) {
+          selectEl.disabled = true;
+          try {
+            const resp = await fetch(
+              "/api/v1/admin/feedback/" + encodeURIComponent(id) + "/status",
+              {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ status }),
+              },
+            );
+            if (!resp.ok) throw new Error("HTTP " + resp.status);
+            const item = state.data.feedback.find((f) => f.id === id);
+            if (item) item.status = status;
+            selectEl.dataset.status = status;
+            state.data.overview.new_feedback = state.data.feedback.filter(
+              (f) => f.status === "new",
+            ).length;
+            renderKpis(state.data.overview);
+            renderFeedback();
+            showToast("Статус обновлён");
+          } catch (err) {
+            showToast("Не удалось обновить статус");
+            loadStats();
+          } finally {
+            selectEl.disabled = false;
+          }
+        }
+
+        async function deleteFeedback(id, btnEl) {
+          if (!window.confirm("Удалить это обращение?")) return;
+          btnEl.disabled = true;
+          try {
+            const resp = await fetch(
+              "/api/v1/admin/feedback/" + encodeURIComponent(id),
+              {
+                method: "DELETE",
+                credentials: "same-origin",
+              },
+            );
+            if (!resp.ok) throw new Error("HTTP " + resp.status);
+            state.data.feedback = state.data.feedback.filter((f) => f.id !== id);
+            state.data.overview.total_feedback = Math.max(
+              0,
+              (state.data.overview.total_feedback || 1) - 1,
+            );
+            state.data.overview.new_feedback = state.data.feedback.filter(
+              (f) => f.status === "new",
+            ).length;
+            renderKpis(state.data.overview);
+            renderFeedback();
+            showToast("Обращение удалено");
+          } catch (err) {
+            showToast("Не удалось удалить обращение");
+            btnEl.disabled = false;
+          }
+        }
+
+        els.loginForm.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const token = els.tokenInput.value.trim();
+          if (!token) return;
+          els.loginBtn.disabled = true;
+          els.loginError.classList.add("hidden");
+          try {
+            const resp = await fetch("/api/v1/admin/login", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ token }),
+            });
+            if (resp.status === 503) {
+              showLogin("Админ-панель отключена на сервере (ADMIN_TOKEN не задан).");
+              return;
+            }
+            if (!resp.ok) {
+              showLogin("Неверный токен администратора.");
+              return;
+            }
+            els.tokenInput.value = "";
+            await loadStats();
+          } catch (err) {
+            showLogin("Ошибка сети: " + err.message);
+          } finally {
+            els.loginBtn.disabled = false;
+          }
+        });
+
+        els.refreshBtn.addEventListener("click", loadStats);
+
+        els.logoutBtn.addEventListener("click", async () => {
+          try {
+            await fetch("/api/v1/admin/logout", {
+              method: "POST",
+              credentials: "same-origin",
+            });
+          } finally {
+            state.data = null;
+            showLogin("");
+          }
+        });
+
+        els.feedbackFilters.addEventListener("click", (e) => {
+          const btn = e.target.closest(".pill-btn");
+          if (!btn) return;
+          state.feedbackFilter = btn.dataset.filter;
+          renderFeedback();
+        });
+
+        loadStats();
+      })();
+    </script>
+  </body>
+</html>
