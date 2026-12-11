@@ -23,13 +23,14 @@ import {
   Smartphone,
 } from "lucide-react";
 import { avatarSource } from "../lib/avatar";
-import artwork from "../assets/auth-artwork.jpg";
+import emblem from "../assets/bandito-avatar.png";
 import { APP_NAME, DEFAULT_CLOUD_SERVER } from "../config/brand";
 import { backend, isDesktop } from "../lib/backend";
 import { getSoundPack, playSound, setSoundPack } from "../lib/sound";
 import type { CloudSessionStatus } from "../lib/model";
-import { errorMessage, Mark } from "./shared";
+import { errorMessage } from "./shared";
 import "./auth.css";
+import "./auth-screen.css";
 
 function generatePassword() {
   const alphabet =
@@ -291,10 +292,14 @@ function useAuthAtmosphere() {
       const bounds = card.getBoundingClientRect();
       card.style.setProperty("--mx", x - bounds.left + "px");
       card.style.setProperty("--my", y - bounds.top + "px");
+      hero.style.setProperty("--glow-x", 36 + (28 * x) / width + "%");
+      hero.style.setProperty("--glow-y", 16 + (16 * y) / height + "%");
       targetX = (0.5 - y / height) * 6;
       targetY = (x / width - 0.5) * 6;
     }
     function reset() {
+      hero.style.removeProperty("--glow-x");
+      hero.style.removeProperty("--glow-y");
       pointer = null;
       targetX = targetY = 0;
       root.style.removeProperty("--sx");
@@ -387,7 +392,10 @@ export function AuthScreen({
     try {
       await navigator.clipboard.writeText(password);
       if (request === generation.current) {
-        setNotice({ copied: true, text: "Надёжный пароль создан и скопирован" });
+        setNotice({
+          copied: true,
+          text: "Надёжный пароль создан и скопирован",
+        });
       }
     } catch {
       if (request === generation.current) {
@@ -413,10 +421,7 @@ export function AuthScreen({
     const emailInput = form.elements.namedItem("username") as HTMLInputElement;
     const email = emailInput.value.trim();
     const password = passwordInput.current!.value;
-    if (
-      !emailInput.validity.valid ||
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-    )
+    if (!emailInput.validity.valid || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
       return reject("username", "Введите почту в формате name@example.com.");
     if (!password) return reject("password", "Введите пароль.");
     if (register && Array.from(password).length < 8)
@@ -485,24 +490,27 @@ export function AuthScreen({
       <div className="auth-layout">
         {isDesktop && <div className="auth-drag" data-tauri-drag-region />}
         <section className="auth-showcase" aria-label={APP_NAME}>
-          <div className="auth-portrait" aria-hidden="true">
-            <img className="auth-artwork" alt="" src={artwork} />
-            <i className="auth-orb" />
-          </div>
-          <div className="auth-brand">
-            <Mark size={31} />
-            <span>{APP_NAME}</span>
+          <div className="auth-emblem" aria-hidden="true">
+            <img src={emblem} alt="" />
           </div>
           <div className="auth-showcase-copy">
-            <h2>
-              Одна память <br />
-              на всех ваших <br />
-              устройствах
-            </h2>
-            <p className="auth-devices">
-              <i aria-hidden="true" /> MacBook · iPhone · Windows · Cloud
-            </p>
+            <h2>Одна память на всех ваших устройствах</h2>
+            <ul className="auth-capabilities">
+              <li>
+                <GitBranch />
+                Локальная память + GitHub
+              </li>
+              <li>
+                <Layers3 />
+                Claude · Codex · Gemini
+              </li>
+              <li>
+                <ShieldCheck />
+                Почта · Календарь · Сейф
+              </li>
+            </ul>
           </div>
+          <p className="auth-devices">MacBook · iPhone · Windows · Cloud</p>
         </section>
         <div className="auth-side">
           <div className="auth-content">

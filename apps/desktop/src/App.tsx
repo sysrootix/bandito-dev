@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { APP_NAME } from "./config/brand";
 import { backend, isDesktop } from "./lib/backend";
-import { listenForInterfaceSounds, playSound } from "./lib/sound";
+import { listenForInterfaceSounds, listenForTypingSounds, playSound } from "./lib/sound";
 import { AccountButton, AuthScreen } from "./components/AuthScreen";
 import { Guide, showWelcome } from "./components/Guide";
 import { brainFolders } from "./lib/model";
@@ -73,6 +73,7 @@ import { errorMessage, IconButton, Mark } from "./components/shared";
 const PasswordsView = lazy(() => import("./components/PasswordsView"));
 export default function App() {
   useEffect(listenForInterfaceSounds, []);
+  useEffect(listenForTypingSounds, []);
   const [newAccount, setNewAccount] = useState(false);
   const [session, setSession] = useState<CloudSessionStatus | null>(null);
   const [statusError, setStatusError] = useState("");

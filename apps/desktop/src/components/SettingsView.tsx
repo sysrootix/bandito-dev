@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUpRight,
   HardDrive,
@@ -9,6 +9,15 @@ import {
 } from "lucide-react";
 import { APP_NAME, APP_VERSION } from "../config/brand";
 import { sections, type SettingsTab } from "../lib/navigation";
+import {
+  getTypingEnabled,
+  getTypingStyle,
+  previewTyping,
+  setTypingEnabled,
+  setTypingStyle,
+  typingLabels,
+  type TypingStyle,
+} from "../lib/sound";
 import { SoundPackSelector } from "./AuthScreen";
 import { BrandIcon } from "./BrandIcons";
 import { Toggle } from "./shared";
@@ -45,6 +54,51 @@ interface Assistant {
   name: string;
   connected: boolean;
   available: boolean;
+}
+
+function TypingSoundSettings() {
+  const [enabled, setEnabled] = useState(getTypingEnabled);
+  const [style, setStyle] = useState(getTypingStyle);
+  return (
+    <>
+      <div className="settings-option">
+        <strong>Звук клавиш при печати</strong>
+        <Toggle
+          label="Звук клавиш при печати"
+          checked={enabled}
+          onChange={() => {
+            setTypingEnabled(!enabled);
+            setEnabled(!enabled);
+          }}
+        />
+      </div>
+      <div
+        className="settings-option"
+        style={{ flexWrap: "wrap" }}
+        data-sound-preview
+      >
+        <select
+          className="pill"
+          aria-label="Стиль звука клавиш"
+          value={style}
+          onChange={(event) => {
+            const next = event.target.value as TypingStyle;
+            setTypingStyle(next);
+            setStyle(next);
+          }}
+        >
+          {Object.entries(typingLabels).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <button type="button" className="pill" onClick={previewTyping}>
+          Проверить звук
+        </button>
+      </div>
+    </>
+  );
 }
 
 export function SettingsView({
@@ -120,6 +174,7 @@ export function SettingsView({
             <>
               <div className="settings-card">
                 <SoundPackSelector label="Звук нажатия" />
+                <TypingSoundSettings />
                 <div className="settings-option">
                   <div>
                     <strong>Сворачивать список тем</strong>
