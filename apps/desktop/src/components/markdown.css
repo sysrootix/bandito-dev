@@ -69,15 +69,17 @@
 }
 .markdown-view .md-task {
   list-style: none;
-  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 1.55em;
+  margin-inline-start: -1.55em;
 }
 .md-task > input {
-  position: absolute;
-  inset-inline-start: -1.55em;
-  top: 0.42em;
-  width: 1em;
-  height: 1em;
-  margin: 0;
+  flex: none;
+  margin: 0.28em 0 0;
+  width: 1.05em;
+  height: 1.05em;
   appearance: none;
   border: 1px solid var(--faint);
   border-radius: 4px;
@@ -88,6 +90,10 @@
   transition:
     background-color 140ms,
     border-color 140ms;
+}
+.md-task > .md-task-text {
+  min-width: 0;
+  flex: 1;
 }
 .markdown-view hr {
   border: 0;

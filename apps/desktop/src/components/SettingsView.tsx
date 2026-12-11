@@ -7,6 +7,7 @@ import {
   Sparkles,
   UserRound,
 } from "lucide-react";
+import { APP_NAME, APP_VERSION } from "../config/brand";
 import { sections, type SettingsTab } from "../lib/navigation";
 import { SoundPackSelector } from "./AuthScreen";
 import { BrandIcon } from "./BrandIcons";
@@ -95,6 +96,18 @@ export function SettingsView({
               <span>{title}</span>
             </button>
           ))}
+          <div
+            className="settings-version"
+            style={{
+              marginTop: "auto",
+              padding: "12px 10px 4px",
+              fontSize: 11,
+              color: "var(--faint)",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            {APP_NAME} · v{APP_VERSION}
+          </div>
         </nav>
         <section
           className="settings-panel"
