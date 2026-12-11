@@ -274,6 +274,11 @@ impl SecretVault {
         // Keep the same snapshot through execution, even if a secret is rotated meanwhile.
         let values = self.values()?;
         let mut command = Command::new(program);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
         command.args(args);
         for (var, name) in env_refs {
             let value = values

@@ -18,7 +18,13 @@ fn gh(path: &Path, args: &[&str], deadline: Instant) -> Result<String> {
     let budget = deadline
         .checked_duration_since(Instant::now())
         .context("GitHub CLI timed out")?;
-    let mut child = Command::new(path)
+    let mut cmd = Command::new(path);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd
         .args(args)
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")

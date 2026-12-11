@@ -563,6 +563,7 @@ fn isolated_discovery_uses_local_evidence_and_requested_server_id() -> Result<()
     ] {
         fs::create_dir_all(f.dir.path().join(folder))?;
     }
+    fs::create_dir_all(f.env.config_path("Claude").unwrap())?;
     let report = f.env.discover_all("demo");
     assert!(report.ai_tools.iter().all(|t| t.installed));
     assert_eq!(report.ai_tools.iter().filter(|t| t.connected).count(), 2);
@@ -816,5 +817,44 @@ fn desktop_connections_use_dynamic_public_scope_and_refresh_preserves_hint_prefe
             assert!(!f.env.memory_instruction_enabled(id)?);
         }
     }
+    Ok(())
+}
+
+#[test]
+fn claude_desktop_connect_and_disconnect_uses_config_dir() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let config_dir = dir.path().join("custom-config");
+    fs::create_dir_all(config_dir.join("Claude"))?;
+    let env = DiscoveryEnv::new(dir.path().to_owned()).with_config_dir(config_dir.clone());
+    let report = env.discover_all("bandito");
+    let desktop = report
+        .ai_tools
+        .iter()
+        .find(|t| t.id == "claude-desktop")
+        .expect("claude-desktop in discovery report");
+    assert!(desktop.installed);
+    assert!(!desktop.connected);
+    assert!(desktop.can_auto_connect);
+
+    let vault = dir.path().join("vault");
+    env.connect_agent("claude-desktop", "/usr/local/bin/bandito", &vault)?;
+    let cfg_path = config_dir.join("Claude/claude_desktop_config.json");
+    assert!(cfg_path.is_file());
+    let connected_report = env.discover_all("bandito");
+    let desktop = connected_report
+        .ai_tools
+        .iter()
+        .find(|t| t.id == "claude-desktop")
+        .unwrap();
+    assert!(desktop.connected);
+
+    env.disconnect_agent("claude-desktop")?;
+    let disconnected_report = env.discover_all("bandito");
+    let desktop = disconnected_report
+        .ai_tools
+        .iter()
+        .find(|t| t.id == "claude-desktop")
+        .unwrap();
+    assert!(!desktop.connected);
     Ok(())
 }

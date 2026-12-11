@@ -480,10 +480,14 @@ pub(crate) async fn connect_google_account(state: State<'_, Shared>) -> Result<G
     #[cfg(not(target_os = "windows"))]
     crate::calendar::open_external_url(url.into()).await?;
     #[cfg(target_os = "windows")]
-    std::process::Command::new("rundll32.exe")
-        .args(["url.dll,FileProtocolHandler", url.as_str()])
-        .spawn()
-        .map_err(|_| "Не удалось открыть браузер.")?;
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", url.as_str()])
+            .creation_flags(0x08000000)
+            .spawn()
+            .map_err(|_| "Не удалось открыть браузер.")?;
+    }
     let (mut socket, code) = wait_for_code(listener, &state).await?;
     let result = async {
         let grant = provider

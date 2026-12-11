@@ -12,14 +12,26 @@ use wait_timeout::ChildExt;
 
 pub(super) fn executable(name: &str) -> Option<PathBuf> {
     which::which(name).ok().or_else(|| {
-        let home = dirs::home_dir()?;
-        [
-            home.join(".local/bin"),
-            "/opt/homebrew/bin".into(),
-            "/usr/local/bin".into(),
-        ]
-        .into_iter()
-        .find_map(|dir| which::which(dir.join(name)).ok())
+        let mut dirs = Vec::new();
+        if let Some(home) = dirs::home_dir() {
+            dirs.push(home.join(".local/bin"));
+            dirs.push(home.join(".cargo/bin"));
+            if cfg!(unix) {
+                dirs.push(home.join(".npm-global/bin"));
+            }
+        }
+        if cfg!(target_os = "macos") {
+            dirs.push("/opt/homebrew/bin".into());
+            dirs.push("/usr/local/bin".into());
+        } else if cfg!(target_os = "linux") {
+            dirs.push("/usr/local/bin".into());
+        } else if cfg!(target_os = "windows") {
+            if let Some(config) = dirs::config_dir() {
+                dirs.push(config.join("npm"));
+            }
+        }
+        dirs.into_iter()
+            .find_map(|dir| which::which(dir.join(name)).ok())
     })
 }
 
@@ -58,6 +70,11 @@ fn github_query(args: &[&str]) -> Option<String> {
 }
 
 fn command_stdout(command: &mut Command) -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
     let mut stdout = tempfile::tempfile().ok()?;
     let mut child = command
         .stdin(Stdio::null())
@@ -143,7 +160,7 @@ pub(super) async fn discover_environment() -> Result<DiscoveryReport> {
         report
     })
     .await
-    .map_err(|_| "Не удалось проверить приложения на этом Mac.".into())
+    .map_err(|_| "Не удалось проверить приложения на этом компьютере.".into())
 }
 
 #[tauri::command]

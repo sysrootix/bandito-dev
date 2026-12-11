@@ -16,6 +16,11 @@ pub fn wait_for_command(command: &mut Command, timeout: Duration) -> io::Result<
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
     let mut child = command.stdin(Stdio::null()).spawn()?;
     let failure = match child.wait_timeout(timeout) {
         Ok(Some(status)) => return Ok(status),

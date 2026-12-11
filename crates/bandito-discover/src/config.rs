@@ -10,6 +10,7 @@ const LEGACY: &str = "kora";
 #[derive(Clone, Copy)]
 pub(crate) enum Client {
     Claude,
+    ClaudeDesktop,
     Codex,
     Cursor,
     Windsurf,
@@ -21,6 +22,7 @@ impl Client {
     fn from_id(id: &str) -> Result<Self> {
         match id {
             "claude-code" => Ok(Self::Claude),
+            "claude-desktop" => Ok(Self::ClaudeDesktop),
             "codex" => Ok(Self::Codex),
             "cursor" => Ok(Self::Cursor),
             "windsurf" => Ok(Self::Windsurf),
@@ -32,6 +34,7 @@ impl Client {
     pub(crate) fn id(self) -> &'static str {
         match self {
             Self::Claude => "claude-code",
+            Self::ClaudeDesktop => "claude-desktop",
             Self::Codex => "codex",
             Self::Cursor => "cursor",
             Self::Windsurf => "windsurf",
@@ -42,6 +45,7 @@ impl Client {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Claude => "Claude Code",
+            Self::ClaudeDesktop => "Claude Desktop",
             Self::Codex => "Codex CLI",
             Self::Cursor => "Cursor",
             Self::Windsurf => "Windsurf",
@@ -49,14 +53,15 @@ impl Client {
             Self::Antigravity => "Antigravity (agy)",
         }
     }
-    pub(crate) fn file(self) -> &'static str {
+    pub(crate) fn path(self, env: &DiscoveryEnv) -> Option<std::path::PathBuf> {
         match self {
-            Self::Claude => ".claude.json",
-            Self::Codex => ".codex/config.toml",
-            Self::Cursor => ".cursor/mcp.json",
-            Self::Windsurf => ".codeium/windsurf/mcp_config.json",
-            Self::Gemini => ".gemini/settings.json",
-            Self::Antigravity => ".gemini/config/mcp_config.json",
+            Self::ClaudeDesktop => env.config_path("Claude/claude_desktop_config.json"),
+            Self::Claude => env.home_path(".claude.json"),
+            Self::Codex => env.home_path(".codex/config.toml"),
+            Self::Cursor => env.home_path(".cursor/mcp.json"),
+            Self::Windsurf => env.home_path(".codeium/windsurf/mcp_config.json"),
+            Self::Gemini => env.home_path(".gemini/settings.json"),
+            Self::Antigravity => env.home_path(".gemini/config/mcp_config.json"),
         }
     }
     pub(crate) fn connected(self, path: &Path, id: &str, memory_cli: Option<&Path>) -> bool {
@@ -224,7 +229,7 @@ impl DiscoveryEnv {
     ) -> Result<String> {
         if matches!(
             Client::from_id(id)?,
-            Client::Cursor | Client::Windsurf | Client::Antigravity
+            Client::ClaudeDesktop | Client::Cursor | Client::Windsurf | Client::Antigravity
         ) {
             return edit();
         }
@@ -297,6 +302,7 @@ impl DiscoveryEnv {
         let mut errors = Vec::new();
         for client in [
             Client::Claude,
+            Client::ClaudeDesktop,
             Client::Codex,
             Client::Cursor,
             Client::Windsurf,
@@ -312,9 +318,7 @@ impl DiscoveryEnv {
     }
 
     fn edit_client(&self, client: Client, edit: Edit) -> Result<()> {
-        let path = self
-            .home_path(client.file())
-            .context("Home directory unavailable")?;
+        let path = client.path(self).context("Home directory unavailable")?;
         let parent = path.parent().context("Missing config directory")?;
         if matches!(edit, Edit::Connect(_)) {
             fs::create_dir_all(parent)?;

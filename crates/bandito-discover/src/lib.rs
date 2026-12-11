@@ -70,6 +70,7 @@ pub struct GranolaImportReport {
 #[derive(Clone, Debug)]
 pub struct DiscoveryEnv {
     pub home_dir: PathBuf,
+    config_dir: Option<PathBuf>,
     search_path: Option<OsString>,
     mac_applications: bool,
     memory_cli: Option<PathBuf>,
@@ -80,36 +81,58 @@ impl DiscoveryEnv {
     pub fn new(home_dir: PathBuf) -> Self {
         Self {
             home_dir,
+            config_dir: None,
             search_path: None,
             mac_applications: false,
             memory_cli: None,
         }
     }
 
+    pub fn with_config_dir(mut self, dir: PathBuf) -> Self {
+        self.config_dir = Some(dir);
+        self
+    }
+
     pub fn system() -> Self {
         let home_dir = dirs::home_dir().unwrap_or_default();
+        let config_dir = dirs::config_dir();
         let mut search_path = std::env::var_os("PATH");
-        // Finder-launched apps often inherit only the system search path.
-        if cfg!(target_os = "macos") {
-            let mut dirs: Vec<_> = search_path
-                .as_ref()
-                .into_iter()
-                .flat_map(std::env::split_paths)
-                .collect();
-            if !home_dir.as_os_str().is_empty() {
-                dirs.push(home_dir.join(".local/bin"));
+        // GUI-launched apps often inherit only a minimal system search path.
+        let mut dirs: Vec<_> = search_path
+            .as_ref()
+            .into_iter()
+            .flat_map(std::env::split_paths)
+            .collect();
+        if !home_dir.as_os_str().is_empty() {
+            dirs.push(home_dir.join(".local/bin"));
+            dirs.push(home_dir.join(".cargo/bin"));
+            if cfg!(unix) {
+                dirs.push(home_dir.join(".npm-global/bin"));
             }
+        }
+        if cfg!(target_os = "macos") {
             dirs.extend([
                 PathBuf::from("/opt/homebrew/bin"),
                 PathBuf::from("/usr/local/bin"),
             ]);
-            if let Ok(paths) = std::env::join_paths(dirs) {
-                search_path = Some(paths);
+        } else if cfg!(target_os = "linux") {
+            dirs.push(PathBuf::from("/usr/local/bin"));
+        } else if cfg!(target_os = "windows") {
+            if let Some(ref cfg_dir) = config_dir {
+                dirs.push(cfg_dir.join("npm"));
             }
+            if let Some(local_data) = dirs::data_local_dir() {
+                dirs.push(local_data.join("Programs/cursor/resources/app/bin"));
+                dirs.push(local_data.join("Programs/windsurf/bin"));
+            }
+        }
+        if let Ok(paths) = std::env::join_paths(dirs) {
+            search_path = Some(paths);
         }
         Self {
             // An empty home disables home-relative discovery and configuration.
             home_dir,
+            config_dir,
             search_path,
             mac_applications: cfg!(target_os = "macos"),
             memory_cli: None,
@@ -141,6 +164,27 @@ impl DiscoveryEnv {
         (!self.home_dir.as_os_str().is_empty()).then(|| self.home_dir.join(relative))
     }
 
+    pub(crate) fn config_path(&self, relative: &str) -> Option<PathBuf> {
+        if let Some(dir) = self
+            .config_dir
+            .as_ref()
+            .filter(|d| !d.as_os_str().is_empty())
+        {
+            return Some(dir.join(relative));
+        }
+        if self.home_dir.as_os_str().is_empty() {
+            return None;
+        }
+        let base = if cfg!(target_os = "macos") {
+            self.home_dir.join("Library/Application Support")
+        } else if cfg!(target_os = "windows") {
+            self.home_dir.join("AppData/Roaming")
+        } else {
+            self.home_dir.join(".config")
+        };
+        Some(base.join(relative))
+    }
+
     fn home_item(&self, relative: &str, is_dir: bool) -> Option<PathBuf> {
         self.home_path(relative)
             .filter(|p| if is_dir { p.is_dir() } else { p.is_file() })
@@ -159,6 +203,11 @@ impl DiscoveryEnv {
                 Client::Claude,
                 self.executable("claude")
                     .or_else(|| self.home_item(".claude", true)),
+            ),
+            (
+                Client::ClaudeDesktop,
+                self.app("/Applications/Claude.app")
+                    .or_else(|| self.config_path("Claude").filter(|p| p.is_dir())),
             ),
             (Client::Codex, self.executable("codex")),
             (
@@ -190,7 +239,7 @@ impl DiscoveryEnv {
         ]
         .into_iter()
         .map(|(client, installed)| {
-            let path = self.home_item(client.file(), false);
+            let path = client.path(self).filter(|p| p.is_file());
             let connected = path
                 .as_deref()
                 .is_some_and(|p| client.connected(p, bandito_mcp_id, self.memory_cli.as_deref()));

@@ -33,7 +33,13 @@ pub(super) fn read_selected(home: &Path, path: &Path) -> Result<Parsed> {
         })
         .ok_or(invalid)?;
     // Use only the installed tool, independently of the picked file's directory.
-    let output = Command::new(home.join(".local/bin/brain-secret"))
+    let mut cmd = Command::new(home.join(".local/bin/brain-secret"));
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let output = cmd
         .args(["get", name])
         .env("BRAIN_DIR", brain)
         .stdin(Stdio::null())
