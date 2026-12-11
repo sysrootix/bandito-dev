@@ -1,4 +1,4 @@
-use crate::model::{AiConnection, AppSource, DeviceNode, Note, Topic, VaultSettings};
+use crate::model::{AiConnection, AppSource, DeviceNode, Topic, VaultSettings};
 
 pub(crate) const SAMPLE_SOURCE: &str = "Пример";
 
@@ -10,54 +10,39 @@ pub(crate) fn topics() -> Vec<Topic> {
     let now = chrono::Utc::now().to_rfc3339();
     [
         (
-            "today", "Главное", "Вся моя память", "✦", "#453425",
-            "Мысли и быстрые заметки", "С чего начать",
-            "Сохраните сюда мысль, к которой хотите вернуться. Чтобы отыскать её позже, введите в поиск несколько слов из заметки.",
+            "today",
+            "Вся моя память",
+            "layers",
+            "#453425",
+            false,
+            "Главное пространство вашей памяти. Сюда попадают мысли, заметки и созвоны.",
         ),
         (
-            "calls", "Главное", "Созвоны (Granola)", "🎙", "#383445",
-            "Решения и договорённости", "Итоги созвона о первой версии",
-            "На встрече договорились показать команде короткую демонстрацию продукта. После созвона соберём вопросы в одной заметке.",
-        ),
-        (
-            "tokyo", "Мои темы", "Поездка в Токио", "✈️", "#253a43",
-            "Маршрут и места", "Первый день в Токио",
-            "Утром прогуляться по парку Уэно, днём зайти в музей, а вечером встретиться у станции Сибуя. Сохранить маршрут на телефон.",
-        ),
-        (
-            "product", "Мои темы", "Мой продукт", "🚀", "#2d3b32",
-            "Идеи и обратная связь", "Что спросить после демонстрации",
-            "Попросить участников найти заметку по памяти. Записать, какие слова они вводят в поиск и как понимают, что нашли нужное.",
-        ),
-        (
-            "home", "Мои темы", "Дом и личное", "🏠", "#423135",
-            "Планы для дома", "Растения на балконе",
-            "На выходных пересадить базилик и мяту. Понадобятся два горшка, свежая земля и место у окна.",
+            "home",
+            "Личное",
+            "home",
+            "#423135",
+            true,
+            "Личное пространство. По умолчанию скрыто от облачных нейросетей.",
         ),
     ]
     .into_iter()
-    .map(|(id, group, title, icon, color, subtitle, note_title, body)| Topic {
-        id: id.into(),
-        group: group.into(),
-        title: title.into(),
-        subtitle: subtitle.into(),
-        icon: icon.into(),
-        icon_bg: color.into(),
-        updated_at: now.clone(),
-        unread: 0,
-        summary: subtitle.into(),
-        private_by_default: id == "home",
-        tasks: vec![],
-        notes: vec![Note {
-            id: format!("{id}-welcome"),
-            topic_id: id.into(),
-            title: note_title.into(),
-            body: body.into(),
-            created_at: now.clone(),
+    .map(
+        |(id, title, icon, color, private_by_default, summary)| Topic {
+            id: id.into(),
+            group: "Главное".into(),
+            title: title.into(),
+            subtitle: String::new(),
+            icon: icon.into(),
+            icon_bg: color.into(),
             updated_at: now.clone(),
-            source: SAMPLE_SOURCE.into(),
-        }],
-    })
+            unread: 0,
+            summary: summary.into(),
+            private_by_default,
+            tasks: vec![],
+            notes: vec![],
+        },
+    )
     .collect()
 }
 
@@ -83,12 +68,7 @@ pub(crate) fn settings() -> VaultSettings {
     ]
     .into_iter()
     .map(|(id, name, icon, color, description)| {
-        let mut allowed_topics = vec![
-            "today".into(),
-            "calls".into(),
-            "tokyo".into(),
-            "product".into(),
-        ];
+        let mut allowed_topics = vec!["today".into()];
         if id == "local" {
             allowed_topics.push("home".into());
         }

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark">
   <meta name="description" content="Bandito собирает заметки, решения и задачи в локальной памяти на вашем Mac.">
+  <link rel="icon" type="image/png" href="/bandito-avatar.png">
   <title>Bandito — память для ваших AI-инструментов</title>
   <style>
     :root { --bg:#141416; --surface:#1d1d20; --line:#343437; --ink:#f4f4f6; --muted:#aaaab2; --accent:#eb8728;
@@ -13,7 +14,7 @@
     body { max-width:1180px; margin:auto; padding:0 clamp(22px,5vw,72px) }
     header,footer { display:flex; align-items:center; justify-content:space-between; padding:23px 0; border-bottom:1px solid var(--line) }
     .brand { display:inline-flex; gap:10px; align-items:center; font-weight:700; font-size:20px; letter-spacing:-.05em }
-    .mark { display:inline-block; width:21px; height:21px; border:5px solid var(--accent); border-radius:3px 10px 10px 3px; transform:rotate(-8deg) }
+    .mark { width:30px; height:30px; border:1px solid var(--line); border-radius:26%; background:var(--surface) }
     a { color:inherit; text-underline-offset:4px }
     a:focus-visible,summary:focus-visible { outline:2px solid var(--accent); outline-offset:5px }
     header a { color:var(--muted); font-size:14px }
@@ -36,7 +37,7 @@
   </style>
 </head>
 <body>
-  <header><span class="brand"><span class="mark" aria-hidden="true"></span>Bandito</span><a href="https://github.com/sysrootix/bandito-dev">GitHub ↗</a></header>
+  <header><span class="brand"><img class="mark" src="/bandito-avatar.png" width="30" height="30" alt="">Bandito</span><a href="https://github.com/sysrootix/bandito-dev">GitHub ↗</a></header>
   <main>
     <section aria-labelledby="pitch">
       <h1 id="pitch">Одна память<br>для <em>ваших AI</em></h1>

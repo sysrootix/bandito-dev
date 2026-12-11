@@ -179,9 +179,19 @@ pub(super) fn pristine(snapshot: &VaultSnapshot) -> Result<bool> {
         }
         portable(snapshot)
     }
+    use sha2::{Digest, Sha256};
+    // Exact normalized built-in snapshot from c0f7398. An edited example,
+    // a changed AI scope, or a user-created topic must block the first pull.
+    const LEGACY_SEED_SHA256: &str =
+        "76349c6b9c1993544f71c386515da49552d4ad5a2fcbff797335095b2c0a4af6";
+    let snapshot = ignore_seed_times(snapshot.clone());
     let temp = tempfile::tempdir()?;
     let seed = Vault::open(temp.path())?.snapshot()?;
-    Ok(ignore_seed_times(seed) == ignore_seed_times(snapshot.clone()))
+    if ignore_seed_times(seed) == snapshot {
+        return Ok(true);
+    }
+    let digest = Sha256::digest(serde_json::to_vec(&snapshot)?);
+    Ok(format!("{digest:x}") == LEGACY_SEED_SHA256)
 }
 
 pub(super) fn apply(root: &Path, expected: &VaultSnapshot, incoming: VaultSnapshot) -> Result<()> {
@@ -247,9 +257,88 @@ mod tests {
     use super::*;
 
     #[test]
+    fn first_pull_accepts_original_vaults_and_protects_edits_to_legacy_examples() -> Result<()> {
+        use kora_core::model::Note;
+        let dir = tempfile::tempdir()?;
+        let vault = Vault::open(dir.path())?;
+        let fresh = vault.snapshot()?;
+        assert!(pristine(&fresh)?);
+        let mut legacy = fresh.clone();
+        for ai in &mut legacy.settings.ai_connections {
+            ai.allowed_topics = ["today", "calls", "tokyo", "product"]
+                .map(String::from)
+                .into();
+            if ai.id == "local" {
+                ai.allowed_topics.push("home".into());
+            }
+        }
+        legacy.topics.clear();
+        for (id, group, title, icon, color, subtitle, note_title, body) in [
+        (
+            "today", "Главное", "Вся моя память", "✦", "#453425",
+            "Мысли и быстрые заметки", "С чего начать",
+            "Сохраните сюда мысль, к которой хотите вернуться. Чтобы отыскать её позже, введите в поиск несколько слов из заметки.",
+        ),
+        (
+            "calls", "Главное", "Созвоны (Granola)", "🎙", "#383445",
+            "Решения и договорённости", "Итоги созвона о первой версии",
+            "На встрече договорились показать команде короткую демонстрацию продукта. После созвона соберём вопросы в одной заметке.",
+        ),
+        (
+            "tokyo", "Мои темы", "Поездка в Токио", "✈️", "#253a43",
+            "Маршрут и места", "Первый день в Токио",
+            "Утром прогуляться по парку Уэно, днём зайти в музей, а вечером встретиться у станции Сибуя. Сохранить маршрут на телефон.",
+        ),
+        (
+            "product", "Мои темы", "Мой продукт", "🚀", "#2d3b32",
+            "Идеи и обратная связь", "Что спросить после демонстрации",
+            "Попросить участников найти заметку по памяти. Записать, какие слова они вводят в поиск и как понимают, что нашли нужное.",
+        ),
+        (
+            "home", "Мои темы", "Дом и личное", "🏠", "#423135",
+            "Планы для дома", "Растения на балконе",
+            "На выходных пересадить базилик и мяту. Понадобятся два горшка, свежая земля и место у окна.",
+        ),
+    ] {
+            let mut topic = fresh.topics[0].clone();
+            topic.id = id.into();
+            topic.group = group.into();
+            topic.title = title.into();
+            topic.icon = icon.into();
+            topic.icon_bg = color.into();
+            topic.subtitle = subtitle.into();
+            topic.summary = subtitle.into();
+            topic.private_by_default = id == "home";
+            topic.notes.push(Note {
+                id: format!("{id}-welcome"),
+                topic_id: id.into(),
+                title: note_title.into(),
+                body: body.into(),
+                source: "Пример".into(),
+                created_at: topic.updated_at.clone(),
+                updated_at: topic.updated_at.clone(),
+            });
+            legacy.topics.push(topic);
+        }
+        apply(dir.path(), &fresh, legacy.clone())?;
+        let reopened = Vault::open(dir.path())?.snapshot()?;
+        assert_eq!(portable(reopened.clone()), portable(legacy.clone()));
+        assert!(pristine(&reopened)?);
+        let mut edited = reopened.clone();
+        edited.topics[0].notes[0].body.push('!');
+        assert!(!pristine(&edited)?);
+        apply(dir.path(), &reopened, fresh.clone())?;
+        assert_eq!(vault.snapshot()?, fresh);
+        Ok(())
+    }
+
+    #[test]
     fn remote_topic_deletion_survives_reopen_and_protects_local_files() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let vault = Vault::open(dir.path())?;
+        vault.create_topic("tokyo", "Мои темы", "Поездка")?;
+        vault.create_note("tokyo", "Токио", "билеты", "test")?;
+        assert_eq!(vault.search("Токио", None)?.len(), 1);
         let local = vault.snapshot()?;
         let mut remote = local.clone();
         remote.topics.retain(|topic| topic.id != "tokyo");

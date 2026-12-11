@@ -391,7 +391,7 @@ export function Connections({
   return (
     <div className="page">
       <h1>Связи</h1>
-      <section aria-labelledby="found-on-mac">
+      <section data-tour="discovered-tools" aria-labelledby="found-on-mac">
         <div className="section-line discovery-heading">
           <h2 id="found-on-mac">Найдено на этом Mac</h2>
           <button

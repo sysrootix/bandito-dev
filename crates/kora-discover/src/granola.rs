@@ -1,6 +1,6 @@
 use crate::{files, DiscoveryEnv, GranolaImportReport};
 use anyhow::{Context, Result};
-use kora_core::Vault;
+use kora_core::{model::PluginImportItem, Vault};
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
@@ -37,11 +37,13 @@ impl DiscoveryEnv {
         // Individual Vault methods take their own locks. Serialize overlapping
         // imports across processes without holding the core lock across calls.
         let _lock = files::lock(&vault.root().join(".kora/index.db-granola-lock"))?;
-        let calls = vault.get_topic(TOPIC)?.context("Missing calls topic")?;
-        let mut titles: HashSet<_> = calls.notes.into_iter().map(|n| n.title).collect();
+        let mut titles = HashSet::new();
         let mut existing = HashMap::new();
-        for task in calls.tasks {
-            *existing.entry((task.source, task.text)).or_insert(0usize) += 1;
+        if let Some(calls) = vault.get_topic(TOPIC)? {
+            titles.extend(calls.notes.into_iter().map(|n| n.title));
+            for task in calls.tasks {
+                *existing.entry((task.source, task.text)).or_insert(0usize) += 1;
+            }
         }
         for path in candidates {
             let contents =
@@ -51,23 +53,32 @@ impl DiscoveryEnv {
                 .file_stem()
                 .context("Missing filename")?
                 .to_string_lossy();
-            let note = parse(&contents, &fallback);
+            let Some(note) = parse(&contents, &fallback) else {
+                continue;
+            };
             if !titles.insert(note.title.to_owned()) {
                 continue;
             }
-            // Write the note last. Its title marks this export complete. After
-            // an interruption, resume only the missing tasks from this meeting.
+            // Older imports may have saved some tasks before writing the note.
+            let mut tasks = Vec::new();
             let source = format!("Granola · {}", note.title);
             for text in note.tasks {
                 let count = existing.get_mut(&(source.clone(), text.to_string()));
                 if let Some(count) = count.filter(|n| **n > 0) {
                     *count -= 1;
                 } else {
-                    vault.add_task(TOPIC, text, &source)?;
-                    report.imported_tasks += 1;
+                    tasks.push(text.to_owned());
                 }
             }
-            vault.create_note(TOPIC, note.title, &note.preview, "Granola")?;
+            let item = PluginImportItem {
+                topic_id: TOPIC.into(),
+                title: note.title.into(),
+                body: note.preview,
+                source_label: "Granola".into(),
+                tasks,
+            };
+            vault.import_plugin_item("granola", &item, &source)?;
+            report.imported_tasks += item.tasks.len();
             report.imported_notes += 1;
         }
         Ok(report)
@@ -101,7 +112,7 @@ struct Meeting<'a> {
     tasks: Vec<&'a str>,
 }
 
-fn parse<'a>(contents: &'a str, fallback: &'a str) -> Meeting<'a> {
+fn parse<'a>(contents: &'a str, fallback: &'a str) -> Option<Meeting<'a>> {
     let mut lines = contents.trim_start_matches('\u{feff}').lines();
     if lines.clone().next().is_some_and(|s| s.trim() == "---") {
         let mut probe = lines.clone();
@@ -146,9 +157,13 @@ fn parse<'a>(contents: &'a str, fallback: &'a str) -> Meeting<'a> {
         }
         body.push(line.trim_end());
     }
-    Meeting {
-        title: title.unwrap_or(fallback),
-        preview: body.join("\n").trim().chars().take(4000).collect(),
-        tasks,
+    let preview = body.join("\n");
+    if title.is_none() && preview.trim().is_empty() {
+        return None;
     }
+    Some(Meeting {
+        title: title.unwrap_or(fallback),
+        preview: preview.trim().chars().take(4000).collect(),
+        tasks,
+    })
 }

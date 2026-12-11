@@ -143,4 +143,4 @@ export interface CloudSyncResult {
   updated_at: string | null;
 }
 
-export const starterTopicIds = ["today", "calls", "product", "tokyo", "home"];
+export const reservedTopicIds = ["today", "calls", "product", "tokyo", "home"];

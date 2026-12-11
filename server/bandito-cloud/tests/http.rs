@@ -274,6 +274,19 @@ async fn public_routes_and_json_errors() {
         .await
         .unwrap()
         .contains("github.com/sysrootix/bandito-dev/releases"));
+    let logo = s
+        .http
+        .get(format!("{}/bandito-avatar.png", s.origin))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(logo.status(), StatusCode::OK);
+    assert_eq!(logo.headers()["content-type"], "image/png");
+    assert!(logo
+        .bytes()
+        .await
+        .unwrap()
+        .starts_with(b"\x89PNG\r\n\x1a\n"));
     let error = check(
         s.api(Method::POST, "auth/register")
             .json(&json!({"email":"bad@@example.org","password":"longpassword"})),

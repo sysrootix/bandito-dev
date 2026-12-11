@@ -641,7 +641,13 @@ mod tests {
     #[test]
     fn preserves_custom_frontmatter_and_refuses_to_discard_it() {
         let (_dir, v, _) = vault();
-        let file = v.root().join("topics/today/notes/today-welcome.md");
+        let note = v
+            .create_note("today", "Local note", "original body", "test")
+            .unwrap();
+        let file = v
+            .root()
+            .join("topics/today/notes")
+            .join(format!("{}.md", note.id));
         let annotated =
             fs::read_to_string(&file)
                 .unwrap()

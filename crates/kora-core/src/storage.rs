@@ -173,7 +173,8 @@ pub(crate) fn has_extra_files(root: &Path, id: &str) -> Result<bool> {
     Ok(false)
 }
 
-pub(crate) const STARTER_IDS: [&str; 5] = ["today", "calls", "tokyo", "product", "home"];
+// Keep legacy starter IDs reserved and preserve their order when opening old vaults.
+pub(crate) const RESERVED_TOPIC_IDS: [&str; 5] = ["today", "calls", "tokyo", "product", "home"];
 
 pub(crate) fn list_topics(root: &Path) -> Result<Vec<Topic>> {
     let mut topics = Vec::new();
@@ -199,10 +200,10 @@ pub(crate) fn list_topics(root: &Path) -> Result<Vec<Topic>> {
     }
     topics.sort_by(|a, b| {
         let order = |t: &Topic| {
-            STARTER_IDS
+            RESERVED_TOPIC_IDS
                 .iter()
                 .position(|id| *id == t.id)
-                .unwrap_or(STARTER_IDS.len())
+                .unwrap_or(RESERVED_TOPIC_IDS.len())
         };
         order(a).cmp(&order(b)).then(a.id.cmp(&b.id))
     });

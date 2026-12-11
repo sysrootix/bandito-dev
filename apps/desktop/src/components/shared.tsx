@@ -20,25 +20,18 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
+import avatar from "../assets/bandito-avatar.png";
 import type { Topic } from "../lib/model";
 
 export function Mark({ size = 32 }: { size?: number }) {
   return (
-    <svg
+    <img
+      className="mascot-mark"
+      src={avatar}
+      alt=""
       width={size}
       height={size}
-      viewBox="0 0 36 36"
-      aria-hidden="true"
-      fill="currentColor"
-    >
-      {[0, 7, 14].map((offset) => (
-        <path
-          key={offset}
-          transform={"translate(0 " + offset + ")"}
-          d="M3 12 18 4l15 8v5L18 9 3 17z"
-        />
-      ))}
-    </svg>
+    />
   );
 }
 const symbols: Record<string, LucideIcon> = {
@@ -52,6 +45,8 @@ const symbols: Record<string, LucideIcon> = {
   lightbulb: Lightbulb,
   compass: Compass,
   house: House,
+  home: House,
+  mic: Mic,
 };
 export function TopicIcon({
   topic,
@@ -79,15 +74,18 @@ export function IconButton({
   onClick,
   disabled,
   active,
+  "data-tour": tourTarget,
 }: {
   label: string;
   children: ReactNode;
   onClick?: () => void;
   disabled?: boolean;
   active?: boolean;
+  "data-tour"?: string;
 }) {
   return (
     <button
+      data-tour={tourTarget}
       type="button"
       className={"icon-button" + (active ? " active" : "")}
       title={label}

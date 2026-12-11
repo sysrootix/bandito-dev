@@ -1,5 +1,5 @@
 import {
-  useLayoutEffect,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -8,14 +8,14 @@ import {
 } from "react";
 import {
   ArrowRight,
+  Check,
   ChevronDown,
   ChevronRight,
   Eye,
   EyeOff,
+  KeyRound,
   LoaderCircle,
   Settings2,
-  UserRound,
-  X,
 } from "lucide-react";
 import artwork from "../assets/auth-artwork.jpg";
 import { APP_NAME, DEFAULT_CLOUD_SERVER } from "../config/brand";
@@ -24,58 +24,65 @@ import type { CloudSessionStatus } from "../lib/model";
 import { errorMessage, Mark } from "./shared";
 import "./auth.css";
 
+function generatePassword() {
+  const alphabet =
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  const bytes = new Uint8Array(24);
+  // Reject the partial last range so every character has the same probability.
+  const limit = 256 - (256 % alphabet.length);
+  while (true) {
+    let password = "";
+    while (password.length < 16) {
+      window.crypto.getRandomValues(bytes);
+      for (const byte of bytes) {
+        if (byte < limit) password += alphabet[byte % alphabet.length];
+        if (password.length === 16) break;
+      }
+    }
+    if (
+      /[a-z]/.test(password) &&
+      /[A-Z]/.test(password) &&
+      /[0-9]/.test(password)
+    ) {
+      return password.match(/.{4}/g)!.join("-");
+    }
+  }
+}
+
 export function AccountButton({
   session,
-  statusError,
   onClick,
 }: {
-  session: CloudSessionStatus | null;
-  statusError: string;
+  session: CloudSessionStatus;
   onClick: () => void;
 }) {
   const syncLabel =
-    session?.updated_at && Number.isFinite(Date.parse(session.updated_at))
+    session.updated_at && Number.isFinite(Date.parse(session.updated_at))
       ? "Последняя синхронизация · " +
         new Date(session.updated_at).toLocaleString("ru")
       : "Готово к синхронизации";
-  let title = `Аккаунт ${APP_NAME}`;
-  let subtitle = statusError ? "Проверить подключение" : "Проверяем аккаунт…";
-  if (session?.signed_in) {
-    title = session.display_name || session.email || APP_NAME;
-    subtitle = session.email || "Вход выполнен";
-  } else if (session) {
-    title = `Войти в аккаунт ${APP_NAME}`;
-    subtitle = "Синхронизация устройств";
-  }
+  const title = session.display_name || session.email || APP_NAME;
+  const subtitle = session.email || "Вход выполнен";
   return (
     <button
       className="vault-foot account-foot"
       onClick={onClick}
-      disabled={!session && !statusError}
     >
       <span
-        className={
-          "account-foot-icon" + (session?.signed_in ? " signed-in" : "")
-        }
+        className="account-foot-icon"
         aria-hidden="true"
       >
-        {session?.signed_in ? (
-          Array.from(title)[0]?.toLocaleUpperCase()
-        ) : (
-          <UserRound size={18} />
-        )}
+        {Array.from(title)[0]?.toLocaleUpperCase()}
       </span>
       <span className="account-foot-copy">
         <strong>{title}</strong>
         <small>{subtitle}</small>
       </span>
-      {session?.signed_in && (
-        <span
-          className="account-foot-status"
-          aria-label={syncLabel}
-          title={syncLabel}
-        />
-      )}
+      <span
+        className="account-foot-status"
+        aria-label={syncLabel}
+        title={syncLabel}
+      />
       <ChevronRight size={14} />
     </button>
   );
@@ -83,20 +90,21 @@ export function AccountButton({
 
 export function AuthScreen({
   serverUrl,
-  close,
   onAuthenticated,
 }: {
   serverUrl: string;
-  close: () => void;
-  onAuthenticated: (session: CloudSessionStatus) => void;
+  onAuthenticated: (session: CloudSessionStatus, registered: boolean) => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const tabs = useRef<HTMLDivElement>(null);
   const submitting = useRef(false);
   const id = useId();
   const [register, setRegister] = useState(false);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const passwordInput = useRef<HTMLInputElement>(null);
+  const generation = useRef(0);
+  const [notice, setNotice] = useState<{
+    text: string;
+    copied: boolean;
+  } | null>(null);
   const [name, setName] = useState("");
   const [visible, setVisible] = useState(false);
   const [server, setServer] = useState(serverUrl || DEFAULT_CLOUD_SERVER);
@@ -104,17 +112,17 @@ export function AuthScreen({
   const [error, setError] = useState("");
   const [invalid, setInvalid] = useState("");
 
-  useLayoutEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    element.focus({ preventScroll: true });
-    return () => element.close();
-  }, []);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   function selectMode(next: boolean) {
     if (next === register || submitting.current) return;
     setRegister(next);
-    setPassword("");
+    generation.current++;
+    setNotice(null);
     setVisible(false);
     setError("");
     setInvalid("");
@@ -128,8 +136,30 @@ export function AuthScreen({
       ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
       [Number(next)]?.focus();
   }
-  function dismiss() {
-    if (!submitting.current) close();
+  async function suggestPassword() {
+    const input = passwordInput.current;
+    if (!register || submitting.current || !input) return;
+    const request = ++generation.current;
+    const password = generatePassword();
+    input.value = password;
+    setVisible(true);
+    setError("");
+    setInvalid("");
+    try {
+      await navigator.clipboard.writeText(password);
+      if (request === generation.current) {
+        setNotice({ copied: true, text: "Надёжный пароль создан и скопирован" });
+      }
+    } catch {
+      if (request === generation.current) {
+        input.focus();
+        input.select();
+        setNotice({
+          copied: false,
+          text: "Пароль создан. Скопируйте его из поля вручную.",
+        });
+      }
+    }
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -141,12 +171,14 @@ export function AuthScreen({
       if (field === "server") form.querySelector("details")!.open = true;
       (form.elements.namedItem(field) as HTMLInputElement).focus();
     }
-    const emailInput = form.elements.namedItem("email") as HTMLInputElement;
+    const emailInput = form.elements.namedItem("username") as HTMLInputElement;
+    const email = emailInput.value.trim();
+    const password = passwordInput.current!.value;
     if (
       !emailInput.validity.valid ||
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
     )
-      return reject("email", "Введите почту в формате name@example.com.");
+      return reject("username", "Введите почту в формате name@example.com.");
     if (!password) return reject("password", "Введите пароль.");
     if (register && Array.from(password).length < 8)
       return reject(
@@ -187,12 +219,12 @@ export function AuthScreen({
       const session = register
         ? await backend.cloudRegister(
             address,
-            email.trim(),
+            email,
             password,
             name.trim() || null,
           )
-        : await backend.cloudLogin(address, email.trim(), password);
-      onAuthenticated(session);
+        : await backend.cloudLogin(address, email, password);
+      onAuthenticated(session, register);
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -205,15 +237,9 @@ export function AuthScreen({
     "aria-describedby": invalid === field ? id + "-error" : undefined,
   });
   return (
-    <dialog
-      ref={dialog}
-      tabIndex={-1}
+    <main
       className={"auth-screen" + (isDesktop ? " auth-native" : "")}
       aria-labelledby={id + "-title"}
-      onCancel={(event) => {
-        event.preventDefault();
-        dismiss();
-      }}
     >
       <div className="auth-layout">
         {isDesktop && <div className="auth-drag" data-tauri-drag-region />}
@@ -235,14 +261,6 @@ export function AuthScreen({
           </div>
         </section>
         <div className="auth-side">
-          <button
-            className="auth-leave"
-            type="button"
-            onClick={dismiss}
-            disabled={pending}
-          >
-            Продолжить локально <X size={15} />
-          </button>
           <div className="auth-content">
             <h1 id={id + "-title"}>
               Аккаунт {APP_NAME}
@@ -277,6 +295,8 @@ export function AuthScreen({
             </div>
             <form
               noValidate
+              method="post"
+              autoComplete="on"
               onSubmit={submit}
               onInput={() => {
                 setError("");
@@ -290,20 +310,32 @@ export function AuthScreen({
                 <label htmlFor={id + "-email"}>Почта</label>
                 <input
                   id={id + "-email"}
-                  name="email"
+                  name="username"
                   type="email"
-                  autoComplete="email"
+                  autoComplete={register ? "email" : "username"}
                   autoCapitalize="none"
                   spellCheck={false}
                   required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@example.com"
-                  {...fieldState("email")}
+                  {...fieldState("username")}
                 />
-                <label htmlFor={id + "-password"}>Пароль</label>
+                <div className="auth-password-label">
+                  <label htmlFor={id + "-password"}>Пароль</label>
+                  {register && (
+                    <button
+                      className="auth-generate"
+                      type="button"
+                      onClick={suggestPassword}
+                    >
+                      <KeyRound size={14} aria-hidden="true" />
+                      Сгенерировать пароль
+                    </button>
+                  )}
+                </div>
                 <div className="auth-password">
                   <input
+                    key={register ? "new-password" : "current-password"}
+                    ref={passwordInput}
                     id={id + "-password"}
                     name="password"
                     type={visible ? "text" : "password"}
@@ -311,9 +343,11 @@ export function AuthScreen({
                     autoComplete={
                       register ? "new-password" : "current-password"
                     }
-                    value={password}
                     placeholder={register ? "От 8 символов" : "Введите пароль"}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={() => {
+                      generation.current++;
+                      setNotice(null);
+                    }}
                     {...fieldState("password")}
                   />
                   <button
@@ -384,6 +418,12 @@ export function AuthScreen({
           </div>
         </div>
       </div>
-    </dialog>
+      {notice && (
+        <div className="toast auth-notice" role="status">
+          {notice.copied && <Check size={16} aria-hidden="true" />}
+          {notice.text}
+        </div>
+      )}
+    </main>
   );
 }

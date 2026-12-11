@@ -14,7 +14,7 @@ try {
   const [input, ...extra] = process.argv.slice(2);
   if (!input || extra.length) throw new Error("Usage: node run.mjs <text-file|--demo>");
   const { title, body } = await load(input);
-  const item = { topic_id: "calls", title, body, source_label: manifest.name, tasks: [] };
+  const item = { topic_id: "today", title, body, source_label: manifest.name, tasks: [] };
   console.log(JSON.stringify({ plugin_id: manifest.id, items: [item] }));
 } catch (error) {
   console.error(error.message);

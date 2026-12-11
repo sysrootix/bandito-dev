@@ -126,6 +126,9 @@ pub fn router(data_dir: &Path) -> Result<Router> {
         ));
     Ok(Router::new()
         .route("/", get(|| async { Html(include_str!("../static/index.html")) }))
+        .route("/bandito-avatar.png", get(|| async {
+            ([(header::CONTENT_TYPE, "image/png")], include_bytes!("../static/bandito-avatar.png").as_slice())
+        }))
         .route("/health", get(|| async { Json(json!({"ok": true, "service": "bandito-cloud", "version": env!("CARGO_PKG_VERSION")})) }))
         .nest("/api/v1", api)
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "not_found") })

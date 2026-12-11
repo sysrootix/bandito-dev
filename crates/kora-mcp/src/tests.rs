@@ -69,21 +69,11 @@ fn initialization_tools_and_ping() {
 #[test]
 fn scoped_topic_listing_search_and_writes() {
     let (_dir, mut server) = server(None);
-    let topics = server.vault().list_topics().unwrap();
     let public = content(call(&server, "list_topics", json!({})));
     let public = public.as_array().unwrap();
-    assert_eq!(
-        public.len(),
-        topics.iter().filter(|t| !t.private_by_default).count()
-    );
-    for t in &topics {
-        assert_eq!(
-            public.iter().any(|p| p["id"] == t.id),
-            !t.private_by_default
-        );
-    }
-    // On the stub branch no topics are seeded. Explicit scope still exercises create_note.
-    let id = topics.first().map(|t| t.id.as_str()).unwrap_or("calls");
+    assert_eq!(public.len(), 1);
+    assert_eq!(public[0]["id"], "today");
+    let id = "today";
     server.allowed_topics = Some(vec![id.to_owned()]);
     let note = content(call(
         &server,
@@ -108,25 +98,23 @@ fn scoped_topic_listing_search_and_writes() {
         .unwrap()
         .iter()
         .all(|hit| hit["topic_id"] == id));
-    if !topics.is_empty() {
-        assert!(hits
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|hit| hit["note_id"] == note["id"]));
-        let topic = content(call(&server, "read_topic", json!({"topic_id":id})));
-        assert!(topic["notes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|n| n["id"] == note["id"]));
-        let toggled = content(call(
-            &server,
-            "toggle_task",
-            json!({"topic_id":id,"task_id":task["id"]}),
-        ));
-        assert_eq!(toggled["done"], true);
-    }
+    assert!(hits
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|hit| hit["note_id"] == note["id"]));
+    let topic = content(call(&server, "read_topic", json!({"topic_id":id})));
+    assert!(topic["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|n| n["id"] == note["id"]));
+    let toggled = content(call(
+        &server,
+        "toggle_task",
+        json!({"topic_id":id,"task_id":task["id"]}),
+    ));
+    assert_eq!(toggled["done"], true);
     server.allowed_topics = Some(vec![]);
     assert_eq!(content(call(&server, "list_topics", json!({}))), json!([]));
     assert_eq!(

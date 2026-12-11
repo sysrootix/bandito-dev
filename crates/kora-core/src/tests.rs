@@ -8,24 +8,38 @@ fn onboarding_roundtrips_and_rebuilds_a_damaged_index() -> Result<()> {
     let vault = Vault::open(dir.path())?;
     let mut snapshot = vault.snapshot()?;
     let ids: Vec<_> = snapshot.topics.iter().map(|t| t.id.as_str()).collect();
-    assert_eq!(ids, storage::STARTER_IDS);
-    assert!(snapshot.topics.last().unwrap().private_by_default);
+    assert_eq!(ids, ["today", "home"]);
+    assert_eq!(snapshot.topics[0].title, "Вся моя память");
+    assert_eq!(snapshot.topics[0].icon, "layers");
+    assert!(!snapshot.topics[0].private_by_default);
+    assert_eq!(snapshot.topics[1].title, "Личное");
+    assert_eq!(snapshot.topics[1].icon, "home");
+    assert!(snapshot.topics[1].private_by_default);
+    for topic in &snapshot.topics {
+        assert_eq!(topic.group, "Главное");
+        assert!(topic.notes.is_empty() && topic.tasks.is_empty());
+        assert_eq!(topic.unread, 0);
+    }
     for ai in &snapshot.settings.ai_connections {
-        assert_eq!(
-            ai.allowed_topics.iter().any(|id| id == "home"),
-            ai.name == "Локально на Mac"
-        );
+        let allowed: &[&str] = if ai.id == "local" {
+            &["today", "home"]
+        } else {
+            &["today"]
+        };
+        assert_eq!(ai.allowed_topics, allowed);
     }
     assert_eq!(snapshot.settings.ai_connections.len(), 5);
     assert_eq!(snapshot.settings.app_sources.len(), 5);
     assert_eq!(snapshot.settings.devices.len(), 4);
-    assert!(!vault.search("Токио", None)?.is_empty());
+    assert!(vault.search("Токио", None)?.is_empty());
+    let note = vault.create_note("today", "Поездка", "Токио", "test")?;
+    snapshot = vault.snapshot()?;
     snapshot.settings.touch_id_secrets = false;
     vault.save_settings(&snapshot.settings)?;
     fs::write(dir.path().join(".kora/index.db"), b"damaged cache")?;
     let reopened = Vault::open(dir.path())?;
     assert_eq!(snapshot, reopened.snapshot()?);
-    assert!(!reopened.search("Токио", None)?.is_empty());
+    assert_eq!(reopened.search("Токио", None)?[0].note_id, note.id);
     Ok(())
 }
 
@@ -33,6 +47,7 @@ fn onboarding_roundtrips_and_rebuilds_a_damaged_index() -> Result<()> {
 fn human_readable_files_and_exact_note_updates() -> Result<()> {
     let dir = tempdir()?;
     let vault = Vault::open(dir.path())?;
+    vault.create_topic("product", "Мои темы", "Продукт")?;
     let title = "Заголовок: \"идея\"\nи продолжение";
     let body = "\nГипотеза\r\n---\nбез перевода строки";
     let note = vault.create_note("product", title, body, "источник")?;
@@ -73,6 +88,7 @@ fn human_readable_files_and_exact_note_updates() -> Result<()> {
 fn cyrillic_prefix_substring_and_punctuation_respect_topic_scope() -> Result<()> {
     let dir = tempdir()?;
     let vault = Vault::open(dir.path())?;
+    vault.create_topic("product", "Мои темы", "Продукт")?;
     for topic in ["today", "home"] {
         vault.create_note(
             topic,
@@ -100,7 +116,7 @@ fn cyrillic_prefix_substring_and_punctuation_respect_topic_scope() -> Result<()>
 fn plugin_batch_tasks_and_read_state_are_persistent() -> Result<()> {
     let dir = tempdir()?;
     let vault = Vault::open(dir.path())?;
-    let before = vault.get_topic("calls")?.unwrap();
+    assert!(vault.get_topic("calls")?.is_none());
     let item = |topic: &str, title: &str| PluginImportItem {
         topic_id: topic.into(),
         title: title.into(),
@@ -116,14 +132,14 @@ fn plugin_batch_tasks_and_read_state_are_persistent() -> Result<()> {
         ],
     };
     assert!(vault.import_plugin_output(&output).is_err());
-    assert_eq!(before, vault.get_topic("calls")?.unwrap());
+    assert!(vault.get_topic("calls")?.is_none());
     assert!(vault.search("сентябрь", None)?.is_empty());
     output.items[1].topic_id = "calls".into();
     assert_eq!(vault.import_plugin_output(&output)?, 2);
     assert_eq!(vault.search("сентябрь", None)?.len(), 2);
     let after = vault.get_topic("calls")?.unwrap();
-    assert_eq!(after.tasks.len(), before.tasks.len() + 2);
-    assert_eq!(after.unread, before.unread + 2);
+    assert_eq!(after.tasks.len(), 2);
+    assert_eq!(after.unread, 2);
     let task = vault.add_task("calls", "Проверить итоги", "Вручную")?;
     assert!(vault.toggle_task("calls", &task.id)?.done);
     vault.mark_topic_read("calls")?;
@@ -229,6 +245,9 @@ fn import_rolls_back_files_already_written_when_later_directory_is_read_only() -
 
     let dir = tempdir()?;
     let vault = Vault::open(dir.path())?;
+    vault.create_topic("calls", "Главное", "Созвоны")?;
+    vault.create_topic("product", "Мои темы", "Продукт")?;
+    vault.create_note("product", "Existing", "keep me", "test")?;
     let before = vault.snapshot()?;
     // Files are replaced in path order: calls/ is written before product/.
     let blocked = dir.path().join("topics/product/notes");
@@ -278,6 +297,7 @@ fn custom_topics_use_unique_safe_names_and_persist_options() -> Result<()> {
     assert_eq!(make("...")?.id, "topic");
     assert_eq!(make("COM1")?.id, "topic-com1");
     assert!(make(" \t ").is_err());
+    vault.create_topic("tokyo", "Мои темы", "Токио")?;
     vault.delete_topic("tokyo")?;
     assert_eq!(make("Tokyo")?.id, "tokyo-2");
     let reopened = Vault::open(dir.path())?;
@@ -289,6 +309,14 @@ fn custom_topics_use_unique_safe_names_and_persist_options() -> Result<()> {
 fn deleting_documents_updates_search_scope_and_canonical_files() -> Result<()> {
     let dir = tempdir()?;
     let vault = Vault::open(dir.path())?;
+    vault.create_topic("calls", "Главное", "Созвоны")?;
+    vault.create_note("calls", "Итоги созвона", "встреча", "test")?;
+    vault.mark_topic_read("calls")?;
+    let mut settings = vault.load_settings()?;
+    settings.ai_connections[0]
+        .allowed_topics
+        .push("calls".into());
+    vault.save_settings(&settings)?;
     let note = vault.create_note("calls", "Разработка", "unique-query", "Ручная")?;
     for id in ["../calls", ".git", "calls/../today", "calls\\notes"] {
         assert!(vault.delete_note(id, &note.id).is_err());
@@ -322,10 +350,23 @@ fn deleting_documents_updates_search_scope_and_canonical_files() -> Result<()> {
     Ok(())
 }
 
+fn seed_legacy_tokyo(vault: &Vault) -> Result<()> {
+    let mut topic = vault.create_topic("tokyo", "Мои темы", "Поездка в Токио")?;
+    topic.subtitle = "Маршрут и места".into();
+    let mut batch = Batch::default();
+    batch.topic(&topic)?;
+    batch.apply(vault.root())?;
+    vault.create_note("tokyo", "Первый день в Токио", "Маршрут", "Пример")?;
+    Ok(())
+}
+
 #[test]
 fn sample_cleanup_targets_exact_source_and_is_idempotent_after_reopen() -> Result<()> {
     let dir = tempdir()?;
     let vault = Vault::open(dir.path())?;
+    seed_legacy_tokyo(&vault)?;
+    vault.create_topic("calls", "Главное", "Созвоны")?;
+    vault.create_topic("product", "Мои темы", "Продукт")?;
     let note = vault.create_note("home", "Личное", "мои фиалки", "пример")?;
     let custom = vault.create_topic_custom("Сад", "Мои темы", "🌱", true)?;
     let sample = vault.create_note(&custom.id, "Образец", "герань", "Пример")?;
@@ -357,6 +398,7 @@ fn sample_cleanup_targets_exact_source_and_is_idempotent_after_reopen() -> Resul
 fn sample_cleanup_keeps_demo_topic_with_user_notes_tasks_or_attachments() -> Result<()> {
     let dir = tempdir()?;
     let vault = Vault::open(dir.path())?;
+    seed_legacy_tokyo(&vault)?;
     let note = vault.create_note("tokyo", "Своё", "билеты", "Вручную")?;
     let task = vault.add_task("tokyo", "Купить", "Вручную")?;
     vault.clear_sample_data()?;
@@ -368,6 +410,7 @@ fn sample_cleanup_keeps_demo_topic_with_user_notes_tasks_or_attachments() -> Res
     assert_eq!(vault.get_topic("tokyo")?.unwrap().tasks, vec![task]);
     let dir = tempdir()?;
     let vault = Vault::open(dir.path())?;
+    seed_legacy_tokyo(&vault)?;
     let attachment = dir.path().join("topics/tokyo/notes/tickets.pdf");
     fs::write(&attachment, b"my attachment")?;
     vault.clear_sample_data()?;
@@ -381,6 +424,7 @@ fn interrupted_topic_removal_recovers_notes_attachments_and_index() -> Result<()
     let dir = tempdir()?;
     let root = dir.path();
     let vault = Vault::open(root)?;
+    seed_legacy_tokyo(&vault)?;
     let before = vault.snapshot()?;
     let attachment = root.join("topics/tokyo/tickets.pdf");
     fs::write(&attachment, b"tickets")?;

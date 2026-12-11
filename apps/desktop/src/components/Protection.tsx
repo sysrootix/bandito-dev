@@ -30,21 +30,17 @@ import "./protection.css";
 type Report = (message: string) => void;
 
 interface AccountProps {
-  session: CloudSessionStatus | null;
-  statusError: string;
+  session: CloudSessionStatus;
   refreshSession: () => Promise<void>;
   updateSession: (value: CloudSessionStatus) => void;
-  openAuth: () => void;
 }
 
 function Account({
   reload,
   report,
   session,
-  statusError,
   refreshSession,
   updateSession,
-  openAuth,
 }: AccountProps & {
   reload: () => Promise<void>;
   report: Report;
@@ -70,7 +66,6 @@ function Account({
   }
 
   function sync() {
-    if (!session?.signed_in) return;
     void run("sync", async () => {
       const result = await backend.cloudSyncNow();
       updateSession({
@@ -92,9 +87,14 @@ function Account({
     });
   }
 
-  const identity = session?.display_name || session?.email || APP_NAME;
+  const identity = session.display_name || session.email || APP_NAME;
   return (
-    <section id="cloud-account" tabIndex={-1} className="backup account-card">
+    <section
+      data-tour="cloud-sync-card"
+      id="cloud-account"
+      tabIndex={-1}
+      className="backup account-card"
+    >
       <div className="account-heading">
         <span className="account-emblem">
           <Cloud size={23} />
@@ -104,84 +104,45 @@ function Account({
           <p>Mac · Windows · iPhone</p>
         </div>
       </div>
-      {!session ? (
-        statusError ? (
-          <div>
-            <p className="protection-error" role="alert">
-              {statusError}
-            </p>
-            <div className="protection-actions">
-              <button
-                disabled={!!action}
-                className="pill"
-                onClick={() => void run("refresh", refreshSession)}
-              >
-                Проверить ещё раз
-              </button>
-              <button
-                className="text-button"
-                disabled={!!action}
-                onClick={logout}
-              >
-                Выйти на этом устройстве
-              </button>
-            </div>
-          </div>
-        ) : (
-          <p role="status" className="muted">
-            Проверяем аккаунт…
-          </p>
-        )
-      ) : session.signed_in ? (
-        <>
-          <div className="account-person">
-            <span className="protection-avatar" aria-hidden="true">
-              {Array.from(identity)[0]?.toLocaleUpperCase()}
-            </span>
-            <div className="row-copy">
-              <strong>{identity}</strong>
-              {session.display_name && session.email && (
-                <small>{session.email}</small>
-              )}
-            </div>
-          </div>
-          <ul className="protection-devices" aria-label="Устройства аккаунта">
-            {session.devices.map((device, index) => (
-              <li key={device.created_at + device.device_name + index}>
-                {/ios|iphone|android/i.test(device.platform) ? (
-                  <Smartphone size={15} />
-                ) : (
-                  <Laptop size={15} />
-                )}
-                <span>{device.device_name || device.platform}</span>
-                {device.is_current && <small>Это устройство</small>}
-              </li>
-            ))}
-          </ul>
-          <p className="protection-caption">
-            Версия памяти · {session.sync_version}
-            {session.updated_at &&
-              Number.isFinite(Date.parse(session.updated_at)) &&
-              ` · ${new Date(session.updated_at).toLocaleString("ru", { dateStyle: "short", timeStyle: "short" })}`}
-          </p>
-          <div className="protection-actions">
-            <button className="primary" disabled={!!action} onClick={sync}>
-              <RefreshCw size={15} />
-              {action === "sync" ? "Синхронизация…" : "Синхронизировать сейчас"}
-            </button>
-            <button className="pill" disabled={!!action} onClick={logout}>
-              {action === "logout" ? "Выходим…" : "Выйти"}
-            </button>
-          </div>
-        </>
-      ) : (
-        <div className="account-invite">
-          <p>Войдите, чтобы синхронизировать память между устройствами.</p>
-          <button className="primary" onClick={openAuth}>
-            Войти или создать аккаунт
-          </button>
+      <div className="account-person">
+        <span className="protection-avatar" aria-hidden="true">
+          {Array.from(identity)[0]?.toLocaleUpperCase()}
+        </span>
+        <div className="row-copy">
+          <strong>{identity}</strong>
+          {session.display_name && session.email && (
+            <small>{session.email}</small>
+          )}
         </div>
-      )}
+      </div>
+      <ul className="protection-devices" aria-label="Устройства аккаунта">
+        {session.devices.map((device, index) => (
+          <li key={device.created_at + device.device_name + index}>
+            {/ios|iphone|android/i.test(device.platform) ? (
+              <Smartphone size={15} />
+            ) : (
+              <Laptop size={15} />
+            )}
+            <span>{device.device_name || device.platform}</span>
+            {device.is_current && <small>Это устройство</small>}
+          </li>
+        ))}
+      </ul>
+      <p className="protection-caption">
+        Версия памяти · {session.sync_version}
+        {session.updated_at &&
+          Number.isFinite(Date.parse(session.updated_at)) &&
+          ` · ${new Date(session.updated_at).toLocaleString("ru", { dateStyle: "short", timeStyle: "short" })}`}
+      </p>
+      <div className="protection-actions">
+        <button className="primary" disabled={!!action} onClick={sync}>
+          <RefreshCw size={15} />
+          {action === "sync" ? "Синхронизация…" : "Синхронизировать сейчас"}
+        </button>
+        <button className="pill" disabled={!!action} onClick={logout}>
+          {action === "logout" ? "Выходим…" : "Выйти"}
+        </button>
+      </div>
       {error && (
         <p role="alert" className="protection-error">
           {error}

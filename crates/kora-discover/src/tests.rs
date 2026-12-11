@@ -242,6 +242,30 @@ fn discovery_and_edits_ignore_symlinks_to_other_files() -> Result<()> {
 }
 
 #[test]
+fn empty_exports_do_not_create_a_meeting_topic() -> Result<()> {
+    let f = Fixture::new()?;
+    let vault = Vault::open(f.dir.path().join("vault"))?;
+    let dir = f.dir.path().join("exports");
+    fs::create_dir(&dir)?;
+    let report = f.env.import_granola_from_dir(&dir, &vault, 10)?;
+    assert_eq!(report.scanned_files, 0);
+    assert!(vault.get_topic("calls")?.is_none());
+    f.file("exports/blank.md", " \n\n")?;
+    f.file("exports/metadata.md", "---\ndate: 2026-03-01\n---\n")?;
+    let report = f.env.import_granola_from_dir(&dir, &vault, 10)?;
+    assert_eq!(
+        (
+            report.scanned_files,
+            report.imported_notes,
+            report.imported_tasks
+        ),
+        (2, 0, 0)
+    );
+    assert!(vault.get_topic("calls")?.is_none());
+    Ok(())
+}
+
+#[test]
 fn granola_imports_newest_markdown_once_with_complete_tasks_and_unicode_preview() -> Result<()> {
     let f = Fixture::new()?;
     let vault = Vault::open(f.dir.path().join("vault"))?;
@@ -275,6 +299,14 @@ fn granola_imports_newest_markdown_once_with_complete_tasks_and_unicode_preview(
         (3, 2, 2)
     );
     let topic = vault.get_topic("calls")?.unwrap();
+    assert_eq!(
+        (
+            topic.title.as_str(),
+            topic.group.as_str(),
+            topic.icon.as_str()
+        ),
+        ("Созвоны (Granola)", "Главное", "mic")
+    );
     assert_eq!(
         topic
             .notes
@@ -312,6 +344,7 @@ fn granola_resumes_saved_tasks_and_serializes_simultaneous_imports() -> Result<(
     let vault = Vault::open(f.dir.path().join("vault"))?;
     let dir = f.dir.path().join("exports");
     f.file("exports/meeting.md", "# Weekly\n- [ ] sent\n- [ ] call\n")?;
+    vault.create_topic("calls", "Встречи", "Мои встречи")?;
     vault.add_task("calls", "sent", "Granola · Weekly")?;
     let import = || f.env.import_granola_from_dir(&dir, &vault, 10);
     let (a, b) = std::thread::scope(|scope| {
@@ -322,7 +355,10 @@ fn granola_resumes_saved_tasks_and_serializes_simultaneous_imports() -> Result<(
     let (a, b) = (a?, b?);
     assert_eq!(a.imported_notes + b.imported_notes, 1);
     assert_eq!(a.imported_tasks + b.imported_tasks, 1);
-    assert_eq!(vault.get_topic("calls")?.unwrap().tasks.len(), 2);
+    let calls = vault.get_topic("calls")?.unwrap();
+    assert_eq!(calls.tasks.len(), 2);
+    assert_eq!(calls.title, "Мои встречи");
+    assert!(calls.tasks.iter().all(|t| t.source == "Granola · Weekly"));
     Ok(())
 }
 
@@ -330,6 +366,7 @@ fn granola_resumes_saved_tasks_and_serializes_simultaneous_imports() -> Result<(
 fn zero_import_limit_defaults_to_ten_and_existing_titles_are_skipped() -> Result<()> {
     let f = Fixture::new()?;
     let vault = Vault::open(f.dir.path().join("vault"))?;
+    vault.create_topic("calls", "Встречи", "Мои встречи")?;
     vault.create_note("calls", "Existing", "keep this", "manual")?;
     for i in 0..12 {
         f.file(&format!("exports/{i}.md"), "# Existing\n- [ ] ignored")?;

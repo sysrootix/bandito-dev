@@ -13,12 +13,6 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
-.auth-screen:focus {
-  outline: none;
-}
-.auth-screen::backdrop {
-  background: var(--canvas);
-}
 .auth-layout {
   --auth-ease: cubic-bezier(0.32, 0.72, 0, 1);
   display: grid;
@@ -69,7 +63,6 @@
 }
 .auth-brand,
 .auth-devices,
-.auth-leave,
 .auth-submit,
 .auth-server summary {
   display: flex;
@@ -123,21 +116,6 @@
   justify-items: center;
   padding: 85px clamp(28px, 4vw, 68px) 64px;
 }
-.auth-leave {
-  position: absolute;
-  top: 25px;
-  right: clamp(20px, 3vw, 48px);
-  min-height: 36px;
-  gap: 10px;
-  padding-inline: 9px;
-  color: var(--muted);
-  border-radius: 8px;
-  font-size: 12px;
-}
-.auth-native .auth-leave {
-  top: 35px;
-}
-.auth-leave:hover,
 .auth-password button:hover {
   color: var(--text);
   background: var(--surface);
@@ -223,6 +201,33 @@
 .auth-password {
   position: relative;
 }
+.auth-password-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 15px 0 6px;
+}
+.auth-password-label label {
+  margin: 0;
+}
+.auth-generate {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  color: var(--accent);
+  font-size: 12px;
+  border-radius: 4px;
+}
+.auth-generate:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.auth-notice {
+  width: max-content;
+  padding: 11px 15px;
+}
 .auth-password input {
   padding-right: 47px;
 }
@@ -299,14 +304,11 @@
   width: 34px;
   height: 34px;
   flex: none;
-  border-radius: 12px;
+  border-radius: 50%;
   background: #322820;
   color: #e5a26c;
   font-size: 15px;
   font-weight: 600;
-}
-.account-foot-icon.signed-in {
-  border-radius: 50%;
 }
 .account-foot-status {
   width: 7px;
@@ -398,7 +400,7 @@
     font-size: 21px;
     gap: 7px;
   }
-  .auth-brand svg {
+  .auth-brand :is(svg, img) {
     width: 24px;
     height: 24px;
   }
@@ -419,15 +421,6 @@
     position: static;
     align-content: start;
     padding: 33px 23px;
-  }
-  .auth-leave,
-  .auth-native .auth-leave {
-    position: absolute;
-    top: 18px;
-    right: 14px;
-    font-size: 11px;
-    color: var(--text);
-    background: #19191c;
   }
   .auth-content h1 {
     font-size: 28px;

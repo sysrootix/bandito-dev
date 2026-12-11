@@ -171,6 +171,22 @@ kbd,
   place-items: center;
   color: var(--accent);
 }
+.mascot-mark {
+  display: block;
+  flex: none;
+  object-fit: contain;
+  border-radius: 26%;
+  border: 1px solid #ffffff26;
+  background: #242123;
+}
+.session-gate {
+  min-height: 100dvh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 16px;
+  color: var(--muted);
+}
 .rail-links {
   display: grid;
   width: 100%;
@@ -627,6 +643,58 @@ kbd,
   width: 12px;
   margin-left: auto;
   color: var(--faint);
+}
+.first-memory {
+  margin-top: clamp(18px, 3vh, 32px);
+}
+.first-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 9px;
+  margin-top: 12px;
+}
+.first-actions button {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-content: start;
+  align-items: center;
+  gap: 14px 5px;
+  padding: 15px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface);
+  font-size: 13px;
+}
+.first-actions button:hover {
+  background: var(--hover);
+  border-color: #c89b722f;
+}
+.first-actions button > svg:first-child {
+  width: 20px;
+  height: 20px;
+  color: #d5aa86;
+}
+.first-actions button span {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+.first-actions button > svg:last-child {
+  width: 14px;
+  height: 14px;
+  color: var(--faint);
+}
+@media (max-width: 550px) {
+  .first-actions {
+    grid-template-columns: 1fr;
+  }
+  .first-actions button {
+    grid-template-columns: auto 1fr auto;
+    gap: 10px;
+    padding: 12px;
+  }
+  .first-actions button span {
+    grid-area: auto;
+  }
 }
 .recent {
   margin-top: clamp(24px, 4vh, 45px);
@@ -1240,8 +1308,7 @@ details[open] summary > svg:last-child {
     font-size: 38px;
   }
   .relief {
-    width: 51%;
-    right: -4%;
+    object-position: right center;
   }
   .recent {
     margin-top: 22px;
@@ -1288,11 +1355,7 @@ details[open] summary > svg:last-child {
   .hero p {
     font-size: 11px;
   }
-  .relief {
-    width: 53%;
-    top: 0;
-    height: 84%;
-  }
+
   .starters button {
     flex-direction: column;
     align-items: flex-start;
@@ -1328,146 +1391,6 @@ details[open] summary > svg:last-child {
 .rail-end .rail-link {
   width: 46px;
 }
-.guide-scene {
-  height: 136px;
-  border-radius: 12px;
-  background: var(--canvas);
-  border: 1px solid var(--line);
-  overflow: hidden;
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: clamp(12px, 6vw, 42px);
-}
-.guide-scene img {
-  height: 100%;
-  width: 100%;
-  object-fit: cover;
-  object-position: center 53%;
-}
-.guide-scene:not(.scene-0)::before {
-  content: "";
-  position: absolute;
-  top: calc(50% - 11px);
-  width: 55%;
-  border-top: 1px dashed #4b453e;
-}
-.guide-node {
-  z-index: 1;
-  display: grid;
-  justify-items: center;
-  gap: 6px;
-}
-.guide-node span {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 13px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  color: var(--muted);
-}
-.guide-node:nth-child(2) span {
-  width: 54px;
-  height: 54px;
-  color: #f1a563;
-  background: #30251e;
-}
-.guide-node small {
-  font-size: 10px;
-}
-.guide-step {
-  min-height: 297px;
-}
-.guide-step h3 {
-  font-size: 22px;
-  letter-spacing: -0.035em;
-  line-height: 1.16;
-  margin: 19px 0 8px;
-}
-.guide-step p {
-  color: var(--muted);
-  margin: 0 0 12px;
-  font-size: 13px;
-}
-.guide-shortcut,
-.guide-next,
-.guide-skip,
-.guide-nav,
-.guide-dots {
-  display: flex;
-  align-items: center;
-}
-.guide-shortcut {
-  gap: 7px;
-  font-size: 13px;
-  color: #f1a563;
-}
-.guide-nav {
-  gap: 8px;
-  padding: 10px 0 16px;
-}
-.guide-dots {
-  margin-right: auto;
-}
-.guide-dots button {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 28px;
-}
-.guide-dots button::after {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--faint);
-}
-.guide-dots button[aria-current]::after {
-  width: 16px;
-  border-radius: 9px;
-  background: var(--accent);
-}
-.guide-next {
-  gap: 8px;
-  padding: 8px 13px;
-  border-radius: 99px;
-  color: var(--canvas);
-  background: var(--text);
-  font-size: 13px;
-}
-.guide-skip {
-  border-top: 1px solid var(--line);
-  padding-top: 13px;
-  gap: 8px;
-  color: var(--muted);
-  font-size: 12px;
-  cursor: default;
-}
-.guide-skip input {
-  width: 15px;
-  height: 15px;
-  margin: 0;
-  accent-color: var(--accent);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .guide-step {
-    animation: guide-in 0.35s cubic-bezier(0.32, 0.72, 0, 1);
-  }
-  @keyframes guide-in {
-    from {
-      opacity: 0.2;
-      transform: translateX(8px);
-    }
-    to {
-      opacity: 1;
-      transform: translateX(0);
-    }
-  }
-}
-
 .modal:focus {
   outline: none;
 }

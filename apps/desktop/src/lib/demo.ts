@@ -6,127 +6,32 @@ import type {
   CloudSyncResult,
 } from "./model";
 import { DEFAULT_CLOUD_SERVER, DEFAULT_VAULT_DIR } from "../config/brand";
-import { starterTopicIds } from "./model";
+import { reservedTopicIds } from "./model";
 import type { SecretMeta, SyncStatus, Topic, VaultSnapshot } from "./model";
 
-const now = Date.now();
-const ago = (minutes: number) => new Date(now - minutes * 60000).toISOString();
-type Entry = [title: string, body: string, minutes: number];
-function topic(
+function emptyTopic(
   id: string,
   title: string,
-  group: string,
   icon: string,
-  icon_bg: string,
+  iconBg: string,
   summary: string,
-  entries: Entry[],
-  tasks: string[],
-  unread = 0,
+  privateByDefault = false,
 ): Topic {
   return {
     id,
     title,
-    group,
+    group: "Главное",
     icon,
-    icon_bg,
-    subtitle: entries[0][0],
+    icon_bg: iconBg,
     summary,
-    unread,
-    private_by_default: id === "home",
-    updated_at: ago(entries[0][2]),
-    notes: entries.map(([title, body, minutes], index) => ({
-      id: id + "-n" + index,
-      topic_id: id,
-      title,
-      body,
-      source: "Пример",
-      created_at: ago(minutes),
-      updated_at: ago(minutes),
-    })),
-    tasks: tasks.map((text, i) => ({
-      id: id + "-t" + i,
-      text,
-      done: false,
-      source: "Пример",
-    })),
+    private_by_default: privateByDefault,
+    updated_at: new Date().toISOString(),
+    subtitle: "",
+    unread: 0,
+    notes: [],
+    tasks: [],
   };
 }
-const topics = [
-  topic(
-    "today",
-    "Вся моя память",
-    "Главное",
-    "layers",
-    "orange",
-    "Мысли и быстрые заметки",
-    [
-      [
-        "С чего начать",
-        "Сохраните сюда мысль, к которой хотите вернуться.",
-        24,
-      ],
-    ],
-    [],
-  ),
-  topic(
-    "calls",
-    "Созвоны (Granola)",
-    "Главное",
-    "🎙",
-    "teal",
-    "Решения и договорённости",
-    [
-      [
-        "Итоги созвона о первой версии",
-        "Договорились показать команде первую версию и собрать вопросы.",
-        180,
-      ],
-    ],
-    ["Подготовить демонстрацию"],
-  ),
-  topic(
-    "tokyo",
-    "Поездка в Токио",
-    "Мои темы",
-    "✈️",
-    "blue",
-    "Маршрут и места",
-    [
-      [
-        "Первый день в Токио",
-        "Утром прогуляться по парку Уэно, вечером встретиться у станции Сибуя.",
-        1600,
-      ],
-    ],
-    ["Сохранить маршрут на телефон"],
-  ),
-  topic(
-    "product",
-    "Мой продукт",
-    "Мои темы",
-    "🚀",
-    "amber",
-    "Идеи и обратная связь",
-    [
-      [
-        "Что спросить после демонстрации",
-        "Попросить участников найти заметку и записать, какие слова они вводят.",
-        83,
-      ],
-    ],
-    [],
-  ),
-  topic(
-    "home",
-    "Дом и личное",
-    "Мои темы",
-    "house",
-    "lilac",
-    "Планы для дома",
-    [["Растения на балконе", "На выходных пересадить базилик и мяту.", 3100]],
-    [],
-  ),
-];
 export function demoCreateTopic(
   vault: VaultSnapshot,
   title: string,
@@ -146,7 +51,7 @@ export function demoCreateTopic(
   if (/^(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³])$/u.test(slug))
     slug = "topic-" + slug;
   const occupied = new Set([
-    ...starterTopicIds,
+    ...reservedTopicIds,
     ...vault.topics.map((topic) => topic.id),
   ]);
   let id = slug;
@@ -199,6 +104,23 @@ export function demoClearSamples(vault: VaultSnapshot) {
   return vault;
 }
 export function makeDemo(): VaultSnapshot {
+  const topics = [
+    emptyTopic(
+      "today",
+      "Вся моя память",
+      "layers",
+      "orange",
+      "Главное пространство вашей памяти. Сюда попадают мысли, заметки и созвоны.",
+    ),
+    emptyTopic(
+      "home",
+      "Личное",
+      "home",
+      "lilac",
+      "Личное пространство. По умолчанию скрыто от облачных нейросетей.",
+      true,
+    ),
+  ];
   const settings = {
     ai_connections: ["Claude", "ChatGPT", "Gemini", "Локально"].map(
       (name, i) => ({
@@ -326,7 +248,17 @@ export function demoImport(
   vault: VaultSnapshot,
   dir?: string,
 ): GranolaImportReport {
-  const calls = vault.topics.find((t) => t.id === "calls")!;
+  let calls = vault.topics.find((t) => t.id === "calls");
+  if (!calls) {
+    calls = emptyTopic(
+      "calls",
+      "Созвоны (Granola)",
+      "mic",
+      "teal",
+      "Решения и договорённости",
+    );
+    vault.topics.push(calls);
+  }
   const imported = calls.notes.some((n) => n.id === "demo-meeting") ? 0 : 1;
   if (imported) {
     const time = new Date().toISOString();

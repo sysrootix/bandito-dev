@@ -42,14 +42,13 @@ const sections = [
 ] as const;
 type Section = (typeof sections)[number]["id"];
 export default function App() {
-  const [creatingTopic, setCreatingTopic] = useState(false);
-  const [guide, setGuide] = useState(showWelcome);
-  const [authOpen, setAuthOpen] = useState(false);
+  const [newAccount, setNewAccount] = useState(false);
   const [session, setSession] = useState<CloudSessionStatus | null>(null);
   const [statusError, setStatusError] = useState("");
   const sessionGeneration = useRef(0);
   const updateSession = useCallback((next: CloudSessionStatus) => {
     ++sessionGeneration.current;
+    if (!next.signed_in) setNewAccount(false);
     setSession(next);
     setStatusError("");
   }, []);
@@ -73,6 +72,74 @@ export default function App() {
       window.removeEventListener("focus", refreshSession);
     };
   }, [refreshSession]);
+  useEffect(() => {
+    if (!session?.signed_in) document.title = "Аккаунт · " + APP_NAME;
+  }, [session?.signed_in]);
+
+  if (!session) {
+    return (
+      <main className="session-gate">
+        {isDesktop && <div className="mac-title" data-tauri-drag-region />}
+        <Mark size={48} />
+        <p role={statusError ? "alert" : "status"}>
+          {statusError || "Проверяем аккаунт…"}
+        </p>
+        {statusError && (
+          <>
+            <button className="pill" onClick={() => void refreshSession()}>
+              Проверить ещё раз
+            </button>
+            <button
+              className="text-button"
+              onClick={() =>
+                backend
+                  .cloudLogout()
+                  .then(updateSession)
+                  .catch((e) => setStatusError(errorMessage(e)))
+              }
+            >
+              Выйти на этом устройстве
+            </button>
+          </>
+        )}
+      </main>
+    );
+  }
+  if (!session.signed_in) {
+    return (
+      <AuthScreen
+        serverUrl={session.server_url}
+        onAuthenticated={(result, registered) => {
+          setNewAccount(registered);
+          updateSession(result);
+        }}
+      />
+    );
+  }
+  return (
+    <Workspace
+      key={JSON.stringify([session.server_url, session.email])}
+      session={session}
+      newAccount={newAccount}
+      updateSession={updateSession}
+      refreshSession={refreshSession}
+    />
+  );
+}
+
+function Workspace({
+  session,
+  newAccount,
+  updateSession,
+  refreshSession,
+}: {
+  session: CloudSessionStatus;
+  newAccount: boolean;
+  updateSession: (next: CloudSessionStatus) => void;
+  refreshSession: () => Promise<void>;
+}) {
+  const [creatingTopic, setCreatingTopic] = useState(false);
+  const [guide, setGuide] = useState(() => newAccount || showWelcome());
   const [discovery, setDiscovery] = useState<DiscoveryReport | null>(null);
   const [snapshot, setSnapshot] = useState<VaultSnapshot | null>(null),
     [loadError, setLoadError] = useState("");
@@ -175,18 +242,20 @@ export default function App() {
     providerList.find((a) => a.enabled);
   const active = sections.find((s) => s.id === view)!;
   useEffect(() => {
-    document.title = (authOpen ? "Аккаунт" : active.title) + " · " + APP_NAME;
-  }, [active, authOpen]);
+    document.title = active.title + " · " + APP_NAME;
+  }, [active]);
+  const navigateTour = useCallback(
+    (section: "links" | "memory" | "protection", showTopics = false) => {
+      setView(section);
+      setDrawer(showTopics);
+    },
+    [],
+  );
   function openAccount() {
-    setDrawer(false);
-    if (session && !session.signed_in) {
-      setAuthOpen(true);
-    } else {
-      go("protection");
-      requestAnimationFrame(() =>
-        document.getElementById("cloud-account")?.focus(),
-      );
-    }
+    go("protection");
+    requestAnimationFrame(() =>
+      document.getElementById("cloud-account")?.focus(),
+    );
   }
   return (
     <main className={"shell" + (isDesktop ? " native" : "")}>
@@ -248,6 +317,7 @@ export default function App() {
           <div className="sidebar-label">
             Мои темы<span>{topics.length}</span>
             <IconButton
+              data-tour="add-topic"
               label="Создать тему"
               disabled={!snapshot || busy}
               onClick={() => setCreatingTopic(true)}
@@ -283,11 +353,7 @@ export default function App() {
             </div>
           ))}
         </div>
-        <AccountButton
-          session={session}
-          statusError={statusError}
-          onClick={openAccount}
-        />
+        <AccountButton session={session} onClick={openAccount} />
       </aside>
       <div className="workspace">
         <header className="topbar" data-tauri-drag-region>
@@ -355,6 +421,8 @@ export default function App() {
             <div className="memory-slot" hidden={view !== "memory"}>
               <Memory
                 topics={topics}
+                showConnections={() => go("links")}
+                showGuide={() => setGuide(true)}
                 clearSamples={() => act(backend.clearSampleData)}
                 vaultBusy={busy}
                 provider={provider}
@@ -390,10 +458,8 @@ export default function App() {
               <Protection
                 account={{
                   session,
-                  statusError,
                   updateSession,
                   refreshSession,
-                  openAuth: () => setAuthOpen(true),
                 }}
                 refreshDiscovery={refreshDiscovery}
                 discovery={discovery}
@@ -415,17 +481,13 @@ export default function App() {
           open={openTopic}
         />
       )}
-      {authOpen && (
-        <AuthScreen
-          serverUrl={session?.server_url || ""}
-          close={() => setAuthOpen(false)}
-          onAuthenticated={(result) => {
-            updateSession(result);
-            setAuthOpen(false);
-          }}
+      {guide && !loadError && (
+        <Guide
+          ready={!!snapshot}
+          close={() => setGuide(false)}
+          navigate={navigateTour}
         />
       )}
-      {guide && <Guide close={() => setGuide(false)} navigate={go} />}
       {search && (
         <Search
           topics={topics}

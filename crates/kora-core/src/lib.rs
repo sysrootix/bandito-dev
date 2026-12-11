@@ -68,9 +68,6 @@ impl Vault {
         if new_vault {
             for topic in starter::topics() {
                 batch.topic(&topic)?;
-                for note in &topic.notes {
-                    batch.note(&topic.title, note)?;
-                }
             }
         }
         if storage::path(&vault.root, Path::new(".kora/settings.json"))?.try_exists()? {
@@ -127,7 +124,9 @@ impl Vault {
         let base = topic_slug(title);
         let mut id = base.clone();
         let mut suffix = 2;
-        while storage::STARTER_IDS.contains(&id.as_str()) || self.topic_dir(&id)?.try_exists()? {
+        while storage::RESERVED_TOPIC_IDS.contains(&id.as_str())
+            || self.topic_dir(&id)?.try_exists()?
+        {
             id = format!("{base}-{suffix}");
             suffix += 1;
         }
@@ -153,20 +152,7 @@ impl Vault {
             "topic directory already exists: {id}"
         );
         ensure!(!title.trim().is_empty(), "topic title is empty");
-        let topic = Topic {
-            id: id.into(),
-            title: title.into(),
-            group: group.into(),
-            subtitle: String::new(),
-            icon: icon.into(),
-            icon_bg: "#453425".into(),
-            updated_at: Utc::now().to_rfc3339(),
-            unread: 0,
-            summary: String::new(),
-            private_by_default,
-            tasks: Vec::new(),
-            notes: Vec::new(),
-        };
+        let topic = empty_topic(id, group, title, icon, private_by_default);
         let mut batch = Batch::default();
         batch.topic(&topic)?;
         batch.apply(&self.root)?;
@@ -312,13 +298,48 @@ impl Vault {
     }
 
     pub fn import_plugin_output(&self, output: &PluginOutput) -> Result<usize> {
+        self.import_plugin_items(&output.plugin_id, &output.items, None)
+    }
+
+    /// Import a meeting and its tasks in one transaction. Task provenance can
+    /// include the meeting title while the note retains the source app's name.
+    pub fn import_plugin_item(
+        &self,
+        plugin_id: &str,
+        item: &model::PluginImportItem,
+        task_source: &str,
+    ) -> Result<()> {
+        self.import_plugin_items(plugin_id, std::slice::from_ref(item), Some(task_source))?;
+        Ok(())
+    }
+
+    fn import_plugin_items(
+        &self,
+        plugin_id: &str,
+        items: &[model::PluginImportItem],
+        task_source: Option<&str>,
+    ) -> Result<usize> {
         let _guard = transaction::lock(&self.root)?;
         let mut topics = BTreeMap::new();
         let mut batch = Batch::default();
-        for item in &output.items {
+        for item in items {
             use std::collections::btree_map::Entry;
             let topic = match topics.entry(&item.topic_id) {
-                Entry::Vacant(e) => e.insert(self.metadata(&item.topic_id)?),
+                Entry::Vacant(e) => {
+                    let metadata = storage::metadata(&self.root, &item.topic_id)?;
+                    let topic = match metadata {
+                        Some(topic) => topic,
+                        None if plugin_id == "granola" && item.topic_id == "calls" => {
+                            ensure!(
+                                !self.topic_dir("calls")?.try_exists()?,
+                                "existing calls directory has no metadata"
+                            );
+                            empty_topic("calls", "Главное", "Созвоны (Granola)", "mic", false)
+                        }
+                        None => anyhow::bail!("unknown topic: {}", item.topic_id),
+                    };
+                    e.insert(topic)
+                }
                 Entry::Occupied(e) => e.into_mut(),
             };
             append_note(
@@ -331,14 +352,14 @@ impl Vault {
             topic.tasks.extend(
                 item.tasks
                     .iter()
-                    .map(|text| new_task(text, &item.source_label)),
+                    .map(|text| new_task(text, task_source.unwrap_or(&item.source_label))),
             );
         }
         for topic in topics.values() {
             batch.topic(topic)?;
         }
         batch.apply(&self.root)?;
-        Ok(output.items.len())
+        Ok(items.len())
     }
 
     fn read_settings(&self) -> Result<VaultSettings> {
@@ -356,6 +377,23 @@ impl Vault {
         let mut batch = Batch::default();
         batch.settings(settings)?;
         batch.apply(&self.root)
+    }
+}
+
+fn empty_topic(id: &str, group: &str, title: &str, icon: &str, private_by_default: bool) -> Topic {
+    Topic {
+        id: id.into(),
+        title: title.into(),
+        group: group.into(),
+        subtitle: String::new(),
+        icon: icon.into(),
+        icon_bg: "#453425".into(),
+        updated_at: Utc::now().to_rfc3339(),
+        unread: 0,
+        summary: String::new(),
+        private_by_default,
+        tasks: Vec::new(),
+        notes: Vec::new(),
     }
 }
 

@@ -8,7 +8,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { backend } from "../lib/backend";
-import { starterTopicIds, type Note, type Topic } from "../lib/model";
+import { reservedTopicIds, type Note, type Topic } from "../lib/model";
 import { Modal, TopicIcon, when } from "./shared";
 
 export type Act = (job: () => Promise<unknown>) => Promise<boolean>;
@@ -150,7 +150,7 @@ export function TopicView({
           <small>{topic.group}</small>
           <h1>{topic.title}</h1>
         </div>
-        {!starterTopicIds.includes(topic.id) && (
+        {!reservedTopicIds.includes(topic.id) && (
           <DeleteButton
             label={"тему «" + topic.title + "»"}
             busy={busy}

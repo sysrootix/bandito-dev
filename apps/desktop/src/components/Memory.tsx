@@ -4,6 +4,8 @@ import {
   ArrowUpRight,
   CheckCheck,
   ChevronDown,
+  Compass,
+  Workflow,
   CornerDownLeft,
   FileText,
   History,
@@ -135,6 +137,8 @@ export function Memory({
   reload,
   report,
   showSearch,
+  showGuide,
+  showConnections,
   clearSamples,
   vaultBusy,
 }: {
@@ -144,6 +148,8 @@ export function Memory({
   reload: () => Promise<void>;
   report: (message: string) => void;
   showSearch: () => void;
+  showGuide: () => void;
+  showConnections: () => void;
   clearSamples: () => Promise<boolean>;
   vaultBusy: boolean;
 }) {
@@ -294,85 +300,118 @@ export function Memory({
                   </p>
                 </div>
               </div>
-              <div className="starters">
-                <button
-                  onClick={() => {
-                    setMode("ask");
-                    setAttachment(null);
-                    setDraft(taskPrompt);
-                    input.current?.focus();
-                  }}
+              {!recent.length ? (
+                <section
+                  className="first-memory"
+                  aria-labelledby="first-memory-title"
                 >
-                  <ListChecks />
-                  <span>Мои задачи</span>
-                  <ArrowUpRight />
-                </button>
-                <button
-                  onClick={() => {
-                    setMode("ask");
-                    setAttachment(null);
-                    setDraft(recentPrompt);
-                    input.current?.focus();
-                  }}
-                >
-                  <History />
-                  <span>Что нового?</span>
-                  <ArrowUpRight />
-                </button>
-                <button
-                  onClick={() => {
-                    setMode("save");
-                    input.current?.focus();
-                  }}
-                >
-                  <SquarePen />
-                  <span>Записать мысль</span>
-                  <ArrowUpRight />
-                </button>
-              </div>
-              <section className="recent">
-                <div className="section-line">
-                  <h2>Недавние записи</h2>
-                  {topics.some((topic) =>
-                    topic.notes.some((note) => note.source === "Пример"),
-                  ) && (
+                  <h2 id="first-memory-title">С чего хотите начать?</h2>
+                  <div className="first-actions">
                     <button
-                      className="pill clear-samples"
-                      disabled={vaultBusy || busy}
-                      onClick={async () => {
-                        if (await clearSamples()) report("Примеры очищены");
+                      onClick={() => {
+                        setMode("save");
+                        setTarget("today");
+                        input.current?.focus();
                       }}
                     >
-                      <Eraser size={12} /> Очистить примеры
+                      <SquarePen />
+                      <span>Написать первую мысль</span>
+                      <ArrowUpRight />
                     </button>
-                  )}
-                  <button className="subtle" onClick={showSearch}>
-                    Все записи <ArrowUpRight size={13} />
-                  </button>
-                </div>
-                {recent.map(({ topic, note }: { topic: Topic; note: Note }) => (
-                  <button
-                    className="recent-row"
-                    key={topic.id + note.id}
-                    onClick={() => open(topic.id, note.id)}
-                  >
-                    <TopicIcon topic={topic} />
-                    <span className="row-copy">
-                      <strong>{note.title}</strong>
-                      <small>
-                        {topic.title}
-                        <b>·</b>
-                        {note.source}
-                      </small>
-                    </span>
-                    <time>{when(note.updated_at)}</time>
-                    <ArrowUpRight size={14} />
-                  </button>
-                ))}
-                {!recent.length && (
-                  <p className="muted">Здесь появятся ваши последние записи.</p>
-                )}
-              </section>
+                    <button onClick={showConnections}>
+                      <Workflow />
+                      <span>Подключить нейросети и Granola</span>
+                      <ArrowUpRight />
+                    </button>
+                    <button onClick={showGuide}>
+                      <Compass />
+                      <span>Пройти интерактивный гид</span>
+                      <ArrowUpRight />
+                    </button>
+                  </div>
+                </section>
+              ) : (
+                <>
+                  <div className="starters">
+                    <button
+                      onClick={() => {
+                        setMode("ask");
+                        setAttachment(null);
+                        setDraft(taskPrompt);
+                        input.current?.focus();
+                      }}
+                    >
+                      <ListChecks />
+                      <span>Мои задачи</span>
+                      <ArrowUpRight />
+                    </button>
+                    <button
+                      onClick={() => {
+                        setMode("ask");
+                        setAttachment(null);
+                        setDraft(recentPrompt);
+                        input.current?.focus();
+                      }}
+                    >
+                      <History />
+                      <span>Что нового?</span>
+                      <ArrowUpRight />
+                    </button>
+                    <button
+                      onClick={() => {
+                        setMode("save");
+                        input.current?.focus();
+                      }}
+                    >
+                      <SquarePen />
+                      <span>Записать мысль</span>
+                      <ArrowUpRight />
+                    </button>
+                  </div>
+                  <section className="recent">
+                    <div className="section-line">
+                      <h2>Недавние записи</h2>
+                      {topics.some((topic) =>
+                        topic.notes.some((note) => note.source === "Пример"),
+                      ) && (
+                        <button
+                          className="pill clear-samples"
+                          disabled={vaultBusy || busy}
+                          onClick={async () => {
+                            if (await clearSamples()) report("Примеры очищены");
+                          }}
+                        >
+                          <Eraser size={12} /> Очистить примеры
+                        </button>
+                      )}
+                      <button className="subtle" onClick={showSearch}>
+                        Все записи <ArrowUpRight size={13} />
+                      </button>
+                    </div>
+                    {recent.map(
+                      ({ topic, note }: { topic: Topic; note: Note }) => (
+                        <button
+                          className="recent-row"
+                          key={topic.id + note.id}
+                          onClick={() => open(topic.id, note.id)}
+                        >
+                          <TopicIcon topic={topic} />
+                          <span className="row-copy">
+                            <strong>{note.title}</strong>
+                            <small>
+                              {topic.title}
+                              <b>·</b>
+                              {note.source}
+                            </small>
+                          </span>
+                          <time>{when(note.updated_at)}</time>
+                          <ArrowUpRight size={14} />
+                        </button>
+                      ),
+                    )}
+                  </section>
+                </>
+              )}
             </>
           ) : (
             <div className="thread">
@@ -424,7 +463,7 @@ export function Memory({
         </div>
       </div>
       <div className="composer-wrap">
-        <div className="composer">
+        <div className="composer" data-tour="memory-composer">
           {mode === "save" && (
             <div className="destination">
               <NotebookPen size={14} />
