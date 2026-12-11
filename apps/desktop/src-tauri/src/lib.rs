@@ -3,6 +3,7 @@ mod calendar;
 mod cloud;
 mod discovery;
 mod folder;
+mod harvest;
 mod speech;
 
 use kora_core::model::{
@@ -406,6 +407,9 @@ pub fn run() {
             mark_topic_read,
             search_memory,
             ai::ask_ai_memory,
+            harvest::scan_device_memories,
+            harvest::extract_device_memories,
+            harvest::apply_harvested_memories,
             speech::start_dictation,
             speech::stop_dictation,
             calendar::list_calendar_sources,

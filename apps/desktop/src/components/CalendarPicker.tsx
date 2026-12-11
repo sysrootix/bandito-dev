@@ -326,7 +326,7 @@ export function CalendarPicker({
                     aria-label="Google Календарь на этом Mac"
                   >
                     <div className="cal-mac-heading">
-                      <Apple size={17} aria-hidden="true" />
+                      <BrandIcon id="apple" size={17} />
                       <h4>
                         Ваш Google Календарь уже синхронизирован на этом Mac
                       </h4>

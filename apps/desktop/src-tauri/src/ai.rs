@@ -216,11 +216,24 @@ fn isolate_codex(cmd: &mut Command, isolated_home: &Path) -> std::io::Result<()>
     Ok(())
 }
 
+pub(super) fn harvest_answer(name: &str, prompt: &str) -> Option<String> {
+    let provider = Provider::parse(name);
+    let binary = executable(provider.binary()?)?;
+    cli_answer(
+        provider,
+        &binary,
+        prompt,
+        Duration::from_secs(45),
+        Some("Извлеки карточки памяти из переданной выжимки. Верни только JSON."),
+    )
+}
+
 fn cli_answer(
     provider: Provider,
     binary: &Path,
     prompt: &str,
     timeout: Duration,
+    instructions: Option<&str>,
 ) -> Option<String> {
     let deadline = Instant::now() + timeout;
     let mut builder = tempfile::Builder::new();
@@ -292,14 +305,33 @@ fn cli_answer(
                 "--no-chrome",
                 "--no-session-persistence",
                 "--system-prompt",
-                INSTRUCTIONS,
+                instructions.unwrap_or(INSTRUCTIONS),
             ])
             .stdout(File::create(&output).ok()?);
         }
         _ => return None,
     }
     #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+        if instructions.is_some() {
+            // Most of this allowance is for a client's temporary state database.
+            // Cap runaway output on disk separately from the 64 KiB answer limit.
+            unsafe {
+                cmd.pre_exec(|| {
+                    let limit = libc::rlimit {
+                        rlim_cur: 2 * 1024 * 1024,
+                        rlim_max: 2 * 1024 * 1024,
+                    };
+                    if libc::setrlimit(libc::RLIMIT_FSIZE, &limit) == -1 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
+    }
     let mut child = cmd.spawn().ok()?;
     match child.wait_timeout(deadline.saturating_duration_since(Instant::now())) {
         Ok(Some(status)) if status.success() => {}
@@ -315,19 +347,19 @@ fn cli_answer(
             return None;
         }
     }
+    let file = File::open(output).ok()?;
+    if instructions.is_some() && file.metadata().ok()?.len() > 65536 {
+        return None;
+    }
     let mut answer = String::new();
-    File::open(output)
-        .ok()?
-        .take(65536)
-        .read_to_string(&mut answer)
-        .ok()?;
+    file.take(65536).read_to_string(&mut answer).ok()?;
     let answer = answer.trim();
     (!answer.is_empty() && Instant::now() <= deadline).then(|| answer.to_owned())
 }
 
 fn reply(provider: Provider, context: Context, binary: Option<&Path>) -> AiChatReply {
     if let Some(answer) =
-        binary.and_then(|p| cli_answer(provider, p, &context.prompt, Duration::from_secs(45)))
+        binary.and_then(|p| cli_answer(provider, p, &context.prompt, Duration::from_secs(45), None))
     {
         return AiChatReply {
             answer,
@@ -558,7 +590,8 @@ mod tests {
             Provider::Claude,
             &binary,
             &"x".repeat(256_000),
-            Duration::from_millis(100)
+            Duration::from_millis(100),
+            None
         )
         .is_none());
         assert!(started.elapsed() < Duration::from_secs(1));

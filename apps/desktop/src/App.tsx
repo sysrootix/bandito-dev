@@ -343,9 +343,15 @@ function Workspace({
     <main className={"shell" + (isDesktop ? " native" : "")}>
       {isDesktop && <div className="mac-title" data-tauri-drag-region />}
       <nav aria-label="Разделы" className="rail">
-        <div className="brand-mark" title={APP_NAME}>
+        <button
+          type="button"
+          className="brand-mark"
+          title={APP_NAME + " — на главную"}
+          aria-label={APP_NAME + " — на главную"}
+          onClick={() => go("memory")}
+        >
           <Mark size={31} />
-        </div>
+        </button>
         <div className="rail-links">
           {sections.map((s) => (
             <button
