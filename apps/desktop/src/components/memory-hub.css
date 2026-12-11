@@ -219,7 +219,7 @@
 }
 .mh-panel,
 .mh-reader,
-.mh-catalog-list:not(.as-cards) {
+.mh-catalog-list.as-rows {
   background: var(--hub-panel);
   border: 1px solid var(--hub-border);
   border-radius: 14px;
@@ -516,8 +516,22 @@
 .mh-library {
   margin-top: 11px;
 }
-.mh-catalog-list:not(.as-cards) {
-  padding: 1px 12px;
+.mh-catalog-list.as-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+}
+.mh-catalog-list.as-rows .mh-note-row {
+  flex: none;
+  padding: 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.mh-catalog-list.as-rows .mh-note-row[aria-current="true"] {
+  background: #322c28;
+  border-color: #605044;
 }
 .mh-catalog-list.as-cards {
   display: grid;

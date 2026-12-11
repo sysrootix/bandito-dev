@@ -354,7 +354,7 @@ export function MemoryNotes({
       />
       <div className={"mh-library" + (selected ? " has-reader" : "")}>
         <div
-          className={"mh-catalog-list" + (cards ? " as-cards" : "")}
+          className={"mh-catalog-list " + (cards ? "as-cards" : "as-rows")}
           aria-label="Заметки"
         >
           {visible.slice(0, limit).map((entry) => (
