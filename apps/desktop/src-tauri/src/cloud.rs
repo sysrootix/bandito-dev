@@ -19,6 +19,7 @@ use tauri::State;
 
 const DEFAULT_SERVER: &str = "https://bandito.sysrootix.com";
 pub(super) const CALENDARS: &str = ".bandito/calendars.json";
+pub(super) const GOOGLE_ACCOUNTS: &str = ".bandito/google-accounts.json";
 const SESSION: &str = ".bandito/cloud-session.json";
 const SESSION_ERROR: &str = "Не удалось открыть данные входа в облако.";
 const CONFLICT: &str = "Копии памяти различаются. Изменения на этом устройстве и в облаке сохранены. Проверьте обе копии перед синхронизацией.";
@@ -207,6 +208,7 @@ fn check_git(root: &Path, preparing: bool) -> Result<()> {
         "--",
         SESSION,
         CALENDARS,
+        GOOGLE_ACCOUNTS,
         ".bandito/linked",
         ".bandito/linked-maps",
         ".bandito/linked-repos.json",
@@ -221,6 +223,7 @@ fn check_git(root: &Path, preparing: bool) -> Result<()> {
     for (path, owner) in [
         (SESSION, SESSION),
         (CALENDARS, CALENDARS),
+        (GOOGLE_ACCOUNTS, GOOGLE_ACCOUNTS),
         (".bandito/linked/probe", ".bandito/linked"),
         (".bandito/linked-maps/probe", ".bandito/linked-maps"),
         (".bandito/linked-repos.json", ".bandito/linked-repos.json"),
@@ -255,6 +258,12 @@ async fn access(state: &State<'_, Shared>) -> Result<Access> {
     tauri::async_runtime::spawn_blocking(move || Access::open(root))
         .await
         .map_err(|_| SESSION_ERROR.to_owned())?
+}
+
+pub(super) fn google_session(root: &Path) -> Result<Option<(String, String)>> {
+    Ok(Access::open(root.to_owned())?
+        .load()?
+        .map(|s| (s.server_url, s.token)))
 }
 
 fn device_name() -> String {

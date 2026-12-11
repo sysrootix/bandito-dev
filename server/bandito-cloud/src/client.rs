@@ -97,6 +97,36 @@ impl CloudClient {
         Ok(())
     }
 
+    pub async fn google_config(&self) -> Result<GoogleConfig, Error> {
+        decode(self.request(Method::GET, "oauth/google/config")).await
+    }
+
+    pub async fn google_exchange(
+        &self,
+        session: &str,
+        request: &GoogleExchange,
+    ) -> Result<GoogleAccountTokens, Error> {
+        decode(
+            self.request(Method::POST, "oauth/google/exchange")
+                .bearer_auth(session)
+                .json(request),
+        )
+        .await
+    }
+
+    pub async fn google_refresh(
+        &self,
+        session: &str,
+        request: &GoogleRefresh,
+    ) -> Result<GoogleAccessToken, Error> {
+        decode(
+            self.request(Method::POST, "oauth/google/refresh")
+                .bearer_auth(session)
+                .json(request),
+        )
+        .await
+    }
+
     pub async fn pull(&self, token: &str) -> Result<Snapshot, Error> {
         decode(self.request(Method::GET, "sync/pull").bearer_auth(token)).await
     }

@@ -1,3 +1,4 @@
+import type { GoogleAccount, MailPage, MailThread, OutgoingMail } from "./mail";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -44,6 +45,7 @@ import type {
   HarvestProgress,
   HarvestSourceInfo,
   CalendarEventItem,
+  GoogleCalendar,
   CalendarSource,
   FolderImportResult,
   TreeImportReport,
@@ -81,7 +83,67 @@ async function call<T>(
     : structuredClone(await preview());
 }
 const now = () => new Date().toISOString();
+function desktopGoogle(): never {
+  throw new Error(
+    "Для подключения Google откройте приложение Bandito на компьютере.",
+  );
+}
+let connectingGoogle: Promise<GoogleAccount> | null = null;
+const accountsChanged = () =>
+  window.dispatchEvent(new Event("google-accounts-changed"));
 export const backend = {
+  connectGoogleAccount: () => {
+    connectingGoogle ??= call<GoogleAccount>(
+      "connect_google_account",
+      {},
+      desktopGoogle,
+    )
+      .then((account) => {
+        accountsChanged();
+        return account;
+      })
+      .finally(() => {
+        connectingGoogle = null;
+      });
+    return connectingGoogle;
+  },
+  listGoogleAccounts: () =>
+    call<GoogleAccount[]>("list_google_accounts", {}, () => []),
+  disconnectGoogleAccount: async (accountId: string) => {
+    await call<void>("disconnect_google_account", { accountId }, desktopGoogle);
+    accountsChanged();
+  },
+  listMailAccounts: () =>
+    call<(GoogleAccount & { provider: "gmail" })[]>(
+      "list_mail_accounts",
+      {},
+      () => [],
+    ),
+  listMailMessages: (args: {
+    accountId?: string;
+    query?: string;
+    maxResults: number;
+    pageTokens?: Record<string, string>;
+  }) =>
+    call<MailPage>("list_mail_messages", args, () => ({
+      messages: [],
+      errors: [],
+      nextPageTokens: {},
+    })),
+  getMailMessage: (accountId: string, messageId: string) =>
+    call<MailThread>(
+      "get_mail_message",
+      { accountId, messageId },
+      desktopGoogle,
+    ),
+  sendMailMessage: (args: OutgoingMail) =>
+    call<{ id: string; threadId: string }>(
+      "send_mail_message",
+      { ...args },
+      desktopGoogle,
+    ),
+  markMailRead: (accountId: string, messageId: string) =>
+    call<void>("mark_mail_read", { accountId, messageId }, desktopGoogle),
   scanDeviceMemories: () =>
     call<HarvestSourceInfo[]>(
       "scan_device_memories",
@@ -158,6 +220,17 @@ export const backend = {
   disconnectCalendarSource: (args: { id: string }) =>
     call<CalendarSource[]>("disconnect_calendar_source", args, () =>
       demoDisconnectCalendar(args.id),
+    ),
+  listGoogleCalendars: (accountId: string) =>
+    call<GoogleCalendar[]>("list_google_calendars", { accountId }, () => []),
+  getCalendarAgenda: (args: { startDate: string; endDate: string }) =>
+    call<{ events: CalendarEventItem[]; warnings: string[] }>(
+      "get_calendar_agenda",
+      args,
+      () => ({
+        events: demoCalendarEvents(args),
+        warnings: [],
+      }),
     ),
   getCalendarEvents: (args: { startDate: string; endDate: string }) =>
     call<CalendarEventItem[]>("get_calendar_events", args, () =>

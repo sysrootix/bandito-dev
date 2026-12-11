@@ -43,6 +43,15 @@ function GeminiMark() {
 }
 
 const marks = {
+  gmail: (
+    <g transform="translate(0 3) scale(.0916)">
+      <path fill="#4285f4" d="M18 198h42V96L0 51v129c0 10 8 18 18 18Z" />
+      <path fill="#34a853" d="M202 198h42c10 0 18-8 18-18V51l-60 45Z" />
+      <path fill="#fbbc04" d="M202 18v78l60-45V27c0-22-25-35-43-21Z" />
+      <path fill="#ea4335" d="M60 96V18l71 53 71-53v78l-71 53Z" />
+      <path fill="#c5221f" d="M0 27v24l60 45V18L43 6C25-8 0 5 0 27Z" />
+    </g>
+  ),
   gemini: <GeminiMark />,
   // GitHub's Octicon mark-github (16px path).
   github: (

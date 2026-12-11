@@ -8,6 +8,7 @@ import {
   Compass,
   Layers3,
   Menu,
+  Mail,
   PanelLeft,
   Plus,
   Search as Glass,
@@ -33,6 +34,7 @@ import type {
 import { FolderTree } from "./components/FolderTree";
 import { folderHierarchy } from "./components/folderHierarchy";
 import { CreateTopic } from "./components/CreateTopic";
+import { MailView } from "./components/MailView";
 import { Memory } from "./components/Memory";
 import { CalendarView } from "./components/CalendarView";
 import { CalendarPicker } from "./components/CalendarPicker";
@@ -50,6 +52,7 @@ import { errorMessage, IconButton, Mark } from "./components/shared";
 const sections = [
   { id: "memory", title: "Память", icon: Layers3 },
   { id: "topics", title: "Темы", icon: BookOpen },
+  { id: "mail", title: "Почта", icon: Mail },
   { id: "calendar", title: "Календарь", icon: CalendarDays },
   { id: "links", title: "Связи", icon: Workflow },
   { id: "usage", title: "Использование", icon: BarChart3 },
@@ -589,6 +592,31 @@ function Workspace({
                 focusNote={focusNote}
                 act={act}
                 busy={busy}
+              />
+            )}
+            {view === "mail" && (
+              <MailView
+                save={async (message, body) => {
+                  const target =
+                    topics.find((t) => t.id === "inbox") ??
+                    topics.find((t) => t.id === "today") ??
+                    topics[0];
+                  if (!target)
+                    throw new Error("Создайте тему для сохранения писем.");
+                  await backend.createNote(
+                    target.id,
+                    message.subject || "Письмо без темы",
+                    body,
+                    "Gmail",
+                  );
+                  report("Письмо сохранено в теме «" + target.title + "».");
+                  void reload().catch((e) => report(errorMessage(e)));
+                }}
+                ask={(question) => {
+                  setPrep({ question });
+                  go("memory");
+                }}
+                report={report}
               />
             )}
             {view === "calendar" && (

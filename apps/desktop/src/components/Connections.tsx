@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { BrandIcon, type BrandId } from "./BrandIcons";
 import { backend } from "../lib/backend";
+import type { GoogleAccount } from "../lib/mail";
 import { brainFolders } from "../lib/model";
 import type {
   AiConnection,
@@ -394,11 +395,23 @@ export function Connections({
   const [customPath, setCustomPath] = useState<string | null>(null);
   const [notesGuide, setNotesGuide] = useState(false);
   const [calendars, setCalendars] = useState<number | null>(null);
+  const [googleAccounts, setGoogleAccounts] = useState<GoogleAccount[]>([]);
   const granola = discovery?.apps.find((app) => app.id === "granola");
   const notes = discovery?.apps.find((app) => app.id === "apple-notes");
   const disabled = busy || !!pending;
   useEffect(() => {
     let active = true;
+    const refreshGoogle = () =>
+      backend
+        .listGoogleAccounts()
+        .then((accounts) => {
+          if (active) setGoogleAccounts(accounts);
+        })
+        .catch((e) => {
+          if (active) report(errorMessage(e));
+        });
+    void refreshGoogle();
+    window.addEventListener("google-accounts-changed", refreshGoogle);
     backend
       .listCalendarSources()
       .then((sources) => {
@@ -410,8 +423,9 @@ export function Connections({
       });
     return () => {
       active = false;
+      window.removeEventListener("google-accounts-changed", refreshGoogle);
     };
-  }, [calendarRevision]);
+  }, [calendarRevision, report]);
 
   const run: Run = async (id, work) => {
     if (busy || locked.current) return;
@@ -534,6 +548,44 @@ export function Connections({
           <h2 id="links-sources">Источники и приложения</h2>
         </div>
         <div className="links-grid">
+          <SourceCard
+            brand="gmail"
+            title="Почта (Gmail)"
+            description="Входящие из ваших ящиков и ответы с нужного адреса."
+          >
+            {googleAccounts.map((a) => (
+              <div key={a.id} className="gmail-linked">
+                <span className="mail-account">
+                  <i style={{ backgroundColor: a.color }} />
+                  {a.email}
+                </span>
+                <button
+                  className="links-inline"
+                  disabled={disabled}
+                  aria-label={"Отключить Google " + a.email}
+                  onClick={() =>
+                    run("gmail", async () => {
+                      await backend.disconnectGoogleAccount(a.id);
+                      report("Аккаунт отключён от почты и календаря.");
+                    })
+                  }
+                >
+                  Отключить
+                </button>
+              </div>
+            ))}
+            <button
+              className="mail-primary"
+              disabled={disabled}
+              onClick={() =>
+                run("gmail", async () => {
+                  await backend.connectGoogleAccount();
+                })
+              }
+            >
+              {pending === "gmail" ? "Подключаем…" : "Подключить Gmail"}
+            </button>
+          </SourceCard>
           <article className="links-card github-card" data-brand="github">
             <div className="github-card-heading">
               <Glyph id="github" />
@@ -681,7 +733,9 @@ export function Connections({
               disabled={disabled}
             >
               <SlidersHorizontal size={14} />
-              {calendars === 0 ? "Подключить календарь" : "Настроить календари"}
+              {calendars === 0 && !googleAccounts.length
+                ? "Подключить календарь"
+                : "Настроить календари"}
             </button>
           </SourceCard>
           <SourceCard

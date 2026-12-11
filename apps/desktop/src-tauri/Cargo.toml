@@ -24,8 +24,15 @@ bandito-discover = { path = "../../../crates/bandito-discover" }
 bandito-cloud = { path = "../../../server/bandito-cloud", default-features = false, features = ["client"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 chrono-tz = "0.10"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json"] }
 tempfile = "3"
+base64 = "0.22"
+rand = "0.8"
+futures-util = "0.3"
+mailparse = "0.16"
+dom_query = "0.30"
+encoding_rs = "0.8"
+tokio = { version = "1", features = ["net", "time", "io-util"] }
 sha2 = "0.10"
 which = "8"
 wait-timeout = "0.2"
