@@ -676,6 +676,12 @@ function eventsFor(source: CalendarSource): CalendarEventItem[] {
     ...event,
     id: source.id + "-" + i,
     calendarName: source.name,
+    provider:
+      source.kind === "apple"
+        ? "apple"
+        : source.kind === "google_ics"
+          ? "google"
+          : "ical",
     date: relativeDate(offset),
     allDay: !event.startTime,
   }));
@@ -713,6 +719,7 @@ export function demoCalendarEvents({
   endDate: string;
 }) {
   return demoCalendarSources
+    .filter((source) => source.enabled)
     .flatMap(eventsFor)
     .filter((event) => event.date >= startDate && event.date <= endDate);
 }

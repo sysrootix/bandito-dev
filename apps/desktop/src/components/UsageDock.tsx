@@ -12,7 +12,9 @@ import {
   activeQuotaWindows,
   fetchQuotaDock,
   getQuotaCountdown,
+  hasUsageEstimate,
   listenQuotaDock,
+  usageDollars,
   useUsagePlans,
   usageAgents,
   type AgentUsageSummary,
@@ -20,12 +22,6 @@ import {
 } from "../lib/usageData";
 import "./usage-dock.css";
 
-const money = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  maximumFractionDigits: 2,
-  minimumFractionDigits: 0,
-});
 const percent = (value: number) =>
   Math.round(value).toLocaleString("ru-RU") + " %";
 const clamp = (value: number) => Math.max(0, Math.min(100, value));
@@ -36,14 +32,6 @@ function reading(
   loading: boolean,
   now: number,
 ) {
-  if (!agent || (agent.pending && !agent.quota))
-    return {
-      value: null,
-      tone: "neutral",
-      label: "За 30 дней",
-      detail: loading || agent?.pending ? "Загрузка статистики…" : "Нет данных",
-      reset: "",
-    };
   const [quota, additional] = activeQuotaWindows(agent, now);
   if (quota) {
     const remaining = clamp(quota.remainingPercent);
@@ -56,21 +44,28 @@ function reading(
       additional,
     };
   }
-  if (plan && plan > 0) {
-    const utilization = (100 * agent.costUsd) / plan;
-    return {
-      value: clamp(utilization),
-      tone: agent.id,
-      label: "За 30 дней · по ценам API",
-      detail: `${money.format(agent.costUsd)} / ${money.format(plan)}`,
-      reset: `${percent(utilization)} от цены подписки`,
-    };
-  }
+  let detail = "Нет данных";
+  if ((!agent && loading) || agent?.pending) detail = "Загрузка статистики…";
+  else if (agent && hasUsageEstimate(agent.costUsd)) {
+    const amount = usageDollars(agent.costUsd);
+    if (plan === undefined) detail = `Эквивалент ${amount} по тарифам API`;
+    else if (plan === 0) detail = `Оценка по API · ${amount}`;
+    else {
+      const paybackPercent = (100 * agent.costUsd) / plan;
+      return {
+        value: clamp(paybackPercent),
+        tone: agent.id,
+        label: "Активность за 30 дней",
+        detail: `Эквивалент ${amount} (подписка)`,
+        reset: `${percent(paybackPercent)} от стоимости подписки`,
+      };
+    }
+  } else if (agent?.sessionCount) detail = "Пока нет оценки по API";
   return {
     value: null,
     tone: "neutral",
-    label: "За 30 дней · по ценам API",
-    detail: money.format(agent.costUsd),
+    label: "Активность за 30 дней",
+    detail,
     reset: "",
   };
 }
@@ -250,15 +245,15 @@ export function UsageDock({
                     <strong>{row.name}</strong>
                   </div>
                   <span className="usage-dock-window">{row.label}</span>
-                  <div className="usage-dock-meter" aria-hidden="true">
-                    {row.value !== null && (
+                  {row.value !== null && (
+                    <div className="usage-dock-meter" aria-hidden="true">
                       <i
                         style={
                           { "--fill": clamp(row.value) + "%" } as CSSProperties
                         }
                       />
-                    )}
-                  </div>
+                    </div>
+                  )}
                   <div className="usage-dock-detail">{row.detail}</div>
                   {row.reset && (
                     <div className="usage-dock-reset">{row.reset}</div>

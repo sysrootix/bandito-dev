@@ -12,13 +12,15 @@ import {
   activeQuotaWindows,
   getQuotaCountdown,
   fetchUsageReport,
+  hasUsageEstimate,
   setUsagePlan,
   USAGE_PLAN_OPTIONS,
   usageAgents as agents,
+  usageDollars,
   useUsagePlans,
   type AgentUsageSummary,
-  type UsageAgent,
   type UsageDays,
+  type UsagePlans,
   type UsageReport,
 } from "../lib/usageData";
 import { BrandIcon } from "./BrandIcons";
@@ -81,8 +83,24 @@ function sessionCount(value: number) {
   );
 }
 
-function Plans({ report }: { report: UsageReport | null }) {
-  const plans = useUsagePlans();
+function subscriptionPayback(amount: number | undefined, price: number) {
+  if (!hasUsageEstimate(amount))
+    return "Пока нет оценки для сравнения с подпиской";
+  if (amount < price)
+    return `До окупаемости подписки — ещё ${usageDollars(price - amount)}`;
+  const ratio = Number((amount / price).toFixed(1));
+  return ratio === 1
+    ? "По вашей подписке — уже окупилась"
+    : `По вашей подписке — уже окупилась в ${ratio}×`;
+}
+
+function Plans({
+  report,
+  plans,
+}: {
+  report: UsageReport | null;
+  plans: UsagePlans;
+}) {
   return (
     <details className="usage-plans usage-panel">
       <summary>
@@ -95,9 +113,9 @@ function Plans({ report }: { report: UsageReport | null }) {
       <div className="usage-plan-list">
         {agents.map((a) => {
           const price = plans[a.id];
-          const amount =
-            report?.monthlyAgents.find((item) => item.id === a.id)?.costUsd ??
-            0;
+          const amount = report?.monthlyAgents.find(
+            (item) => item.id === a.id,
+          )?.costUsd;
           return (
             <div className="usage-plan-row" key={a.id} data-agent={a.id}>
               <div className="usage-plan-head">
@@ -125,22 +143,23 @@ function Plans({ report }: { report: UsageReport | null }) {
                 }
               />
               <div className="usage-plan-estimate">
-                <span>По API за 30 дней</span>
-                <strong>{report ? cost(amount) : "—"}</strong>
+                <span>Эквивалент API за 30 дней</span>
+                <strong>
+                  {hasUsageEstimate(amount) ? usageDollars(amount) : "—"}
+                </strong>
                 {report && price !== undefined && price > 0 && (
                   <>
-                    <progress
-                      aria-label={
-                        "Стоимость работы по API относительно цены подписки " +
-                        a.name
-                      }
-                      value={Math.min(amount, price)}
-                      max={price}
-                    />
-                    <small>
-                      {percent((amount / price) * 100)} от цены подписки{" "}
-                      {integer.format(price)} $/мес.
-                    </small>
+                    {hasUsageEstimate(amount) && (
+                      <progress
+                        aria-label={
+                          "Стоимость работы по API относительно цены подписки " +
+                          a.name
+                        }
+                        value={Math.min(amount, price)}
+                        max={price}
+                      />
+                    )}
+                    <small>{subscriptionPayback(amount, price)}</small>
                   </>
                 )}
               </div>
@@ -155,17 +174,38 @@ function Plans({ report }: { report: UsageReport | null }) {
 function UsageHero({
   report,
   metric,
+  days,
+  plans,
 }: {
   report: UsageReport;
   metric: Metric;
+  days: UsageDays;
+  plans: UsagePlans;
 }) {
+  const rows = report.agents.map((row) => {
+    const known = agents.find((a) => a.id === row.id);
+    const price = known && plans[known.id];
+    const monthlyCost = report.monthlyAgents.find(
+      (a) => a.id === row.id,
+    )?.costUsd;
+    const payback =
+      price && price > 0 ? subscriptionPayback(monthlyCost, price) : undefined;
+    const month =
+      days === 30 || !hasUsageEstimate(monthlyCost)
+        ? "За 30 дней"
+        : `За 30 дней · ${usageDollars(monthlyCost)} по API`;
+    return { ...row, payback, month };
+  });
+  const singlePlan = rows.length === 1 && rows[0].payback ? rows[0] : undefined;
+  const hasEstimate = hasUsageEstimate(report.totalCostUsd);
   return (
     <div className="usage-hero">
       <div className="usage-hero-total">
         <span className="usage-caption">
-          {sessionCount(report.sessionCount)} ·{" "}
           {metric === "cost"
-            ? "Оценка по API · USD"
+            ? singlePlan
+              ? "Окупаемость подписки · эквивалент API"
+              : "Эквивалент API"
             : "Токены без чтения из кэша"}
         </span>
         <strong
@@ -176,16 +216,37 @@ function UsageHero({
           }
         >
           {metric === "cost"
-            ? cost(report.totalCostUsd)
+            ? hasEstimate
+              ? usageDollars(report.totalCostUsd)
+              : "—"
             : tokens(report.tokensNoCacheRead)}
+          {metric === "cost" && (
+            <small>
+              {hasEstimate ? " по тарифам API" : " Пока нет оценки по API"}
+            </small>
+          )}
         </strong>
+        {metric === "cost" && singlePlan && (
+          <div className="usage-payback">
+            <small>{singlePlan.month}</small>
+            {singlePlan.payback}
+          </div>
+        )}
         <span className="usage-cache">
           <i />
-          {percent(report.cacheHitRate)} попаданий в кэш
+          {sessionCount(report.sessionCount)} · {percent(report.cacheHitRate)}{" "}
+          попаданий в кэш
         </span>
       </div>
       <div className="usage-agent-breakdown">
-        {report.agents.map((a) => (
+        {metric === "cost" &&
+          !singlePlan &&
+          rows.some((row) => row.payback) && (
+            <div className="usage-caption">
+              Окупаемость подписки · эквивалент API
+            </div>
+          )}
+        {rows.map((a) => (
           <div key={a.id} className="usage-agent-line" data-agent={a.id}>
             <span className="usage-emblem">
               <BrandIcon id={a.brand} size={19} />
@@ -196,8 +257,16 @@ function UsageHero({
                 {a.name}
               </b>
               <small>{tokens(a.tokensNoCacheRead)} токенов</small>
+              {metric === "cost" && !singlePlan && a.payback && (
+                <div className="usage-payback">
+                  <small>{a.month}</small>
+                  {a.payback}
+                </div>
+              )}
             </div>
-            <strong>{cost(a.costUsd)}</strong>
+            <strong>
+              {hasUsageEstimate(a.costUsd) ? usageDollars(a.costUsd) : "—"}
+            </strong>
           </div>
         ))}
       </div>
@@ -267,7 +336,9 @@ function Chart({
   return (
     <section className="usage-section usage-chart-card">
       <div className="usage-section-head">
-        <h2>{metric === "cost" ? "Стоимость по дням" : "Токены по дням"}</h2>
+        <h2>
+          {metric === "cost" ? "Эквивалент API по дням" : "Токены по дням"}
+        </h2>
         <div className="usage-legend">
           {rows.map((a) => (
             <span data-agent={a.id} key={a.id}>
@@ -282,7 +353,7 @@ function Chart({
           viewBox={`0 0 ${width} ${height}`}
           aria-label={
             metric === "cost"
-              ? "Стоимость по дням, доллары США"
+              ? "Эквивалент API по дням, доллары США"
               : "Токены по дням"
           }
           role="img"
@@ -397,8 +468,11 @@ function Chart({
           >
             <b>{date.format(dayDate(selected.date))}</b>
             <span>
-              {cost(selected.costUsd)} · {integer.format(selected.tokens)}{" "}
-              токенов
+              {selected.tokens > 0 && !hasUsageEstimate(selected.costUsd)
+                ? "Пока нет оценки по API"
+                : cost(selected.costUsd)}
+              {" · "}
+              {integer.format(selected.tokens)} токенов
             </span>
           </div>
         )}
@@ -485,7 +559,7 @@ function Breakdown({ report }: { report: UsageReport }) {
           <thead>
             <tr>
               <th scope="col">Название</th>
-              <th scope="col">Стоимость</th>
+              <th scope="col">По тарифам API</th>
               <th scope="col">Доля, %</th>
               <th scope="col">Токены</th>
               <th scope="col">Доля попаданий в кэш</th>
@@ -504,7 +578,12 @@ function Breakdown({ report }: { report: UsageReport }) {
                     {row.label}
                   </span>
                 </th>
-                <td>{cost(row.costUsd)}</td>
+                <td>
+                  {hasUsageEstimate(row.costUsd) ||
+                  (group === "day" && !row.tokensNoCacheRead)
+                    ? cost(row.costUsd)
+                    : "—"}
+                </td>
                 <td>{percent(row.sharePercent)}</td>
                 <td title={integer.format(row.tokensNoCacheRead)}>
                   {tokens(row.tokensNoCacheRead)}
@@ -540,9 +619,9 @@ function About({ report }: { report: UsageReport }) {
           <ChevronDown size={13} />
         </summary>
         <p>
-          Оценка рассчитана на этом Mac по локальным журналам Codex, Claude и Gemini.
-          Она показывает, сколько стоила бы та же работа по обычным тарифам API.
-          При подписке вы платите цену своего плана.
+          Оценка рассчитана на этом Mac по локальным журналам Codex, Claude и
+          Gemini. Она показывает, сколько стоила бы та же работа по обычным
+          тарифам API. При подписке вы платите цену своего плана.
         </p>
         <p>
           Для Claude запись кэша на 5 минут стоит 1,25 цены входных токенов, на
@@ -605,6 +684,7 @@ export function UsageView({
   onQuotaSnapshot?: (snapshot: AgentUsageSummary[]) => void;
 } = {}) {
   const [agent, setAgent] = useState(initialAgent);
+  const plans = useUsagePlans();
   useEffect(() => setAgent(initialAgent), [initialAgent]);
   const availableAgents = [
     ...agents,
@@ -679,7 +759,7 @@ export function UsageView({
               aria-pressed={metric === "cost"}
               onClick={() => setMetric("cost")}
             >
-              Стоимость
+              Эквивалент API
             </button>
             <button
               type="button"
@@ -730,7 +810,7 @@ export function UsageView({
           ))}
         </section>
       )}
-      <Plans report={report} />
+      <Plans report={report} plans={plans} />
       {failure && (
         <div className="usage-message" role="alert">
           <b>{failure}</b>
@@ -750,7 +830,12 @@ export function UsageView({
           report.assistantMessages ? (
             <>
               <div className="usage-overview usage-panel">
-                <UsageHero report={report} metric={metric} />
+                <UsageHero
+                  report={report}
+                  metric={metric}
+                  days={days}
+                  plans={plans}
+                />
                 <Chart
                   key={key}
                   daily={report.daily}

@@ -11,16 +11,8 @@
 .protection-page .account-card {
   position: relative;
   isolation: isolate;
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-  grid-template-areas:
-    "heading heading"
-    "person devices"
-    "status devices"
-    "actions actions";
-  column-gap: 24px;
   overflow: hidden;
-  margin-top: 19px;
+  margin-top: 0;
   border-color: #4a3d34;
   background:
     radial-gradient(ellipse at 75% -42%, #934d2366, transparent 64%),
@@ -37,7 +29,6 @@
 }
 
 .account-heading,
-.account-person,
 .protection-actions,
 .protection-section-title,
 .host-choice,
@@ -57,39 +48,6 @@
   font-size: 13px;
   font-weight: 550;
   letter-spacing: 0;
-}
-
-.account-person {
-  grid-area: person;
-  gap: 13px;
-  margin-top: 21px;
-  overflow-wrap: anywhere;
-}
-
-.protection-avatar {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 50px;
-  height: 50px;
-  border: 1px solid #896749;
-  border-radius: 17px;
-  box-shadow: inset 0 1px 0 #f2b88429;
-  background: linear-gradient(155deg, #614734, #44352d);
-  color: #ffdab1;
-  font-size: 23px;
-  font-weight: 550;
-}
-
-.account-person .row-copy strong {
-  font-size: clamp(18px, 3.1cqi, 24px);
-  line-height: 1.2;
-  letter-spacing: -0.035em;
-}
-
-.account-person .row-copy small {
-  color: #b9b2ad;
-  font-size: 12px;
 }
 
 .protection-sync {
@@ -183,19 +141,6 @@
 .protection-actions .primary {
   min-height: 38px;
 }
-.protection-logout {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 5px;
-  border-radius: 7px;
-  color: #c0b9b3;
-  font-size: 12px;
-}
-.protection-logout:hover {
-  color: var(--text);
-}
-
 .protection-page .protection-private,
 .protection-page .protection-advanced,
 .protection-page .protection-restore {
@@ -458,13 +403,6 @@
 }
 
 @container (max-width: 550px) {
-  .protection-page .account-card {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "heading" "person" "status" "devices" "actions";
-  }
-  .account-person {
-    margin-top: 15px;
-  }
   .protection-device-group {
     padding: 0;
     border: 0;
@@ -502,9 +440,6 @@
     justify-content: center;
   }
   .protection-refresh span {
-    display: none;
-  }
-  .protection-logout svg {
     display: none;
   }
   .protection-actions .primary {

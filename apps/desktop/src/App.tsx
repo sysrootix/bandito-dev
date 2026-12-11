@@ -29,6 +29,7 @@ import { listenForInterfaceSounds, playSound } from "./lib/sound";
 import { AccountButton, AuthScreen } from "./components/AuthScreen";
 import { BrandIcon } from "./components/BrandIcons";
 import { Guide, showWelcome } from "./components/Guide";
+import { brainFolders } from "./lib/model";
 import type {
   ChatProvider,
   MemoryAnswer,
@@ -48,6 +49,7 @@ import {
   navigate,
   sections,
   type Section,
+  type SettingsTab,
   type ConversationRef,
 } from "./lib/navigation";
 import { MailView } from "./components/MailView";
@@ -62,7 +64,8 @@ import { Search } from "./components/Search";
 import { SelectDropdown } from "./components/SelectDropdown";
 import { UsageDock, useDockSnapshot } from "./components/UsageDock";
 import { UsageView } from "./components/UsageView";
-import { SettingsModal } from "./components/SettingsModal";
+import { SettingsView, rememberedSettingsTab } from "./components/SettingsView";
+import { ProfileSettings } from "./components/ProfileSettings";
 import { TopicView } from "./components/TopicView";
 import { errorMessage, IconButton, Mark } from "./components/shared";
 const PasswordsView = lazy(() => import("./components/PasswordsView"));
@@ -164,16 +167,31 @@ function Workspace({
   updateSession: (next: CloudSessionStatus) => void;
   refreshSession: () => Promise<void>;
 }) {
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [lastSettingsTab, setLastSettingsTab] = useState(rememberedSettingsTab);
   const [initialUsageAgent, setInitialUsageAgent] = useState<string>();
   const dock = useDockSnapshot();
   const [createParent, setCreateParent] = useState<string | null>(null);
   const [guide, setGuide] = useState(() => newAccount || showWelcome());
   const [discovery, setDiscovery] = useState<DiscoveryReport | null>(null);
+  const [discoveryFailed, setDiscoveryFailed] = useState(false);
   const [snapshot, setSnapshot] = useState<VaultSnapshot | null>(null),
     [loadError, setLoadError] = useState("");
   const [navigation, dispatch] = useReducer(navigate, initialNavigation);
   const { view, topicId, focusNote, memoryTab } = navigation.current;
+  const settingsTab = navigation.current.settingsTab;
+  useEffect(() => {
+    if (settingsTab) setLastSettingsTab(settingsTab);
+  }, [settingsTab]);
+  const openSettings = useCallback(
+    (tab: SettingsTab = lastSettingsTab) => {
+      dispatch({
+        type: "visit",
+        at: { ...home, view: "settings", settingsTab: tab },
+      });
+      setDrawer(false);
+    },
+    [lastSettingsTab],
+  );
   const lastTopic = useRef("");
   const [newNote, setNewNote] = useState(0);
   const [newConversation, setNewConversation] = useState(0);
@@ -232,7 +250,10 @@ function Workspace({
     if (discoveryGeneration.current === generation) setDiscovery(result);
   }, []);
   useEffect(() => {
-    void refreshDiscovery().catch((e) => report(errorMessage(e)));
+    void refreshDiscovery().catch((e) => {
+      setDiscoveryFailed(true);
+      report(errorMessage(e));
+    });
   }, [refreshDiscovery, report]);
   const reload = useCallback(async () => {
     const revision = ++generation.current;
@@ -384,7 +405,7 @@ function Workspace({
       } else if (matches(",", "Comma")) {
         setSearch(false);
         setDrawer(false);
-        setSettingsOpen(true);
+        openSettings();
       } else if (modal) return;
       else if (matches("[", "BracketLeft")) move(false);
       else if (matches("]", "BracketRight")) move(true);
@@ -395,7 +416,7 @@ function Workspace({
         else setNewConversation((value) => value + 1);
       } else {
         const section =
-          /^[1-7]$/.test(event.key) && sections[Number(event.key) - 1];
+          /^[1-8]$/.test(event.key) && sections[Number(event.key) - 1];
         if (!section) return;
         go(section.id);
       }
@@ -403,7 +424,17 @@ function Workspace({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [guide, search, snapshot, current, view, move, go, toggleSidebar]);
+  }, [
+    guide,
+    search,
+    snapshot,
+    current,
+    view,
+    move,
+    go,
+    openSettings,
+    toggleSidebar,
+  ]);
   const providers = (
     [
       ["codex", "Codex (ChatGPT)", "codex", "chatgpt"],
@@ -490,35 +521,72 @@ function Workspace({
     }
     return backend.askAiMemory({ provider: provider.id, question, topicId });
   }
-  const active = sections.find((s) => s.id === view)!;
+  const title = sections.find((s) => s.id === view)?.title ?? "Настройки";
   useEffect(() => {
-    document.title = active.title + " · " + APP_NAME;
-  }, [active]);
+    document.title = title + " · " + APP_NAME;
+  }, [title]);
   const navigateTour = useCallback(
     (section: "links" | "memory" | "protection", showTopics = false) => {
-      dispatch({ type: "visit", at: { ...home, view: section } });
+      const at =
+        section === "protection"
+          ? {
+              ...home,
+              view: "settings" as const,
+              settingsTab: "storage" as const,
+            }
+          : { ...home, view: section };
+      dispatch({ type: "visit", at });
       if (showTopics && !narrow) setSidebarCollapsed(false);
       setDrawer(showTopics && narrow);
     },
     [narrow],
   );
+  const accountLock = useRef(false);
+  const [accountBusy, setAccountBusy] = useState(false);
+  async function changeAccount(work: () => Promise<void>) {
+    if (accountLock.current)
+      throw new Error("Дождитесь завершения операции с аккаунтом.");
+    accountLock.current = true;
+    setAccountBusy(true);
+    try {
+      await work();
+    } finally {
+      accountLock.current = false;
+      setAccountBusy(false);
+    }
+  }
   function saveAvatar(dataUrl: string | null) {
     return act(async () => {
       const { settings } = await backend.snapshot();
       await backend.saveSettings({ ...settings, avatar_data_url: dataUrl });
     });
   }
-  async function syncAvatar() {
-    if (!navigator.onLine) return;
-    await backend.cloudSyncNow();
-    await Promise.all([refreshSession(), reload()]);
+  async function syncAccount(notify = false) {
+    try {
+      const result = await backend.cloudSyncNow();
+      await reload();
+      if (notify) {
+        const label = isDesktop
+          ? "Память синхронизирована"
+          : "Демо-копия обновлена в этом окне";
+        report(`${label}. Версия ${result.version}.`);
+      }
+    } finally {
+      await refreshSession();
+    }
   }
-  function openAccount() {
-    go("protection");
-    requestAnimationFrame(() =>
-      document.getElementById("cloud-account")?.focus(),
-    );
-  }
+  const vaultLoading = (
+    <div className="page">
+      <h2>{loadError || "Открываем память…"}</h2>
+      {loadError && (
+        <button
+          onClick={() => reload().catch((e) => setLoadError(errorMessage(e)))}
+        >
+          Повторить
+        </button>
+      )}
+    </div>
+  );
   return (
     <main
       className={
@@ -571,11 +639,11 @@ function Workspace({
           </button>
           <button
             type="button"
-            className="rail-link"
+            className={"rail-link" + (view === "settings" ? " selected" : "")}
+            aria-current={view === "settings" ? "page" : undefined}
             aria-label="Настройки"
             data-tooltip="Настройки"
-            aria-haspopup="dialog"
-            onClick={() => setSettingsOpen(true)}
+            onClick={() => openSettings()}
           >
             <Settings size={20} strokeWidth={1.65} />
           </button>
@@ -648,10 +716,7 @@ function Workspace({
         <AccountButton
           session={session}
           avatarUrl={snapshot?.settings.avatar_data_url ?? null}
-          onAvatarChange={saveAvatar}
-          cloudSync={syncAvatar}
-          openProtection={openAccount}
-          logout={async () => updateSession(await backend.cloudLogout())}
+          onOpen={() => openSettings("profile")}
         />
       </aside>
       <div className="workspace">
@@ -696,7 +761,7 @@ function Workspace({
               Пространство
             </button>
             <span className="slash">/</span>
-            <strong>{active.title}</strong>
+            <strong>{title}</strong>
           </div>
           {view === "memory" && (
             <SelectDropdown
@@ -722,24 +787,71 @@ function Workspace({
           />
         )}
         {view === "passwords" && (
-          <Suspense fallback={<div className="page" role="status">Открываем пароли…</div>}>
-            <PasswordsView covered={settingsOpen || search || guide} />
+          <Suspense
+            fallback={
+              <div className="page" role="status">
+                Открываем пароли…
+              </div>
+            }
+          >
+            <PasswordsView covered={search || guide} />
           </Suspense>
         )}
-        {!snapshot && view !== "usage" && view !== "passwords" && (
-          <div className="page">
-            <h2>{loadError || "Открываем память…"}</h2>
-            {loadError && (
-              <button
-                onClick={() =>
-                  reload().catch((e) => setLoadError(errorMessage(e)))
-                }
-              >
-                Повторить
-              </button>
-            )}
-          </div>
+        {view === "settings" && (
+          <SettingsView
+            tab={settingsTab ?? "appearance"}
+            openTab={openSettings}
+            collapsed={sidebarCollapsed}
+            setCollapsed={setSidebarCollapsed}
+            assistants={providers}
+            activeAssistant={provider.name}
+            openLinks={() => go("links")}
+            discoveryStatus={
+              discovery ? "ready" : discoveryFailed ? "error" : "loading"
+            }
+            profile={
+              <ProfileSettings
+                session={session}
+                avatarUrl={snapshot?.settings.avatar_data_url}
+                onAvatarChange={saveAvatar}
+                busy={accountBusy}
+                changeAccount={changeAccount}
+                cloudSync={syncAccount}
+                logout={async () => updateSession(await backend.cloudLogout())}
+              />
+            }
+            storage={
+              snapshot ? (
+                <Protection
+                  account={{
+                    session,
+                    busy: accountBusy,
+                    sync: () => changeAccount(() => syncAccount(true)),
+                  }}
+                  refreshDiscovery={refreshDiscovery}
+                  discovery={discovery}
+                  reload={reload}
+                  settings={snapshot.settings}
+                  save={save}
+                  busy={busy}
+                  report={report}
+                  vaultPath={snapshot.vault_path}
+                  brainReady={brainFolders.every(([id]) =>
+                    snapshot.topics.some((topic) => topic.id === id),
+                  )}
+                  applyBrain={() => act(backend.applyBrainStructure)}
+                />
+              ) : (
+                vaultLoading
+              )
+            }
+          />
         )}
+        {!snapshot &&
+          view !== "usage" &&
+          view !== "passwords" &&
+          view !== "settings" &&
+          vaultLoading}
         {snapshot && (
           <>
             <div className="memory-slot" hidden={view !== "memory"}>
@@ -849,40 +961,9 @@ function Workspace({
                 busy={busy}
               />
             )}
-            {view === "protection" && (
-              <Protection
-                account={{
-                  session,
-                  updateSession,
-                  refreshSession,
-                }}
-                refreshDiscovery={refreshDiscovery}
-                discovery={discovery}
-                reload={reload}
-                settings={snapshot.settings}
-                save={save}
-                busy={busy}
-                report={report}
-              />
-            )}
           </>
         )}
       </div>
-      {settingsOpen && (
-        <SettingsModal
-          session={session}
-          snapshot={snapshot}
-          busy={busy}
-          close={() => setSettingsOpen(false)}
-          saveAvatar={saveAvatar}
-          syncAvatar={syncAvatar}
-          applyBrain={() => act(backend.applyBrainStructure)}
-          openProtection={() => {
-            setSettingsOpen(false);
-            go("protection");
-          }}
-        />
-      )}
       {githubModal && (
         <GitHubRepoModal
           github={discovery?.github ?? null}

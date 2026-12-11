@@ -190,7 +190,8 @@ static NSDate *nextDay(NSCalendar *calendar, NSDate *day) {
 }
 
 static void appendEvent(NSMutableArray *rows, EKEvent *event, NSDate *from, NSDate *until,
-                        NSCalendar *calendar, NSDateFormatter *days, NSDateFormatter *times) {
+                        NSCalendar *calendar, NSDateFormatter *days, NSDateFormatter *times,
+                        NSISO8601DateFormatter *instants) {
     NSDate *start = event.startDate;
     NSDate *end = event.endDate;
     if (!start || !end || [end compare:start] == NSOrderedAscending || [start compare:until] != NSOrderedAscending) return;
@@ -206,12 +207,17 @@ static void appendEvent(NSMutableArray *rows, EKEvent *event, NSDate *from, NSDa
         @"startTime": event.allDay ? @"" : [times stringFromDate:start],
         @"endTime": event.allDay ? @"" : [times stringFromDate:end],
         @"calendarName": event.calendar.title ?: @"",
+        @"provider": @"apple",
         @"calendarColor": calendarColor(event.calendar) ?: NSNull.null,
         @"sourceTitle": event.calendar.source.title ?: @"",
         @"location": event.location.length ? event.location : NSNull.null,
         @"notes": event.notes.length ? event.notes : NSNull.null,
         @"allDay": @(event.allDay)
     } mutableCopy];
+    if (!event.allDay) {
+        row[@"startAt"] = [instants stringFromDate:start];
+        row[@"endAt"] = [instants stringFromDate:end];
+    }
     NSDate *day = [calendar startOfDayForDate:start];
     if (event.allDay) day = [day laterDate:from];
     do {
@@ -243,6 +249,7 @@ char *bandito_ek_fetch_events(const char *start_iso, const char *end_iso, char *
                 [store refreshSourcesIfNecessary];
                 NSMutableArray *rows = [NSMutableArray array];
                 NSDateFormatter *times = formatter(calendar, @"HH:mm");
+                NSISO8601DateFormatter *instants = [NSISO8601DateFormatter new];
                 // EventKit truncates a single predicate to four years.
                 for (NSDate *from = start; [from compare:until] == NSOrderedAscending;) {
                     NSDate *year = [calendar dateByAddingUnit:NSCalendarUnitYear value:1 toDate:from options:0];
@@ -251,7 +258,7 @@ char *bandito_ek_fetch_events(const char *start_iso, const char *end_iso, char *
                     for (EKEvent *event in [store eventsMatchingPredicate:query]) {
                         // Long timed events may also be returned by the previous predicate.
                         if (from != start && !event.allDay && [event.startDate compare:from] == NSOrderedAscending) continue;
-                        appendEvent(rows, event, from, through, calendar, days, times);
+                        appendEvent(rows, event, from, through, calendar, days, times, instants);
                     }
                     from = through;
                 }

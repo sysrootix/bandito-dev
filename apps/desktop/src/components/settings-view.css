@@ -1,0 +1,236 @@
+.settings-view {
+  container-type: inline-size;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: clamp(18px, 3vw, 40px) clamp(14px, 3vw, 42px) 0;
+}
+.settings-view h1 {
+  margin: 0 0 24px;
+  font-size: clamp(25px, 3vw, 34px);
+  letter-spacing: -0.045em;
+}
+.settings-layout {
+  display: grid;
+  grid-template-columns: 198px minmax(0, 1fr);
+  gap: clamp(22px, 3cqi, 42px);
+  min-height: 0;
+}
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  align-self: start;
+  gap: 3px;
+}
+.settings-nav button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  text-align: left;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.settings-nav button:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+.settings-nav button[aria-current] {
+  background: #302820;
+  color: #ffcea3;
+}
+.settings-panel {
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 4px 36px;
+}
+.settings-panel > h2 {
+  margin: 0 0 17px;
+  font-size: 21px;
+  letter-spacing: -0.035em;
+}
+.settings-card {
+  display: grid;
+  gap: 16px;
+  padding: clamp(16px, 2.5cqi, 25px);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: var(--surface);
+  min-width: 0;
+}
+.settings-card + .settings-card,
+.settings-local {
+  margin-top: 12px;
+}
+.settings-card h3,
+.settings-card legend {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 560;
+}
+.settings-card .profile-sound legend {
+  margin-bottom: 12px;
+}
+.settings-option,
+.settings-model {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.settings-option {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.settings-option strong,
+.settings-model strong {
+  font-size: 13px;
+  font-weight: 550;
+}
+.settings-option small,
+.settings-chat-default p,
+.settings-local code {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.settings-option small {
+  margin-top: 4px;
+}
+.settings-option small svg {
+  vertical-align: text-bottom;
+}
+.settings-option button {
+  flex-shrink: 0;
+}
+.settings-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 24px;
+  margin: 0;
+}
+.settings-shortcuts > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 35px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+.settings-shortcuts dd {
+  margin: 0;
+}
+.settings-shortcuts kbd {
+  display: inline-block;
+  min-width: 32px;
+  padding: 2px 5px;
+  text-align: center;
+  border: 1px solid #ffffff1c;
+  border-radius: 5px;
+  background: #262629;
+  color: var(--text);
+  font-size: 11px;
+}
+.settings-models {
+  gap: 0;
+}
+.settings-model {
+  justify-content: flex-start;
+  padding: 12px 0;
+}
+.settings-model + .settings-model {
+  border-top: 1px solid var(--line);
+}
+.settings-model:first-child {
+  padding-top: 0;
+}
+.settings-model-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--active);
+}
+.settings-model-status {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+.settings-model-status[data-connected="true"],
+.settings-ready {
+  color: var(--green);
+}
+.settings-ready {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+.settings-chat-default {
+  padding-top: 18px;
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.settings-chat-default p {
+  margin: 6px 0 14px;
+}
+.settings-panel .profile-actions {
+  justify-content: flex-start;
+}
+.settings-panel .primary {
+  color: #ffffff;
+}
+@container (max-width: 780px) {
+  .settings-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 17px;
+  }
+  .settings-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .settings-nav button {
+    padding: 7px 10px;
+    border-radius: 99px;
+    background: var(--surface);
+    font-size: 12px;
+  }
+  .settings-view h1 {
+    margin-bottom: 14px;
+  }
+  .settings-panel {
+    padding-inline: 1px;
+  }
+}
+@container (max-width: 530px) {
+  .settings-shortcuts {
+    grid-template-columns: 1fr;
+  }
+  .settings-nav button {
+    gap: 6px;
+  }
+  .settings-view h1 {
+    font-size: 25px;
+  }
+  .settings-model {
+    gap: 8px;
+  }
+  .settings-option {
+    flex-wrap: wrap;
+  }
+}

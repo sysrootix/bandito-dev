@@ -13,6 +13,20 @@ export type UsageAgent = (typeof usageAgents)[number]["id"];
 export type UsageDays = 7 | 30 | null;
 export type UsagePlans = Partial<Record<UsageAgent, number>>;
 
+const dollars = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+});
+
+export function usageDollars(value: number) {
+  return value > 0 && value < 0.005 ? "< $0.01" : dollars.format(value);
+}
+
+export function hasUsageEstimate(value: number | undefined): value is number {
+  // A zero aggregate can also mean the logs contained no priced model usage.
+  return value !== undefined && Number.isFinite(value) && value > 0;
+}
+
 export interface QuotaSnapshot {
   remainingPercent: number;
   usedPercent: number;
