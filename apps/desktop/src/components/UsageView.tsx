@@ -25,6 +25,7 @@ import {
 } from "../lib/usageData";
 import { BrandIcon } from "./BrandIcons";
 import { SelectDropdown } from "./SelectDropdown";
+import { QuotaAuthHint } from "./UsageDock";
 import "./usage.css";
 
 type Metric = "cost" | "tokens";
@@ -735,6 +736,26 @@ export function UsageView({
         },
       ];
     });
+  const missingQuotaCards = agents
+    .filter((a) => !agent || agent === a.id)
+    .flatMap((a) => {
+      const fromDock = dockAgents?.find((item) => item.id === a.id);
+      const fromReport = report?.monthlyAgents.find((item) => item.id === a.id);
+      const hasQuota =
+        activeQuotaWindows(fromDock, now).length > 0 ||
+        activeQuotaWindows(fromReport, now).length > 0;
+      if (hasQuota) return [];
+      if (fromDock?.pending || fromReport?.pending) return [];
+      if (!agent && !fromDock && !fromReport) return [];
+      if (!fromDock && !fromReport && loading) return [];
+      return [
+        {
+          id: a.id,
+          name: fromDock?.name || fromReport?.name || a.name,
+          brand: a.brand,
+        },
+      ];
+    });
   useEffect(() => {
     let current = true;
     setLoading(true);
@@ -867,6 +888,33 @@ export function UsageView({
               </div>
             );
           })}
+        </section>
+      ))}
+      {missingQuotaCards.map((card) => (
+        <section
+          key={card.id}
+          className="usage-quotas usage-quotas-missing usage-panel"
+          data-agent={card.id}
+          aria-label={`Квота ${card.name}`}
+        >
+          <div className="usage-quotas-missing-head">
+            <h2>
+              <BrandIcon id={card.brand} size={18} /> Квота {card.name}
+            </h2>
+            <button
+              type="button"
+              className="usage-quotas-refresh"
+              onClick={() => setRevision((v) => v + 1)}
+              disabled={loading}
+            >
+              <RefreshCw
+                size={13}
+                className={loading ? "ud-spin" : undefined}
+              />
+              Обновить
+            </button>
+          </div>
+          <QuotaAuthHint agentId={card.id} />
         </section>
       ))}
       <Plans report={report} plans={plans} />

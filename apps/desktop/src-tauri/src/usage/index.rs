@@ -391,7 +391,23 @@ impl Service {
         self.dock.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    fn invalidate_live_quotas(&self) {
+        self.live_claude.invalidate();
+        self.live_gemini.invalidate();
+    }
+
     pub(super) fn refresh(
+        &self,
+        app: &tauri::AppHandle,
+        days: Option<u32>,
+        agent: Option<&str>,
+        requested_at: Instant,
+    ) -> Result<UsageReport, String> {
+        self.invalidate_live_quotas();
+        self.refresh_inner(app, days, agent, requested_at)
+    }
+
+    fn refresh_inner(
         &self,
         app: &tauri::AppHandle,
         days: Option<u32>,
@@ -473,7 +489,7 @@ pub(super) fn dock(app: tauri::AppHandle) -> Result<Vec<AgentUsageSummary>, Stri
                     .is_some_and(|t| t.elapsed() < Duration::from_secs(5))
             });
             if !fresh {
-                let _ = svc.refresh(&app, Some(30), None, requested);
+                let _ = svc.refresh_inner(&app, Some(30), None, requested);
             }
             svc.refreshing.store(false, Ordering::Release);
         });

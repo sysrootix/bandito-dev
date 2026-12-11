@@ -43,7 +43,7 @@ impl Credentials {
 struct Cached {
     key: [u8; 32],
     fetched: Instant,
-    quota: Option<QuotaSnapshot>,
+    quota: QuotaSnapshot,
 }
 
 #[derive(Default)]
@@ -52,6 +52,12 @@ pub(super) struct LiveQuota(Mutex<Option<Cached>>);
 impl LiveQuota {
     pub(super) fn get(&self, home: &Path) -> Option<QuotaSnapshot> {
         self.get_with(home, fetch)
+    }
+
+    pub(super) fn invalidate(&self) {
+        if let Ok(mut cache) = self.0.lock() {
+            *cache = None;
+        }
     }
 
     fn get_with(
@@ -67,7 +73,7 @@ impl LiveQuota {
         let key = auth.cache_key();
         if let Some(entry) = cache.as_ref() {
             if entry.key == key && entry.fetched.elapsed() < TTL {
-                return entry.quota.clone();
+                return Some(entry.quota.clone());
             }
         }
 
@@ -76,10 +82,11 @@ impl LiveQuota {
             *cache = None;
             return None;
         }
-        *cache = Some(Cached {
+        // Only cache successful snapshots so retrying after `gemini` login works immediately.
+        *cache = quota.as_ref().map(|snapshot| Cached {
             key,
             fetched: Instant::now(),
-            quota: quota.clone(),
+            quota: snapshot.clone(),
         });
         quota
     }
@@ -299,6 +306,25 @@ mod tests {
             .is_none());
         assert_eq!(calls, 2);
 
+        // Failed/None responses are not cached — next call retries immediately.
+        assert!(cache
+            .get_with(home.path(), |_| {
+                calls += 1;
+                Some(snapshot())
+            })
+            .is_some());
+        assert_eq!(calls, 3);
+
+        // Explicit invalidation clears the cached snapshot immediately.
+        cache.invalidate();
+        assert!(cache
+            .get_with(home.path(), |_| {
+                calls += 1;
+                Some(snapshot())
+            })
+            .is_some());
+        assert_eq!(calls, 4);
+
         // Token rotation invalidates cache.
         fs::write(&path, json!({"access_token": "fixture-b"}).to_string()).unwrap();
         let rotated = cache.get_with(home.path(), |_| {
@@ -306,7 +332,7 @@ mod tests {
             Some(snapshot())
         });
         assert!(rotated.is_some());
-        assert_eq!(calls, 3);
+        assert_eq!(calls, 5);
 
         // Logout clears cache.
         fs::remove_file(&path).unwrap();
