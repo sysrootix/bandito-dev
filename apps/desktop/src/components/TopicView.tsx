@@ -14,7 +14,9 @@ import { backend } from "../lib/backend";
 import { reservedTopicIds, type Note, type Topic } from "../lib/model";
 import type { FolderHierarchy } from "./folderHierarchy";
 import { IconButton, Modal, TopicIcon, when } from "./shared";
-import { MarkdownView, plainSnippet } from "./MarkdownView";
+import { EditableNoteBody } from "./EditableNoteBody";
+import { NoteEditor } from "./NoteEditor";
+import { plainSnippet } from "./MarkdownView";
 import "./task-row.css";
 import "./topic.css";
 
@@ -88,6 +90,7 @@ function NoteReader({
   back: () => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current?.focus();
@@ -134,30 +137,38 @@ function NoteReader({
           <NoteMeta note={note} />
         </header>
         {draft === null ? (
-          <MarkdownView markdown={note.body} />
+          <EditableNoteBody
+            note={note}
+            topicId={topic.id}
+            act={act}
+            busy={busy}
+          />
         ) : (
           <form
             className="topic-note-editor"
             onSubmit={async (e) => {
               e.preventDefault();
+              if (picking || busy) return;
               if (await act(() => backend.updateNote(topic.id, note.id, draft)))
                 setDraft(null);
             }}
           >
-            <textarea
+            <NoteEditor
               autoFocus
-              aria-label="Текст заметки"
+              topicId={topic.id}
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={setDraft}
+              disabled={busy || picking}
+              onPickingChange={setPicking}
             />
             <div className="actions">
-              <button className="primary" disabled={busy}>
+              <button className="primary" disabled={busy || picking}>
                 Сохранить
               </button>
               <button
                 type="button"
                 className="subtle"
-                disabled={busy}
+                disabled={busy || picking}
                 onClick={() => setDraft(null)}
               >
                 Отмена
@@ -175,7 +186,8 @@ export function TopicView({
   hierarchy,
   open,
   focusNote,
-  newRequest = 0,
+  modal,
+  setModal,
   act,
   busy,
 }: {
@@ -183,21 +195,17 @@ export function TopicView({
   hierarchy: FolderHierarchy;
   open: (id: string, noteId?: string) => void;
   focusNote?: string;
-  newRequest?: number;
+  modal: boolean;
+  setModal: (open: boolean) => void;
   act: Act;
   busy: boolean;
 }) {
   const [adding, setAdding] = useState(false);
   const [task, setTask] = useState("");
-  const [modal, setModal] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [title, setTitle] = useState(""),
     [body, setBody] = useState("");
   const titleInput = useRef<HTMLInputElement>(null);
-  const lastNewRequest = useRef(newRequest);
-  useEffect(() => {
-    if (newRequest > lastNewRequest.current) setModal(true);
-    lastNewRequest.current = newRequest;
-  }, [newRequest]);
   const lastFocusedNote = useRef(focusNote);
   useEffect(() => {
     if (!focusNote && lastFocusedNote.current) {
@@ -402,21 +410,19 @@ export function TopicView({
       {modal && (
         <Modal
           title="Новая заметка"
-          close={() => setModal(false)}
+          close={() => {
+            if (!busy && !picking) setModal(false);
+          }}
           initialFocus={titleInput}
         >
           <form
             className="fields"
             onSubmit={async (e) => {
               e.preventDefault();
+              if (picking || busy) return;
               if (
                 await act(() =>
-                  backend.createNote(
-                    topic.id,
-                    title.trim(),
-                    body.trim(),
-                    "Вручную",
-                  ),
+                  backend.createNote(topic.id, title.trim(), body, "Вручную"),
                 )
               ) {
                 setTitle("");
@@ -434,16 +440,16 @@ export function TopicView({
                 onChange={(e) => setTitle(e.target.value)}
               />
             </label>
-            <label>
-              Текст
-              <textarea
-                value={body}
-                onChange={(e) => setBody(e.target.value)}
-              />
-            </label>
+            <NoteEditor
+              topicId={topic.id}
+              value={body}
+              onChange={setBody}
+              disabled={busy || picking}
+              onPickingChange={setPicking}
+            />
             <button
               className="primary"
-              disabled={!title.trim() || !body.trim() || busy}
+              disabled={!title.trim() || !body.trim() || busy || picking}
             >
               Сохранить заметку
             </button>

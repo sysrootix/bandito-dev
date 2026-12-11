@@ -78,7 +78,16 @@
   width: 1em;
   height: 1em;
   margin: 0;
-  accent-color: var(--green);
+  appearance: none;
+  border: 1px solid var(--faint);
+  border-radius: 4px;
+  display: grid;
+  place-content: center;
+  color: #ffffff;
+  background: var(--canvas);
+  transition:
+    background-color 140ms,
+    border-color 140ms;
 }
 .markdown-view hr {
   border: 0;
@@ -203,4 +212,68 @@
 .md-transcript > div {
   padding: 15px;
   border-top: 1px solid var(--line);
+}
+
+.md-task > input:not(:disabled) {
+  cursor: pointer;
+}
+.md-task > input:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.md-task > input:checked::after {
+  content: "";
+  width: 0.46em;
+  height: 0.24em;
+  border: solid #ffffff;
+  border-width: 0 0 2px 2px;
+  transform: translateY(-1px) rotate(-45deg);
+}
+.md-task-text {
+  text-decoration: line-through transparent;
+  transition:
+    text-decoration-color 160ms,
+    color 160ms;
+}
+.md-task.checked > .md-task-text {
+  color: var(--muted);
+  text-decoration-color: currentColor;
+}
+.md-media {
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0.65em 0;
+}
+.md-media :is(img, video) {
+  display: block;
+  max-width: 100%;
+  max-height: 55vh;
+  border-radius: 10px;
+  background: var(--surface);
+}
+.md-file {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 12px;
+}
+.md-file svg {
+  flex: none;
+  color: var(--muted);
+}
+.md-file:hover {
+  background: var(--hover);
+}
+.md-attachment small,
+.md-media small {
+  display: block;
+  color: var(--muted);
 }

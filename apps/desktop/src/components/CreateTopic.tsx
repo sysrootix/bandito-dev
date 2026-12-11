@@ -127,7 +127,12 @@ export function CreateTopic({
             </button>
           ))}
         </fieldset>
-        <div className="private-topic">
+        <div
+          className="private-topic"
+          role="group"
+          aria-label="Приватность темы"
+          aria-describedby="private-topic-help"
+        >
           <LockKeyhole size={15} />{" "}
           {privateParent ? "В приватной папке" : "Приватная тема"}
           <Toggle
@@ -136,6 +141,14 @@ export function CreateTopic({
             checked={privateTopic || privateParent}
             onChange={() => setPrivateTopic(!privateTopic)}
           />
+        </div>
+        <div className="private-topic-help" id="private-topic-help">
+          <strong>Скрыта от нейросетей по умолчанию</strong>
+          <p>
+            Codex, Claude и Gemini не увидят заметки из этой папки, пока вы сами
+            не откроете доступ. Подходит для личного дневника, финансов и
+            чувствительных записей.
+          </p>
         </div>
         <button className="primary" disabled={busy || !title.trim()}>
           Создать тему

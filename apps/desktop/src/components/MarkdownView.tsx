@@ -1,4 +1,11 @@
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  Fragment,
+  useContext,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   Check,
   ChevronRight,
@@ -9,7 +16,79 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { marked, type MarkedToken, type Token, type Tokens } from "marked";
+import { lexNote, type TaskPosition } from "../lib/markdownTasks";
+import { NoteAttachment } from "./NoteAttachment";
 import "./markdown.css";
+
+interface MarkdownProps {
+  markdown: string;
+  topicId?: string;
+  onToggleCheckbox?: (
+    lineIndex: number,
+    nextChecked: boolean,
+    markerColumn: number,
+  ) => void;
+}
+
+const MarkdownContext = createContext<
+  Pick<MarkdownProps, "topicId" | "onToggleCheckbox"> & {
+    positions?: WeakMap<Tokens.ListItem, TaskPosition>;
+  }
+>({});
+
+function AttachmentLink({ token }: { token: Tokens.Image | Tokens.Link }) {
+  const { topicId } = useContext(MarkdownContext);
+  const label = plainText(token.tokens).trim();
+  let filename: string;
+  try {
+    filename = decodeURIComponent(token.href.slice("attachment:".length));
+  } catch {
+    return label;
+  }
+  if (!topicId || !filename || /^[.]|[/:\\\u0000-\u001f]/u.test(filename))
+    return label;
+  return (
+    <NoteAttachment
+      key={topicId + "/" + filename}
+      topicId={topicId}
+      filename={filename}
+      label={label || filename}
+      embed={token.type === "image"}
+    />
+  );
+}
+
+function TaskItem({ item }: { item: Tokens.ListItem }) {
+  const { positions, onToggleCheckbox } = useContext(MarkdownContext);
+  const position = positions?.get(item);
+  return (
+    <li className={"md-task" + (item.checked ? " checked" : "")}>
+      <input
+        type="checkbox"
+        checked={Boolean(item.checked)}
+        aria-label={plainText(item.tokens).trim() || "Пункт задачи"}
+        disabled={!onToggleCheckbox || !position}
+        onChange={(e) => {
+          if (position)
+            onToggleCheckbox?.(
+              position.line,
+              e.target.checked,
+              position.column,
+            );
+        }}
+      />
+      {item.tokens.map((token, i) =>
+        token.type === "list" ? (
+          <Fragment key={i}>{renderToken(token as MarkedToken)}</Fragment>
+        ) : (
+          <div className="md-task-text" key={i}>
+            {renderToken(token as MarkedToken)}
+          </div>
+        ),
+      )}
+    </li>
+  );
+}
 
 const callouts = {
   info: { title: "Информация", Icon: Info },
@@ -167,6 +246,8 @@ function renderToken(token: MarkedToken): ReactNode {
     case "hr":
       return <hr />;
     case "link": {
+      if (token.href.startsWith("attachment:"))
+        return <AttachmentLink token={token} />;
       const href = safeLink(token.href);
       const label = renderTokens(token.tokens);
       return href ? (
@@ -183,6 +264,8 @@ function renderToken(token: MarkedToken): ReactNode {
       );
     }
     case "image":
+      if (token.href.startsWith("attachment:"))
+        return <AttachmentLink token={token} />;
       return plainText(token.tokens);
     case "blockquote":
       return renderQuote(token);
@@ -197,18 +280,10 @@ function renderToken(token: MarkedToken): ReactNode {
       );
     }
     case "list_item":
-      return (
-        <li className={token.task ? "md-task" : undefined}>
-          {token.task && (
-            <input
-              type="checkbox"
-              aria-label={plainText(token.tokens).trim()}
-              checked={Boolean(token.checked)}
-              disabled
-            />
-          )}
-          {renderTokens(token.tokens)}
-        </li>
+      return token.task ? (
+        <TaskItem item={token} />
+      ) : (
+        <li>{renderTokens(token.tokens)}</li>
       );
     case "table":
       return (
@@ -242,8 +317,7 @@ function renderTokens(tokens: Token[]): ReactNode[] {
   ));
 }
 
-function renderDocument(markdown: string) {
-  const tokens = marked.lexer(markdown);
+function renderDocument(tokens: Token[]) {
   const blocks: ReactNode[] = [];
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i] as MarkedToken;
@@ -278,7 +352,23 @@ function renderDocument(markdown: string) {
   return blocks;
 }
 
-export function MarkdownView({ markdown }: { markdown: string }) {
-  const blocks = useMemo(() => renderDocument(markdown), [markdown]);
-  return <div className="markdown-view selectable-text">{blocks}</div>;
+export function MarkdownView({
+  markdown,
+  topicId,
+  onToggleCheckbox,
+}: MarkdownProps) {
+  const document = useMemo(() => {
+    const { tokens, positions } = lexNote(markdown);
+    return {
+      blocks: renderDocument(tokens),
+      positions,
+    };
+  }, [markdown]);
+  return (
+    <MarkdownContext.Provider
+      value={{ topicId, onToggleCheckbox, positions: document.positions }}
+    >
+      <div className="markdown-view selectable-text">{document.blocks}</div>
+    </MarkdownContext.Provider>
+  );
 }

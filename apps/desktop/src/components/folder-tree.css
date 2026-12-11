@@ -144,3 +144,56 @@
   width: 100%;
   margin-top: 4px;
 }
+
+.folder-menu {
+  position: fixed;
+  z-index: 100;
+  width: min(216px, calc(100vw - 8px));
+  max-height: calc(100vh - 8px);
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 8px 26px #0006;
+}
+.folder-menu button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 6px;
+  text-align: left;
+  font-size: 13px;
+}
+.folder-menu button:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.folder-menu .danger {
+  color: #f2a79d;
+}
+.folder-menu hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 4px;
+}
+.folder-menu-question {
+  display: block;
+  padding: 7px 9px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.private-topic-help {
+  margin-top: -6px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.private-topic-help strong {
+  color: var(--text);
+  font-weight: 550;
+}
+.private-topic-help p {
+  margin: 3px 0 0;
+}

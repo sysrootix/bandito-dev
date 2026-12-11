@@ -1,5 +1,6 @@
 mod ai;
 mod apple_notes;
+mod attachments;
 mod calendar;
 mod cloud;
 mod discovery;
@@ -459,6 +460,9 @@ pub fn run() {
             delete_topic,
             clear_sample_data,
             update_note,
+            attachments::pick_and_save_attachment,
+            attachments::read_attachment_preview,
+            attachments::download_attachment,
             add_task,
             toggle_task,
             delete_task,
