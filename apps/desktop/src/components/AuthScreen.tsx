@@ -26,6 +26,7 @@ import { avatarSource } from "../lib/avatar";
 import emblem from "../assets/bandito-avatar.png";
 import { APP_NAME, DEFAULT_CLOUD_SERVER } from "../config/brand";
 import { backend, isDesktop } from "../lib/backend";
+import { formatLocaleTag, getLocale, t, useI18n } from "../lib/i18n";
 import { getSoundPack, playSound, setSoundPack } from "../lib/sound";
 import type { CloudSessionStatus } from "../lib/model";
 import { errorMessage } from "./shared";
@@ -60,11 +61,12 @@ function generatePassword() {
 export function AccountDevices({
   devices,
 }: Pick<CloudSessionStatus, "devices">) {
+  const { t } = useI18n();
   return (
     <div className="protection-device-group">
-      <h3>Устройства аккаунта</h3>
-      {!devices.length && <small>Список устройств пока недоступен.</small>}
-      <ul className="protection-devices" aria-label="Устройства аккаунта">
+      <h3>{t("auth.devicesTitle")}</h3>
+      {!devices.length && <small>{t("auth.devicesEmpty")}</small>}
+      <ul className="protection-devices" aria-label={t("auth.devicesTitle")}>
         {devices.map((device, index) => (
           <li key={device.created_at + device.device_name + index}>
             {/ios|iphone|android/i.test(device.platform) ? (
@@ -72,8 +74,10 @@ export function AccountDevices({
             ) : (
               <Laptop size={14} />
             )}
-            <span>{device.device_name || device.platform || "Устройство"}</span>
-            {device.is_current && <small>текущее</small>}
+            <span>
+              {device.device_name || device.platform || t("auth.deviceFallback")}
+            </span>
+            {device.is_current && <small>{t("auth.deviceCurrent")}</small>}
           </li>
         ))}
       </ul>
@@ -82,19 +86,20 @@ export function AccountDevices({
 }
 
 const soundPacks = [
-  ["soft", "Мягкий"],
-  ["mechanical", "Механика"],
-  ["glass", "Стекло"],
-  ["off", "Выкл"],
+  ["soft", "auth.soundSoft"],
+  ["mechanical", "auth.soundMechanical"],
+  ["glass", "auth.soundGlass"],
+  ["off", "auth.soundOff"],
 ] as const;
 
 export function SoundPackSelector({ label }: { label: string }) {
   const name = useId();
+  const { t } = useI18n();
   return (
     <fieldset className="profile-sound" data-sound-preview>
       <legend>{label}</legend>
       <div className="profile-sound-options">
-        {soundPacks.map(([pack, label]) => (
+        {soundPacks.map(([pack, labelKey]) => (
           <label key={pack}>
             <input
               name={name}
@@ -105,7 +110,7 @@ export function SoundPackSelector({ label }: { label: string }) {
                 playSound();
               }}
             />
-            <span>{label}</span>
+            <span>{t(labelKey)}</span>
           </label>
         ))}
       </div>
@@ -114,10 +119,14 @@ export function SoundPackSelector({ label }: { label: string }) {
 }
 
 export function accountSyncLabel(session: CloudSessionStatus) {
+  const locale = getLocale();
   return session.updated_at && Number.isFinite(Date.parse(session.updated_at))
-    ? "Последняя синхронизация · " +
-        new Date(session.updated_at).toLocaleString("ru")
-    : "Готово к синхронизации";
+    ? t("auth.syncLast", {
+        time: new Date(session.updated_at).toLocaleString(
+          formatLocaleTag(locale),
+        ),
+      })
+    : t("auth.syncReady");
 }
 
 export function AccountButton({
@@ -129,6 +138,7 @@ export function AccountButton({
   avatarUrl?: string | null;
   onOpen: () => void;
 }) {
+  const { t } = useI18n();
   const syncLabel = accountSyncLabel(session);
   const title = session.display_name || session.email || APP_NAME;
   const initial = Array.from(title)[0]?.toLocaleUpperCase();
@@ -142,7 +152,7 @@ export function AccountButton({
   return (
     <button
       className="vault-foot account-foot"
-      aria-label={"Профиль аккаунта · " + title}
+      aria-label={t("auth.accountProfileAria", { title })}
       onClick={onOpen}
     >
       <span className="account-foot-icon" aria-hidden="true">
@@ -150,7 +160,7 @@ export function AccountButton({
       </span>
       <span className="account-foot-copy">
         <strong>{title}</strong>
-        <small>{session.email || "Вход выполнен"}</small>
+        <small>{session.email || t("auth.signedIn")}</small>
       </span>
       <span
         className="account-foot-status"
@@ -338,6 +348,7 @@ export function AuthScreen({
   serverUrl: string;
   onAuthenticated: (session: CloudSessionStatus, registered: boolean) => void;
 }) {
+  const { t } = useI18n();
   const { scene, canvas } = useAuthAtmosphere();
   const tabs = useRef<HTMLDivElement>(null);
   const submitting = useRef(false);
@@ -394,7 +405,7 @@ export function AuthScreen({
       if (request === generation.current) {
         setNotice({
           copied: true,
-          text: "Надёжный пароль создан и скопирован",
+          text: t("auth.passwordGeneratedCopied"),
         });
       }
     } catch {
@@ -403,7 +414,7 @@ export function AuthScreen({
         input.select();
         setNotice({
           copied: false,
-          text: "Пароль создан. Скопируйте его из поля вручную.",
+          text: t("auth.passwordGeneratedManual"),
         });
       }
     }
@@ -422,17 +433,14 @@ export function AuthScreen({
     const email = emailInput.value.trim();
     const password = passwordInput.current!.value;
     if (!emailInput.validity.valid || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
-      return reject("username", "Введите почту в формате name@example.com.");
-    if (!password) return reject("password", "Введите пароль.");
+      return reject("username", t("auth.errorInvalidEmail"));
+    if (!password) return reject("password", t("auth.errorEmptyPassword"));
     if (register && Array.from(password).length < 8)
-      return reject(
-        "password",
-        "Для регистрации нужен пароль из 8 символов или длиннее.",
-      );
+      return reject("password", t("auth.errorShortPassword"));
     if (register && new TextEncoder().encode(password).length > 1024)
-      return reject("password", "Пароль слишком длинный.");
+      return reject("password", t("auth.errorLongPassword"));
     if (register && new TextEncoder().encode(name.trim()).length > 256)
-      return reject("name", "Сократите имя профиля.");
+      return reject("name", t("auth.errorLongName"));
     const address = server.trim() || DEFAULT_CLOUD_SERVER;
     try {
       const url = new URL(address);
@@ -450,10 +458,7 @@ export function AuthScreen({
       )
         throw new Error();
     } catch {
-      return reject(
-        "server",
-        "Укажите HTTPS-адрес сервера. Для локального сервера подойдёт HTTP.",
-      );
+      return reject("server", t("auth.errorInvalidServer"));
     }
     submitting.current = true;
     setPending(true);
@@ -494,54 +499,54 @@ export function AuthScreen({
             <img src={emblem} alt="" />
           </div>
           <div className="auth-showcase-copy">
-            <h2>Одна память на всех ваших устройствах</h2>
+            <h2>{t("auth.showcaseHeadline")}</h2>
             <ul className="auth-capabilities">
               <li>
                 <GitBranch />
-                Локальная память + GitHub
+                {t("auth.showcaseLocalGitHub")}
               </li>
               <li>
                 <Layers3 />
-                Claude · Codex · Gemini
+                {t("auth.showcaseAgents")}
               </li>
               <li>
                 <ShieldCheck />
-                Почта · Календарь · Сейф
+                {t("auth.showcaseApps")}
               </li>
             </ul>
           </div>
-          <p className="auth-devices">MacBook · iPhone · Windows · Cloud</p>
+          <p className="auth-devices">{t("auth.showcaseDevices")}</p>
         </section>
         <div className="auth-side">
           <div className="auth-content">
-            <h1 id={id + "-title"}>Аккаунт {APP_NAME}</h1>
+            <h1 id={id + "-title"}>{t("auth.title", { app: APP_NAME })}</h1>
             <p className="auth-intro">
-              {isDesktop
-                ? "Войдите, чтобы синхронизировать заметки и задачи."
-                : "В браузере аккаунт работает в деморежиме до закрытия страницы."}
+              {isDesktop ? t("auth.introDesktop") : t("auth.introWeb")}
             </p>
             <div
               className={"auth-tabs" + (register ? " register" : "")}
               role="tablist"
-              aria-label="Аккаунт"
+              aria-label={t("auth.tabsLabel")}
               onKeyDown={moveTab}
               ref={tabs}
             >
-              {["Вход", "Регистрация"].map((label, index) => (
-                <button
-                  key={label}
-                  type="button"
-                  role="tab"
-                  id={id + "-tab-" + index}
-                  aria-selected={Number(register) === index}
-                  aria-controls={id + "-panel"}
-                  tabIndex={Number(register) === index ? 0 : -1}
-                  disabled={pending}
-                  onClick={() => selectMode(index === 1)}
-                >
-                  {label}
-                </button>
-              ))}
+              {[t("auth.tabSignIn"), t("auth.tabSignUp")].map(
+                (label, index) => (
+                  <button
+                    key={index}
+                    type="button"
+                    role="tab"
+                    id={id + "-tab-" + index}
+                    aria-selected={Number(register) === index}
+                    aria-controls={id + "-panel"}
+                    tabIndex={Number(register) === index ? 0 : -1}
+                    disabled={pending}
+                    onClick={() => selectMode(index === 1)}
+                  >
+                    {label}
+                  </button>
+                ),
+              )}
             </div>
             <form
               noValidate
@@ -557,7 +562,7 @@ export function AuthScreen({
               aria-labelledby={id + "-tab-" + Number(register)}
             >
               <fieldset disabled={pending} aria-busy={pending}>
-                <label htmlFor={id + "-email"}>Почта</label>
+                <label htmlFor={id + "-email"}>{t("auth.emailLabel")}</label>
                 <input
                   id={id + "-email"}
                   name="username"
@@ -566,11 +571,13 @@ export function AuthScreen({
                   autoCapitalize="none"
                   spellCheck={false}
                   required
-                  placeholder="name@example.com"
+                  placeholder={t("auth.emailPlaceholder")}
                   {...fieldState("username")}
                 />
                 <div className="auth-password-label">
-                  <label htmlFor={id + "-password"}>Пароль</label>
+                  <label htmlFor={id + "-password"}>
+                    {t("auth.passwordLabel")}
+                  </label>
                   {register && (
                     <button
                       className="auth-generate"
@@ -578,7 +585,7 @@ export function AuthScreen({
                       onClick={suggestPassword}
                     >
                       <KeyRound size={14} aria-hidden="true" />
-                      Сгенерировать пароль
+                      {t("auth.passwordGenerate")}
                     </button>
                   )}
                 </div>
@@ -593,7 +600,11 @@ export function AuthScreen({
                     autoComplete={
                       register ? "new-password" : "current-password"
                     }
-                    placeholder={register ? "От 8 символов" : "Введите пароль"}
+                    placeholder={
+                      register
+                        ? t("auth.passwordPlaceholderNew")
+                        : t("auth.passwordPlaceholderCurrent")
+                    }
                     onChange={() => {
                       generation.current++;
                       setNotice(null);
@@ -602,7 +613,11 @@ export function AuthScreen({
                   />
                   <button
                     type="button"
-                    aria-label={visible ? "Скрыть пароль" : "Показать пароль"}
+                    aria-label={
+                      visible
+                        ? t("auth.passwordHide")
+                        : t("auth.passwordShow")
+                    }
                     onClick={() => setVisible(!visible)}
                   >
                     {visible ? <EyeOff size={17} /> : <Eye size={17} />}
@@ -611,14 +626,15 @@ export function AuthScreen({
                 {register && (
                   <div className="auth-name">
                     <label htmlFor={id + "-name"}>
-                      Имя <small>по желанию</small>
+                      {t("auth.nameLabel")}{" "}
+                      <small>{t("auth.nameOptional")}</small>
                     </label>
                     <input
                       id={id + "-name"}
                       name="name"
                       autoComplete="nickname"
                       value={name}
-                      placeholder="Как к вам обращаться"
+                      placeholder={t("auth.namePlaceholder")}
                       onChange={(e) => setName(e.target.value)}
                       {...fieldState("name")}
                     />
@@ -633,11 +649,11 @@ export function AuthScreen({
                   <span>
                     {pending
                       ? register
-                        ? "Создаём аккаунт…"
-                        : "Входим…"
+                        ? t("auth.submitSignUpPending")
+                        : t("auth.submitSignInPending")
                       : register
-                        ? "Создать аккаунт"
-                        : "Войти"}
+                        ? t("auth.submitSignUp")
+                        : t("auth.submitSignIn")}
                   </span>
                   {pending ? (
                     <LoaderCircle className="auth-spinner" size={17} />
@@ -647,10 +663,10 @@ export function AuthScreen({
                 </button>
                 <details className="auth-server">
                   <summary>
-                    <Settings2 size={14} /> Изменить адрес сервера{" "}
+                    <Settings2 size={14} /> {t("auth.serverToggle")}{" "}
                     <ChevronDown size={13} />
                   </summary>
-                  <label htmlFor={id + "-server"}>Адрес сервера</label>
+                  <label htmlFor={id + "-server"}>{t("auth.serverLabel")}</label>
                   <input
                     type="url"
                     id={id + "-server"}
@@ -666,18 +682,18 @@ export function AuthScreen({
               </fieldset>
             </form>
           </div>
-          <ul className="auth-trust" aria-label="Возможности">
+          <ul className="auth-trust" aria-label={t("auth.trustLabel")}>
             <li>
               <ShieldCheck />
-              Локальное шифрование
+              {t("auth.trustEncryption")}
             </li>
             <li>
               <GitBranch />
-              Git &amp; Cloud
+              {t("auth.trustSync")}
             </li>
             <li>
               <Layers3 />
-              Codex · Claude · Gemini
+              {t("auth.trustAgents")}
             </li>
           </ul>
         </div>

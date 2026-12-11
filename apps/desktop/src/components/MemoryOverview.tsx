@@ -33,6 +33,7 @@ import {
   writeCalendarRange,
 } from "../lib/calendarCache";
 import { groupCalendarEvents } from "../lib/calendarAgenda";
+import { formatLocaleTag, useI18n, type Locale } from "../lib/i18n";
 import { type Topic } from "../lib/model";
 import { BrandIcon } from "./BrandIcons";
 import { IconButton } from "./shared";
@@ -46,15 +47,32 @@ import {
   type SourceFilter,
 } from "./MemoryNotes";
 
-const fullDate = new Intl.DateTimeFormat("ru-RU", {
-  weekday: "long",
-  day: "numeric",
-  month: "long",
-});
+const dateFormatters: Record<Locale, Intl.DateTimeFormat> = {
+  ru: new Intl.DateTimeFormat(formatLocaleTag("ru"), {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  }),
+  en: new Intl.DateTimeFormat(formatLocaleTag("en"), {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  }),
+};
 
-const plurals = new Intl.PluralRules("ru");
-function count(value: number, one: string, few: string, many: string) {
-  const form = plurals.select(value);
+const pluralRules: Record<Locale, Intl.PluralRules> = {
+  ru: new Intl.PluralRules("ru"),
+  en: new Intl.PluralRules("en"),
+};
+
+function count(
+  locale: Locale,
+  value: number,
+  one: string,
+  few: string,
+  many: string,
+) {
+  const form = pluralRules[locale].select(value);
   return (
     <>
       <b>{value}</b> {form === "one" ? one : form === "few" ? few : many}
@@ -107,6 +125,8 @@ export function MemoryOverview({
   mutate: MemoryMutation;
   composer: ReactNode;
 }) {
+  const { locale, t } = useI18n();
+  const fullDate = dateFormatters[locale];
   const [filter, setFilter] = useState<SourceFilter>("Все");
   const [day, setDay] = useState(() => new Date());
   const today = dateKey(day);
@@ -181,23 +201,42 @@ export function MemoryOverview({
         <div className="mh-hero-copy">
           <time dateTime={today}>{fullDate.format(day)}</time>
           <h1>
-            Что у вас <em>на уме?</em>
+            {t("memory.heroPromptPrefix")}{" "}
+            <em>{t("memory.heroPromptAccent")}</em>
           </h1>
           <div className="mh-stats">
             <button type="button" onClick={showNotes}>
               <FileText />
-              {count(entries.length, "заметка", "заметки", "заметок")}
+              {count(
+                locale,
+                entries.length,
+                t("memory.statNoteOne"),
+                t("memory.statNoteFew"),
+                t("memory.statNoteMany"),
+              )}
             </button>
             <button type="button" onClick={showTasks}>
               <CheckSquare2 />
-              {count(tasks.length, "задача", "задачи", "задач")}
+              {count(
+                locale,
+                tasks.length,
+                t("memory.statTaskOne"),
+                t("memory.statTaskFew"),
+                t("memory.statTaskMany"),
+              )}
             </button>
             <button type="button" onClick={showCalendar}>
               <CalendarDays />
               {events
-                ? count(events.length, "встреча", "встречи", "встреч")
-                : "— встреч"}{" "}
-              сегодня
+                ? count(
+                    locale,
+                    events.length,
+                    t("memory.statMeetingOne"),
+                    t("memory.statMeetingFew"),
+                    t("memory.statMeetingMany"),
+                  )
+                : t("memory.statMeetingsEmpty")}{" "}
+              {t("memory.statToday")}
             </button>
           </div>
         </div>
@@ -206,9 +245,9 @@ export function MemoryOverview({
       <div className="mh-bento">
         <section className="mh-panel mh-recent">
           <div className="mh-panel-head">
-            <h2>Недавняя память</h2>
+            <h2>{t("memory.recentTitle")}</h2>
             <button type="button" className="mh-link" onClick={showNotes}>
-              Все заметки <ArrowUpRight size={14} />
+              {t("memory.allNotes")} <ArrowUpRight size={14} />
             </button>
           </div>
           <SourceFilters value={filter} change={setFilter} />
@@ -226,12 +265,12 @@ export function MemoryOverview({
               <NotebookPen size={22} />
               <p>
                 {entries.length
-                  ? "Заметок из этого источника пока нет."
-                  : "Сохраните первую мысль в памяти."}
+                  ? t("memory.emptySource")
+                  : t("memory.emptyVault")}
               </p>
               <button type="button" className="mh-link" onClick={write}>
                 <Plus size={14} />
-                Записать мысль
+                {t("memory.writeThought")}
               </button>
             </div>
           )}
@@ -243,19 +282,19 @@ export function MemoryOverview({
               onClick={clearSamples}
             >
               <Eraser size={13} />
-              Очистить примеры
+              {t("memory.clearSamples")}
             </button>
           )}
         </section>
         <div className="mh-right">
           <section className="mh-panel mh-focus">
             <div className="mh-panel-head">
-              <h2>Сегодня в фокусе</h2>
-              <IconButton label="Открыть календарь" onClick={showCalendar}>
+              <h2>{t("memory.todayFocus")}</h2>
+              <IconButton label={t("memory.openCalendar")} onClick={showCalendar}>
                 <CalendarDays size={16} />
               </IconButton>
             </div>
-            <h3>Встречи</h3>
+            <h3>{t("memory.meetings")}</h3>
             {error && (
               <div className="mh-status" role="status">
                 {error}{" "}
@@ -264,7 +303,7 @@ export function MemoryOverview({
                   className="mh-link"
                   onClick={() => setRetry((value) => value + 1)}
                 >
-                  Повторить
+                  {t("common.retry")}
                 </button>
               </div>
             )}
@@ -272,13 +311,15 @@ export function MemoryOverview({
               ? !error && (
                   <p className={events ? "mh-status" : "loading-pill"} role="status">
                     {events
-                      ? "Предстоящих встреч сегодня нет."
-                      : "Загружаю календарь…"}
+                      ? t("memory.noMeetingsToday")
+                      : t("memory.loadingCalendar")}
                   </p>
                 )
               : upcoming.slice(0, 3).map((event) => (
                   <div className="mh-event" key={event.id}>
-                    <time>{event.allDay ? "Весь день" : event.startTime}</time>
+                    <time>
+                      {event.allDay ? t("memory.allDay") : event.startTime}
+                    </time>
                     <strong>{event.title}</strong>
                     <button
                       type="button"
@@ -286,26 +327,26 @@ export function MemoryOverview({
                       disabled={!canPrepare}
                       onClick={() =>
                         prepare(
-                          "Помоги подготовиться к встрече «" +
-                            event.title +
-                            "» " +
-                            fullDate.format(day) +
-                            ". Найди связанные заметки и открытые задачи.",
+                          t("memory.preparePrompt", {
+                            title: event.title,
+                            date: fullDate.format(day),
+                          }),
                         )
                       }
                     >
-                      Подготовиться <ArrowRight size={12} />
+                      {t("memory.prepare")} <ArrowRight size={12} />
                     </button>
                   </div>
                 ))}
             <div className="mh-task-head">
-              <h3>Открытые задачи</h3>
+              <h3>{t("memory.openTasks")}</h3>
               <button type="button" className="mh-link" onClick={showTasks}>
-                Все {tasks.length} <ArrowUpRight size={12} />
+                {t("memory.allTasksCount", { count: tasks.length })}{" "}
+                <ArrowUpRight size={12} />
               </button>
             </div>
             {!tasks.length && (
-              <p className="mh-status">Все задачи выполнены.</p>
+              <p className="mh-status">{t("memory.allTasksDone")}</p>
             )}
             {tasks.slice(0, 5).map(({ topic, task }) => (
               <div className="mh-task-row" key={topic.id + "/" + task.id}>
@@ -313,7 +354,7 @@ export function MemoryOverview({
                   type="button"
                   role="checkbox"
                   aria-checked="false"
-                  aria-label={"Выполнить задачу «" + task.text + "»"}
+                  aria-label={t("memory.completeTaskAria", { text: task.text })}
                   disabled={busy}
                   onClick={() =>
                     void mutate(() => backend.toggleTask(topic.id, task.id))
@@ -326,7 +367,7 @@ export function MemoryOverview({
                   </span>
                 </button>
                 <IconButton
-                  label={"Удалить задачу «" + task.text + "»"}
+                  label={t("memory.deleteTaskAria", { text: task.text })}
                   disabled={busy}
                   onClick={() =>
                     void mutate(() => backend.deleteTask(topic.id, task.id))
@@ -340,31 +381,33 @@ export function MemoryOverview({
           <div className="mh-imports">
             <button type="button" disabled={busy} onClick={harvest}>
               <MessagesSquare size={18} />
-              <span>Собрать из чатов</span>
+              <span>{t("memory.harvestChats")}</span>
               <ArrowUpRight size={14} />
             </button>
             <button type="button" disabled={busy} onClick={github}>
               <BrandIcon id="github" size={18} />
               <span title={githubRepo}>
-                {githubRepo ? `GitHub · ${githubRepo} ✓` : "Подключить GitHub"}
+                {githubRepo
+                  ? `GitHub · ${githubRepo} ✓`
+                  : t("memory.connectGitHub")}
               </span>
               <ArrowUpRight size={14} />
             </button>
           </div>
         </div>
       </div>
-      <nav className="mh-footer" aria-label="Инструменты памяти">
+      <nav className="mh-footer" aria-label={t("memory.toolsAria")}>
         <button type="button" className="mh-link" onClick={showSearch}>
           <Search size={14} />
-          Быстрый поиск
+          {t("memory.quickSearch")}
         </button>
         <button type="button" className="mh-link" onClick={showConnections}>
           <Workflow size={14} />
-          Подключения
+          {t("memory.connections")}
         </button>
         <button type="button" className="mh-link" onClick={showGuide}>
           <Compass size={14} />
-          Гид
+          {t("memory.guide")}
         </button>
       </nav>
     </>
