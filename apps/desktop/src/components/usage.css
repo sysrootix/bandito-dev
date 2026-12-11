@@ -127,6 +127,58 @@
 .usage-quotas small {
   color: var(--muted);
 }
+.usage-quotas-missing {
+  display: grid;
+  gap: 10px;
+  align-items: stretch;
+}
+.usage-quotas-missing-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.usage-quotas-missing .quota-auth-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.usage-quotas-missing .quota-auth-hint-text {
+  font-size: 12.5px;
+}
+.usage-quotas-missing .quota-cmd-pill {
+  width: auto;
+  min-width: 148px;
+}
+.usage-quotas-missing .quota-auth-hint-sub {
+  flex-basis: 100%;
+  font-size: 11.5px;
+}
+.usage-quotas-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #19191c;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 530;
+  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+.usage-quotas-refresh:hover:not(:disabled),
+.usage-quotas-refresh:focus-visible:not(:disabled) {
+  color: var(--text);
+  background: var(--hover);
+  border-color: #48484f;
+}
+.usage-quotas-refresh:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
 .usage-plans {
   background-color: #19191c;
 }

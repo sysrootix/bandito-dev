@@ -99,7 +99,7 @@ impl Credentials {
 struct Cached {
     key: [u8; 32],
     fetched: Instant,
-    quota: Option<QuotaSnapshot>,
+    quota: QuotaSnapshot,
 }
 
 #[derive(Default)]
@@ -108,6 +108,12 @@ pub(super) struct LiveQuota(Mutex<Option<Cached>>);
 impl LiveQuota {
     pub(super) fn get(&self, home: &Path) -> Option<QuotaSnapshot> {
         self.get_with(|| Credentials::read(home), fetch)
+    }
+
+    pub(super) fn invalidate(&self) {
+        if let Ok(mut cache) = self.0.lock() {
+            *cache = None;
+        }
     }
 
     fn get_with(
@@ -123,7 +129,7 @@ impl LiveQuota {
         let key = auth.cache_key();
         if let Some(entry) = cache.as_ref() {
             if entry.key == key && entry.fetched.elapsed() < TTL {
-                return entry.quota.clone();
+                return Some(entry.quota.clone());
             }
         }
 
@@ -132,10 +138,11 @@ impl LiveQuota {
             *cache = None;
             return None;
         }
-        *cache = Some(Cached {
+        // Only cache successful snapshots so retrying after CLI login works immediately.
+        *cache = quota.as_ref().map(|snapshot| Cached {
             key,
             fetched: Instant::now(),
-            quota: quota.clone(),
+            quota: snapshot.clone(),
         });
         quota
     }
@@ -322,6 +329,29 @@ mod tests {
         assert!(refreshed.is_none());
         assert_eq!(calls, 2);
 
+        // Failed/None responses are not cached — next call retries immediately.
+        let retried = cache.get_with(
+            || Credentials::read_file(home.path()),
+            |_| {
+                calls += 1;
+                Some(snapshot())
+            },
+        );
+        assert!(retried.is_some());
+        assert_eq!(calls, 3);
+
+        // Explicit invalidation clears the cached snapshot immediately.
+        cache.invalidate();
+        let after_invalidate = cache.get_with(
+            || Credentials::read_file(home.path()),
+            |_| {
+                calls += 1;
+                Some(snapshot())
+            },
+        );
+        assert!(after_invalidate.is_some());
+        assert_eq!(calls, 4);
+
         // Rotating token invalidates cache immediately.
         fs::write(
             &path,
@@ -336,7 +366,7 @@ mod tests {
             },
         );
         assert!(rotated.is_some());
-        assert_eq!(calls, 3);
+        assert_eq!(calls, 5);
 
         // Applying to AgentUsageSummary populates both weekly & 5h windows.
         let mut rows = Vec::<AgentUsageSummary>::new();
