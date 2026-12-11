@@ -7,13 +7,17 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::File,
     io::{BufReader, Read},
-    path::Path,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
     sync::Mutex,
     time::{Duration, Instant},
 };
+use wait_timeout::ChildExt;
 
 const ENDPOINT: &str = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota";
 const TTL: Duration = Duration::from_secs(60);
+const AGY_TTL: Duration = Duration::from_secs(300);
+const AGY_TIMEOUT: Duration = Duration::from_secs(6);
 
 #[derive(Deserialize)]
 struct OAuthCreds {
@@ -43,6 +47,7 @@ impl Credentials {
 struct Cached {
     key: [u8; 32],
     fetched: Instant,
+    ttl: Duration,
     quota: QuotaSnapshot,
 }
 
@@ -51,6 +56,11 @@ pub(super) struct LiveQuota(Mutex<Option<Cached>>);
 
 impl LiveQuota {
     pub(super) fn get(&self, home: &Path) -> Option<QuotaSnapshot> {
+        if let Some(agy_path) = find_agy(home) {
+            if let Some(snapshot) = self.get_agy_with(&agy_path, fetch_agy) {
+                return Some(snapshot);
+            }
+        }
         self.get_with(home, fetch)
     }
 
@@ -58,6 +68,32 @@ impl LiveQuota {
         if let Ok(mut cache) = self.0.lock() {
             *cache = None;
         }
+    }
+
+    fn get_agy_with(
+        &self,
+        agy_path: &Path,
+        fetch: impl FnOnce(&Path) -> Option<QuotaSnapshot>,
+    ) -> Option<QuotaSnapshot> {
+        let mut cache = self.0.lock().ok()?;
+        let key = agy_cache_key(agy_path);
+        if let Some(entry) = cache.as_ref() {
+            if entry.key == key && entry.fetched.elapsed() < entry.ttl {
+                return Some(entry.quota.clone());
+            }
+        }
+        let quota = fetch(agy_path);
+        if let Some(snapshot) = &quota {
+            *cache = Some(Cached {
+                key,
+                fetched: Instant::now(),
+                ttl: AGY_TTL,
+                quota: snapshot.clone(),
+            });
+        } else if cache.as_ref().is_some_and(|e| e.key == key) {
+            *cache = None;
+        }
+        quota
     }
 
     fn get_with(
@@ -72,7 +108,7 @@ impl LiveQuota {
         };
         let key = auth.cache_key();
         if let Some(entry) = cache.as_ref() {
-            if entry.key == key && entry.fetched.elapsed() < TTL {
+            if entry.key == key && entry.fetched.elapsed() < entry.ttl {
                 return Some(entry.quota.clone());
             }
         }
@@ -82,14 +118,119 @@ impl LiveQuota {
             *cache = None;
             return None;
         }
-        // Only cache successful snapshots so retrying after `gemini` login works immediately.
+        // Only cache successful snapshots so retrying after CLI login works immediately.
         *cache = quota.as_ref().map(|snapshot| Cached {
             key,
             fetched: Instant::now(),
+            ttl: TTL,
             quota: snapshot.clone(),
         });
         quota
     }
+}
+
+fn agy_cache_key(agy_path: &Path) -> [u8; 32] {
+    let mut digest = Sha256::new();
+    digest.update(b"agy:");
+    digest.update(agy_path.as_os_str().as_encoded_bytes());
+    digest.finalize().into()
+}
+
+fn find_agy(home: &Path) -> Option<PathBuf> {
+    if let Ok(path) = which::which("agy") {
+        return Some(path);
+    }
+    [
+        PathBuf::from("/opt/homebrew/bin/agy"),
+        PathBuf::from("/usr/local/bin/agy"),
+        home.join(".local/bin/agy"),
+        home.join(".gemini/antigravity-cli/bin/agy"),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())
+}
+
+fn fetch_agy(agy_path: &Path) -> Option<QuotaSnapshot> {
+    let mut child = Command::new(agy_path)
+        .args(["-p", "/usage"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let status = match child.wait_timeout(AGY_TIMEOUT).ok()? {
+        Some(status) => status,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+    };
+    if !status.success() {
+        return None;
+    }
+    let mut out = String::new();
+    child.stdout?.take(64 * 1024).read_to_string(&mut out).ok()?;
+    parse_agy_usage(&out, Utc::now().timestamp())
+}
+
+fn parse_agy_usage(stdout: &str, now: i64) -> Option<QuotaSnapshot> {
+    let mut weekly: Option<QuotaWindow> = None;
+    let mut five_hour: Option<QuotaWindow> = None;
+    for line in stdout.lines() {
+        let mut fields = line.split('\t');
+        if fields.next().map(str::trim) != Some("Gemini Models") {
+            continue;
+        }
+        let window_minutes = match fields.next().map(str::trim) {
+            Some("Weekly Limit Remaining") => 10080,
+            Some("Five Hour Limit Remaining") => 300,
+            _ => continue,
+        };
+        let Some(pct_raw) = fields.next().map(str::trim) else {
+            continue;
+        };
+        let Some(remaining) = pct_raw
+            .strip_suffix('%')
+            .unwrap_or(pct_raw)
+            .trim()
+            .parse::<f64>()
+            .ok()
+        else {
+            continue;
+        };
+        if !remaining.is_finite() || !(0.0..=100.0).contains(&remaining) {
+            continue;
+        }
+        let resets_at = match fields.next().map(str::trim) {
+            None | Some("") => None,
+            Some(raw) => {
+                let Some(ts) = DateTime::parse_from_rfc3339(raw).ok().map(|dt| dt.timestamp())
+                else {
+                    continue;
+                };
+                if ts <= now {
+                    continue;
+                }
+                Some(ts)
+            }
+        };
+        let window = QuotaWindow {
+            used_percent: (100.0 - remaining).clamp(0.0, 100.0),
+            window_minutes: Some(window_minutes),
+            resets_at,
+        };
+        if window_minutes == 10080 {
+            weekly = Some(window);
+        } else {
+            five_hour = Some(window);
+        }
+    }
+    (weekly.is_some() || five_hour.is_some()).then_some(QuotaSnapshot {
+        primary: weekly,
+        secondary: five_hour,
+        timestamp: now * 1000,
+    })
 }
 
 fn fetch(auth: &Credentials) -> Option<QuotaSnapshot> {
@@ -345,5 +486,74 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, "gemini");
         assert!((rows[0].quota.as_ref().unwrap().remaining_percent - 64.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn parses_agy_usage_tsv_into_weekly_and_five_hour_windows() {
+        let tsv = "\
+Gemini Models\tWeekly Limit Remaining\t35%\t2026-12-17T11:27:39Z
+Gemini Models\tFive Hour Limit Remaining\t68%\t2026-12-11T21:51:15Z
+Claude and GPT models\tWeekly Limit Remaining\t94%\t2026-12-17T11:53:26Z
+Claude and GPT models\tFive Hour Limit Remaining\t100%\t
+";
+        let now = DateTime::parse_from_rfc3339("2026-12-11T17:00:00Z")
+            .unwrap()
+            .timestamp();
+        let live = parse_agy_usage(tsv, now).expect("should parse agy TSV");
+
+        let weekly = live.primary.as_ref().expect("weekly window");
+        assert_eq!(weekly.window_minutes, Some(10080));
+        assert!((weekly.used_percent - 65.0).abs() < 1e-6);
+        assert_eq!(
+            weekly.resets_at,
+            Some(
+                DateTime::parse_from_rfc3339("2026-12-17T11:27:39Z")
+                    .unwrap()
+                    .timestamp()
+            )
+        );
+
+        let five_hour = live.secondary.as_ref().expect("five hour window");
+        assert_eq!(five_hour.window_minutes, Some(300));
+        assert!((five_hour.used_percent - 32.0).abs() < 1e-6);
+        assert_eq!(
+            five_hour.resets_at,
+            Some(
+                DateTime::parse_from_rfc3339("2026-12-11T21:51:15Z")
+                    .unwrap()
+                    .timestamp()
+            )
+        );
+
+        let (main, additional) = quota_windows(&live, "gemini", now);
+        let (main, additional) = (main.unwrap(), additional.unwrap());
+        assert_eq!(main.window_label, "Неделя");
+        assert!((main.remaining_percent - 35.0).abs() < 1e-6);
+        assert!(main.resets_at_iso.is_some());
+        assert_eq!(additional.window_label, "5 ч");
+        assert!((additional.remaining_percent - 68.0).abs() < 1e-6);
+        assert!(additional.resets_at_iso.is_some());
+
+        // Caches agy result for AGY_TTL (300s) and clears on invalidate.
+        let cache = LiveQuota::default();
+        let agy_path = Path::new("/opt/homebrew/bin/agy");
+        let mut calls = 0;
+        let first = cache.get_agy_with(agy_path, |_| {
+            calls += 1;
+            Some(live.clone())
+        });
+        assert!(first.is_some());
+        assert_eq!(calls, 1);
+        assert!(cache
+            .get_agy_with(agy_path, |_| unreachable!("should hit 300s agy cache"))
+            .is_some());
+        cache.invalidate();
+        assert!(cache
+            .get_agy_with(agy_path, |_| {
+                calls += 1;
+                Some(live.clone())
+            })
+            .is_some());
+        assert_eq!(calls, 2);
     }
 }

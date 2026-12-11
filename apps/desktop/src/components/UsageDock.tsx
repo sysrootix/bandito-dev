@@ -30,9 +30,9 @@ const QUOTA_AUTH_HINTS: Record<
   { text: string; command: string; subtext?: string }
 > = {
   gemini: {
-    text: "Сессия Gemini CLI не найдена или истекла. Откройте Терминал и выполните:",
-    command: "gemini",
-    subtext: "Войдите в Google-аккаунт, затем нажмите «Обновить».",
+    text: "Сессия Antigravity / Gemini CLI не найдена или истекла. Откройте Терминал и выполните:",
+    command: "agy login",
+    subtext: "Войдите в Google-аккаунт (или выполните gemini), затем нажмите «Обновить».",
   },
   claude: {
     text: "Войдите в Claude Code, чтобы видеть 5-часовые и недельные лимиты:",
