@@ -1,18 +1,19 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/kora-core",
-    "crates/kora-sync",
-    "crates/kora-secrets",
-    "crates/kora-mcp",
-    "crates/kora-cli",
+    "crates/bandito-core",
+    "crates/bandito-sync",
+    "crates/bandito-secrets",
+    "crates/bandito-mcp",
+    "crates/bandito-cli",
+    "crates/bandito-discover",
 ]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/sysrootix/kora"
+repository = "https://github.com/sysrootix/bandito-dev"
 authors = ["Nikita Terekhin <sysrootix@users.noreply.github.com>"]
 
 [workspace.dependencies]

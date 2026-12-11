@@ -1,6 +1,6 @@
-# Contributing to Kora
+# Contributing to Bandito
 
-Thank you for helping build Kora!
+Thank you for helping build Bandito!
 
 ## Ways to contribute
 1. **Add a plugin** in `plugins/` (Notion, Slack, Apple Notes, Linear, Telegram, Chrome bookmarks, etc.) — see [docs/BUILDING_A_PLUGIN.md](docs/BUILDING_A_PLUGIN.md).

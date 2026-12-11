@@ -1,5 +1,5 @@
 name: Bug Report
-description: Report a problem in Kora
+description: Report a problem in Bandito
 labels: [bug]
 body:
   - type: textarea
@@ -26,5 +26,5 @@ body:
     attributes:
       label: Steps to reproduce
       placeholder: |
-        1. Open Kora
+        1. Open Bandito
         2. Click ...

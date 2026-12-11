@@ -1,8 +1,8 @@
 //! Import the wire snapshot under the same file lock as CLI, MCP and Git.
-//! The undo document uses kora-core's on-disk journal so even another client
+//! The undo document uses bandito-core's on-disk journal so even another client
 //! can roll back an interrupted import before opening the vault.
 use anyhow::{bail, ensure, Context, Result};
-use kora_core::{model::VaultSnapshot, Vault, VaultFileGuard};
+use bandito_core::{model::VaultSnapshot, Vault, VaultFileGuard};
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -11,7 +11,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-const SETTINGS: &str = ".kora/settings.json";
+const SETTINGS: &str = ".bandito/settings.json";
 type Documents = BTreeMap<PathBuf, String>;
 
 pub(crate) fn safe_path(root: &Path, relative: &Path) -> Result<PathBuf> {
@@ -40,7 +40,7 @@ pub(super) fn sync_dir(path: &Path) -> Result<()> {
 
 pub(crate) fn replace(root: &Path, relative: &Path, bytes: &[u8]) -> Result<()> {
     let dest = safe_path(root, relative)?;
-    let state = safe_path(root, Path::new(".kora"))?;
+    let state = safe_path(root, Path::new(".bandito"))?;
     // tempfile creates with 0600 on Unix, including before the rename.
     let mut file = tempfile::Builder::new()
         .prefix("index.db-cloud-")
@@ -59,7 +59,7 @@ fn check_id(id: &str) -> Result<()> {
     Ok(())
 }
 
-// The canonical serializers in kora-core are private to that crate. Verify
+// The canonical serializers in bandito-core are private to that crate. Verify
 // every rendered document using its public reader before touching live files.
 fn render(snapshot: &VaultSnapshot) -> Result<Documents> {
     #[derive(Serialize)]
@@ -258,7 +258,7 @@ mod tests {
 
     #[test]
     fn first_pull_accepts_original_vaults_and_protects_edits_to_legacy_examples() -> Result<()> {
-        use kora_core::model::Note;
+        use bandito_core::model::Note;
         let dir = tempfile::tempdir()?;
         let vault = Vault::open(dir.path())?;
         let fresh = vault.snapshot()?;

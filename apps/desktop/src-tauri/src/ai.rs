@@ -1,5 +1,5 @@
 use super::{discovery::executable, with_services, Result, Shared};
-use kora_core::model::{AiConnection, SearchHit, Topic, VaultSnapshot};
+use bandito_core::model::{AiConnection, SearchHit, Topic, VaultSnapshot};
 use serde::Serialize;
 use std::{
     fs::File,
@@ -440,7 +440,7 @@ pub(super) async fn ask_ai_memory(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kora_core::Vault;
+    use bandito_core::Vault;
 
     #[test]
     fn aliases_and_topic_selection_respect_saved_access() {

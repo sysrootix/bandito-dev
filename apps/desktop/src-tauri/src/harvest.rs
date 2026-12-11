@@ -2,7 +2,7 @@ mod sources;
 mod synthesis;
 
 use crate::{with_services, Result, Shared};
-use kora_core::{model::VaultSnapshot, Vault};
+use bandito_core::{model::VaultSnapshot, Vault};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 

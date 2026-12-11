@@ -11,15 +11,15 @@ tauri-build = { version = "2", features = [] }
 cc = "1"
 
 [dependencies]
-kora-core = { path = "../../../crates/kora-core" }
-kora-sync = { path = "../../../crates/kora-sync" }
-kora-secrets = { path = "../../../crates/kora-secrets" }
+bandito-core = { path = "../../../crates/bandito-core" }
+bandito-sync = { path = "../../../crates/bandito-sync" }
+bandito-secrets = { path = "../../../crates/bandito-secrets" }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 regex = "1"
 dirs = "5"
-kora-discover = { path = "../../../crates/kora-discover" }
+bandito-discover = { path = "../../../crates/bandito-discover" }
 bandito-cloud = { path = "../../../server/bandito-cloud", default-features = false, features = ["client"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 chrono-tz = "0.10"

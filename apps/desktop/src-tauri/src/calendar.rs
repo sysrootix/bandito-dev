@@ -1,6 +1,6 @@
 use super::{cloud, with_services, Result, Shared};
+use bandito_core::VaultFileGuard;
 use chrono::{Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
-use kora_core::VaultFileGuard;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -53,7 +53,8 @@ pub(super) struct AppleCalendarInfo {
     is_google: bool,
 }
 
-fn sources(root: &Path) -> Result<Vec<CalendarSource>> {
+pub(super) fn sources(root: &Path) -> Result<Vec<CalendarSource>> {
+    bandito_core::prepare_metadata(root).map_err(|_| CONFIG_ERROR)?;
     let path =
         cloud::storage::safe_path(root, Path::new(cloud::CALENDARS)).map_err(|_| CONFIG_ERROR)?;
     match fs::read(path) {
