@@ -158,6 +158,72 @@ fn cursor_updates_only_its_server() -> Result<()> {
 }
 
 #[test]
+fn windsurf_preserves_mcp_config_and_rotates_backup_only_on_change() -> Result<()> {
+    json_round_trip("windsurf", ".codeium/windsurf/mcp_config.json")
+}
+
+#[test]
+fn antigravity_preserves_mcp_config_and_rotates_backup_only_on_change() -> Result<()> {
+    json_round_trip("antigravity", ".gemini/config/mcp_config.json")
+}
+
+#[cfg(unix)]
+#[test]
+fn cursor_windsurf_and_antigravity_detection_uses_dirs_or_executables() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    for (id, evidence, expected, is_dir) in [
+        ("cursor", ".cursor", ".cursor", true),
+        ("cursor", "bin/cursor", "bin/cursor", false),
+        ("cursor", ".cursor/mcp.json", ".cursor", false),
+        ("windsurf", ".codeium/windsurf", ".codeium/windsurf", true),
+        (
+            "windsurf",
+            ".codeium/windsurf/mcp_config.json",
+            ".codeium/windsurf",
+            false,
+        ),
+        (
+            "antigravity",
+            ".gemini/antigravity-cli",
+            ".gemini/antigravity-cli",
+            true,
+        ),
+        (
+            "antigravity",
+            ".gemini/antigravity",
+            ".gemini/antigravity",
+            true,
+        ),
+        ("antigravity", ".local/bin/agy", ".local/bin/agy", false),
+        ("antigravity", "bin/agy", "bin/agy", false),
+        (
+            "antigravity",
+            ".gemini/config/mcp_config.json",
+            ".gemini/config/mcp_config.json",
+            false,
+        ),
+    ] {
+        let mut f = Fixture::new()?;
+        let path = f.dir.path().join(evidence);
+        if is_dir {
+            fs::create_dir_all(&path)?;
+        } else {
+            f.file(evidence, "{}")?;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+        }
+        f.env.search_path = Some(f.dir.path().join("bin").into_os_string());
+        let report = f.env.discover_all("bandito");
+        let tool = report.ai_tools.iter().find(|t| t.id == id).unwrap();
+        assert!(tool.installed && tool.can_auto_connect && !tool.connected);
+        assert_eq!(
+            tool.detected_path.as_deref().map(Path::new),
+            Some(f.dir.path().join(expected).as_path())
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn codex_preserves_comments_and_handles_inline_and_dotted_tables() -> Result<()> {
     for original in [
         "# user settings\nmodel = 'original' # comment\n\n[mcp_servers.other]\ncommand = 'custom'\n\n[profiles.work]\nmodel = 'p'\n",
@@ -191,10 +257,12 @@ fn codex_preserves_comments_and_handles_inline_and_dotted_tables() -> Result<()>
     Ok(())
 }
 
-const CLIENTS: [(&str, &str); 4] = [
+const CLIENTS: [(&str, &str); 6] = [
     ("gemini", ".gemini/settings.json"),
     ("claude-code", ".claude.json"),
     ("cursor", ".cursor/mcp.json"),
+    ("windsurf", ".codeium/windsurf/mcp_config.json"),
+    ("antigravity", ".gemini/config/mcp_config.json"),
     ("codex", ".codex/config.toml"),
 ];
 
@@ -430,6 +498,16 @@ fn refuses_to_overwrite_malformed_or_incompatible_config() -> Result<()> {
         ("claude-code", ".claude.json", "{"),
         ("gemini", ".gemini/settings.json", "{"),
         ("cursor", ".cursor/mcp.json", r#"{"mcpServers":null}"#),
+        (
+            "windsurf",
+            ".codeium/windsurf/mcp_config.json",
+            r#"{"mcpServers":null}"#,
+        ),
+        (
+            "antigravity",
+            ".gemini/config/mcp_config.json",
+            r#"{"mcpServers":null}"#,
+        ),
         ("codex", ".codex/config.toml", "[user"),
         ("codex", ".codex/config.toml", "mcp_servers = 'wrong'"),
     ] {
@@ -478,6 +556,7 @@ fn isolated_discovery_uses_local_evidence_and_requested_server_id() -> Result<()
     f.file(".codex/config.toml", "[mcp_servers.demo]\n")?;
     for folder in [
         ".cursor",
+        ".codeium/windsurf",
         ".ollama",
         ".gemini/antigravity-cli",
         "Documents/Granola",
@@ -725,7 +804,7 @@ fn desktop_connections_use_dynamic_public_scope_and_refresh_preserves_hint_prefe
             &["--vault", "/vault", "mcp"]
         )?);
         f.env.connect_agent(id, binary, vault)?;
-        if id != "cursor" {
+        if !matches!(id, "cursor" | "windsurf" | "antigravity") {
             assert!(f.env.memory_instruction_enabled(id)?);
             f.env.set_memory_instruction(id, false)?;
             f.env.migrate_mcp_configs(binary)?;
@@ -733,7 +812,7 @@ fn desktop_connections_use_dynamic_public_scope_and_refresh_preserves_hint_prefe
             f.env.set_memory_instruction(id, true)?;
         }
         f.env.disconnect_agent(id)?;
-        if id != "cursor" {
+        if !matches!(id, "cursor" | "windsurf" | "antigravity") {
             assert!(!f.env.memory_instruction_enabled(id)?);
         }
     }

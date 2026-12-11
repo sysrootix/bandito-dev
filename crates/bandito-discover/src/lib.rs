@@ -171,7 +171,21 @@ impl DiscoveryEnv {
             (
                 Client::Cursor,
                 self.app("/Applications/Cursor.app")
-                    .or_else(|| self.home_item(".cursor", true)),
+                    .or_else(|| self.home_item(".cursor", true))
+                    .or_else(|| self.executable("cursor")),
+            ),
+            (
+                Client::Windsurf,
+                self.app("/Applications/Windsurf.app")
+                    .or_else(|| self.home_item(".codeium/windsurf", true))
+                    .or_else(|| self.executable("windsurf")),
+            ),
+            (
+                Client::Antigravity,
+                self.executable("agy")
+                    .or_else(|| which::which(self.home_path(".local/bin/agy")?).ok())
+                    .or_else(|| self.home_item(".gemini/antigravity-cli", true))
+                    .or_else(|| self.home_item(".gemini/antigravity", true)),
             ),
         ]
         .into_iter()

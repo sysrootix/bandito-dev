@@ -12,7 +12,9 @@ pub(crate) enum Client {
     Claude,
     Codex,
     Cursor,
+    Windsurf,
     Gemini,
+    Antigravity,
 }
 
 impl Client {
@@ -21,7 +23,9 @@ impl Client {
             "claude-code" => Ok(Self::Claude),
             "codex" => Ok(Self::Codex),
             "cursor" => Ok(Self::Cursor),
+            "windsurf" => Ok(Self::Windsurf),
             "gemini" => Ok(Self::Gemini),
+            "antigravity" => Ok(Self::Antigravity),
             _ => bail!("Unsupported MCP client: {id}"),
         }
     }
@@ -30,7 +34,9 @@ impl Client {
             Self::Claude => "claude-code",
             Self::Codex => "codex",
             Self::Cursor => "cursor",
+            Self::Windsurf => "windsurf",
             Self::Gemini => "gemini",
+            Self::Antigravity => "antigravity",
         }
     }
     pub(crate) fn name(self) -> &'static str {
@@ -38,7 +44,9 @@ impl Client {
             Self::Claude => "Claude Code",
             Self::Codex => "Codex CLI",
             Self::Cursor => "Cursor",
+            Self::Windsurf => "Windsurf",
             Self::Gemini => "Gemini",
+            Self::Antigravity => "Antigravity (agy)",
         }
     }
     pub(crate) fn file(self) -> &'static str {
@@ -46,7 +54,9 @@ impl Client {
             Self::Claude => ".claude.json",
             Self::Codex => ".codex/config.toml",
             Self::Cursor => ".cursor/mcp.json",
+            Self::Windsurf => ".codeium/windsurf/mcp_config.json",
             Self::Gemini => ".gemini/settings.json",
+            Self::Antigravity => ".gemini/config/mcp_config.json",
         }
     }
     pub(crate) fn connected(self, path: &Path, id: &str, memory_cli: Option<&Path>) -> bool {
@@ -212,7 +222,10 @@ impl DiscoveryEnv {
         enabled: bool,
         edit: impl FnOnce() -> Result<String>,
     ) -> Result<String> {
-        if matches!(Client::from_id(id)?, Client::Cursor) {
+        if matches!(
+            Client::from_id(id)?,
+            Client::Cursor | Client::Windsurf | Client::Antigravity
+        ) {
             return edit();
         }
         let previous = self.memory_instruction_enabled(id)?;
@@ -286,7 +299,9 @@ impl DiscoveryEnv {
             Client::Claude,
             Client::Codex,
             Client::Cursor,
+            Client::Windsurf,
             Client::Gemini,
+            Client::Antigravity,
         ] {
             if let Err(error) = self.edit_client(client, Edit::Migrate(bandito_bin)) {
                 errors.push(format!("{}: {error}", client.name()));
