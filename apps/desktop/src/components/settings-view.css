@@ -491,3 +491,83 @@
     flex-wrap: wrap;
   }
 }
+
+.theme-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+  border: 0;
+  margin: 0 0 18px;
+  padding: 0;
+}
+.theme-picker legend { font-weight: 560; margin-bottom: 9px; padding: 0; }
+.theme-picker label {
+  display: grid;
+  position: relative;
+  align-content: start;
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 12px;
+}
+.theme-picker label:hover { background: var(--hover); }
+.theme-picker label:has(:checked) {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.theme-picker label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.theme-picker input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+.theme-preview {
+  display: block;
+  height: 48px;
+  margin-bottom: 8px;
+  border: 1px solid #8883;
+  border-radius: 6px;
+  background:
+    linear-gradient(#eb8728 0 0) 9% 25% / 11% 5px,
+    linear-gradient(#96918b 0 0) 51% 28% / 38% 3px,
+    linear-gradient(#96918b88 0 0) 65% 49% / 54% 3px,
+    var(--preview, linear-gradient(90deg, #27272c 25%, #141416 25%));
+  background-repeat: no-repeat;
+}
+.theme-light { --preview: linear-gradient(90deg, #e5e1d8 25%, #f6f4ef 25%); }
+.theme-system { --preview: linear-gradient(115deg, #171719 49.5%, #f6f4ef 50%); }
+@container (max-width: 480px) {
+  .theme-picker { grid-template-columns: 1fr; }
+  .theme-picker label { grid-template-columns: 58px 1fr; column-gap: 10px; }
+  .theme-preview { grid-row: span 2; margin: 0; height: 36px; }
+}
+@media (max-height: 650px) {
+  .settings-view { overflow-y: auto; }
+  .settings-layout, .settings-panel { flex-shrink: 0; min-height: max-content; }
+}
+[data-theme="light"] :is(.settings-nav button[aria-current], .settings-nav .settings-footer-update-ready) {
+  background: var(--tint);
+  color: var(--accent-ink);
+}
+[data-theme="light"] :is(.settings-shortcuts kbd, .feedback-segmented, .protection-icon) {
+  background: var(--hover);
+  border-color: var(--line);
+  color: var(--text);
+}
+[data-theme="light"] :is(.feedback-segment.active, .protection-page .account-card) {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--text);
+}
+[data-theme="light"] :is(.feedback-error, .settings-update-note.error, .protection-page .protection-error) { color: var(--danger); }
+[data-theme="light"] :is(.account-heading, .protection-devices li, .protection-device-group h3) { color: var(--text); }
+[data-theme="light"] :is(
+  .protection-sync, .protection-sync time, .protection-devices li small,
+  .protection-description, .protection-device-group, .protection-private
+) { color: var(--muted); }
+[data-theme="light"] :is(.protection-cloud-success, .protection-connected-state) { color: var(--green); }

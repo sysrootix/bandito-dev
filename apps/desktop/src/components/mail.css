@@ -536,3 +536,23 @@ button.mail-primary:hover:not(:disabled) {
   flex-wrap: wrap;
   width: 100%;
 }
+
+@media (min-width: 1680px) {
+  .mail-panes { grid-template-columns: clamp(400px, 30%, 660px) minmax(0, 1fr); }
+  .mail-letter { max-width: 90ch; margin-inline: auto; }
+}
+[data-theme="light"] :is(.mail-welcome-card, .mail-letter) {
+  border-color: var(--line);
+  background: var(--surface);
+}
+[data-theme="light"] :is(.mail-body, .mail-row-meta b, .mail-row > strong) { color: var(--text); }
+[data-theme="light"] :is(.mail-row[aria-pressed="true"], .mail-avatar) {
+  background: var(--tint);
+  color: var(--accent-ink);
+}
+[data-theme="light"] :is(.mail-toolbar h1 svg, .mail-body a) { color: var(--accent-ink); }
+[data-theme="light"] :is(.mail-to, .mail-sender span, .mail-body blockquote) { color: var(--muted); }
+[data-theme="light"] :is(.mail-body code, .mail-letter .mail-attachment) {
+  background: var(--hover);
+  color: var(--text);
+}

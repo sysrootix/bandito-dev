@@ -1,0 +1,43 @@
+@media (min-width: 1680px) {
+  .mh-body-overview > * { max-width: min(88vw, 2160px); }
+}
+[data-theme="light"] .mh-hub {
+  --hub-panel: var(--surface);
+  --hub-border: var(--line);
+}
+[data-theme="light"] .mh-hero {
+  background: var(--surface);
+  border-color: var(--line);
+}
+[data-theme="light"] .mh-hero::before {
+  background: linear-gradient(90deg, white 35%, #fffefbf5 45%, #fff6e235 85%);
+}
+[data-theme="light"] .mh-hero img { opacity: .72; }
+[data-theme="light"] :is(.mh-tabs, .mh-composer, .mh-action) {
+  background: var(--surface);
+  border-color: var(--line);
+}
+[data-theme="light"] :is(.mh-modes, .mh-views, .mh-stats button, .mh-action:hover) {
+  background: var(--hover);
+  border-color: var(--line);
+  color: var(--text);
+}
+[data-theme="light"] :is(
+  .mh-tabs button[aria-selected="true"], .mh-modes [aria-pressed="true"],
+  .mh-filters button[aria-pressed="true"], .mh-views .active, .mh-stats button:hover,
+  .mh-catalog-list.as-rows .mh-note-row[aria-current="true"]
+) {
+  background: var(--tint);
+  color: var(--accent-ink);
+  border-color: var(--line);
+}
+[data-theme="light"] :is(.mh-imports button, .mh-stats button b) { color: var(--text); }
+[data-theme="light"] :is(
+  .mh-filters button, .mh-snippet, .mh-byline, .mh-row-text small, .mh-note-row time,
+  .mh-source small, .mh-task-row > button:first-child svg
+) { color: var(--muted); }
+[data-theme="light"] :is(
+  .mh-hero h1 em, .mh-hero time, .mh-event time, .mh-event .mh-link, .mh-stats svg,
+  .mh-reader-tools .mh-link, .mh-imports button > svg:first-child
+) { color: var(--accent-ink); }
+[data-theme="light"] .mh-composer:focus-within { border-color: var(--accent); }

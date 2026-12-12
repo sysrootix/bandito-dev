@@ -1,3 +1,4 @@
+import "./lib/theme";
 import { useAutoHarvest } from "./lib/autoHarvest";
 import {
   lazy,
@@ -49,7 +50,6 @@ import type {
 import { FolderTree } from "./components/FolderTree";
 import { folderHierarchy } from "./components/folderHierarchy";
 import { CreateTopic } from "./components/CreateTopic";
-import { TasksView } from "./components/TasksView";
 import {
   home,
   initialNavigation,
@@ -61,32 +61,71 @@ import {
   type SettingsTab,
   type ConversationRef,
 } from "./lib/navigation";
-import { MailView } from "./components/MailView";
 import { Memory, type MemoryTab } from "./components/Memory";
-import { CalendarView } from "./components/CalendarView";
+import "./components/memory.css";
 import { CalendarPicker } from "./components/CalendarPicker";
 import { GitHubRepoModal } from "./components/GitHubRepoModal";
 import { useLinkedRepos } from "./lib/useLinkedRepos";
-import { Connections } from "./components/Connections";
-import { Protection } from "./components/Protection";
 import { Search } from "./components/Search";
 import { AssistantPicker } from "./components/AssistantPicker";
 import { canReadTopic } from "./lib/model";
 import { setCacheScope } from "./lib/calendarCache";
 import { useVaultBackup } from "./lib/useVaultBackup";
 import { UsageDock, useDockSnapshot } from "./components/UsageDock";
-import { UsageView } from "./components/UsageView";
-import { SettingsView, rememberedSettingsTab } from "./components/SettingsView";
-import { ProfileSettings } from "./components/ProfileSettings";
-import { TopicView } from "./components/TopicView";
 import { errorMessage, IconButton, Mark } from "./components/shared";
+
+const tabIds: readonly SettingsTab[] = [
+  "profile",
+  "appearance",
+  "storage",
+  "models",
+];
+
+function rememberedSettingsTab(): SettingsTab {
+  try {
+    const value = localStorage.getItem("bandito.settings.tab");
+    return tabIds.find((id) => id === value) ?? "appearance";
+  } catch {
+    return "appearance";
+  }
+}
+
+const MailView = lazy(() =>
+  import("./components/MailView").then((module) => ({ default: module.MailView })),
+);
+const CalendarView = lazy(() =>
+  import("./components/CalendarView").then((module) => ({ default: module.CalendarView })),
+);
+const UsageView = lazy(() =>
+  import("./components/UsageView").then((module) => ({ default: module.UsageView })),
+);
+const TasksView = lazy(() =>
+  import("./components/TasksView").then((module) => ({ default: module.TasksView })),
+);
+const SettingsView = lazy(() =>
+  import("./components/SettingsView").then((module) => ({ default: module.SettingsView })),
+);
+const Protection = lazy(() =>
+  import("./components/Protection").then((module) => ({ default: module.Protection })),
+);
+const Connections = lazy(() =>
+  import("./components/Connections").then((module) => ({ default: module.Connections })),
+);
+const TopicView = lazy(() =>
+  import("./components/TopicView").then((module) => ({ default: module.TopicView })),
+);
+const ProfileSettings = lazy(() =>
+  import("./components/ProfileSettings").then((module) => ({ default: module.ProfileSettings })),
+);
 const PasswordsView = lazy(() => import("./components/PasswordsView"));
 export default function App() {
   const { tr } = useI18n();
   useEffect(listenForInterfaceSounds, []);
   useEffect(listenForTypingSounds, []);
+  const platform = usePlatform();
   const [newAccount, setNewAccount] = useState(false);
   const [justLoggedIn, setJustLoggedIn] = useState(false);
+  const finishLogin = useCallback(() => setJustLoggedIn(false), []);
   const [session, setSession] = useState<CloudSessionStatus | null>(null);
   const [statusError, setStatusError] = useState("");
   const sessionGeneration = useRef(0);
@@ -100,24 +139,26 @@ export default function App() {
     setSession(next);
     setStatusError("");
   }, []);
-  const refreshSession = useCallback(async () => {
+  const refreshSession = useCallback(async (background = false) => {
     const request = ++sessionGeneration.current;
     try {
       const next = await backend.cloudStatus();
       if (request === sessionGeneration.current) updateSession(next);
     } catch (cause) {
       if (request === sessionGeneration.current) {
+        if (background) throw cause;
         setSession(null);
         setStatusError(errorMessage(cause));
       }
     }
   }, [updateSession]);
   useEffect(() => {
-    void refreshSession();
-    window.addEventListener("focus", refreshSession);
+    const check = () => void refreshSession();
+    check();
+    window.addEventListener("focus", check);
     return () => {
       ++sessionGeneration.current;
-      window.removeEventListener("focus", refreshSession);
+      window.removeEventListener("focus", check);
     };
   }, [refreshSession]);
   useEffect(() => {
@@ -128,7 +169,7 @@ export default function App() {
   if (!session) {
     return (
       <main className="session-gate">
-        {isDesktop && <div className="mac-title" data-tauri-drag-region />}
+        {isDesktop && platform.isMac && <div className="mac-title" data-tauri-drag-region />}
         <span className={"boot-badge" + (statusError ? "" : " breathing")}>
           <img src={avatar} alt="" width="80" height="80" />
         </span>
@@ -178,7 +219,7 @@ export default function App() {
       session={session}
       newAccount={newAccount}
       justLoggedIn={justLoggedIn}
-      onAutoSyncDone={() => setJustLoggedIn(false)}
+      onAutoSyncDone={finishLogin}
       updateSession={updateSession}
       refreshSession={refreshSession}
     />
@@ -198,7 +239,7 @@ function Workspace({
   justLoggedIn: boolean;
   onAutoSyncDone: () => void;
   updateSession: (next: CloudSessionStatus) => void;
-  refreshSession: () => Promise<void>;
+  refreshSession: (background: boolean) => Promise<void>;
 }) {
   const { tr, locale } = useI18n();
   const platform = usePlatform();
@@ -237,18 +278,16 @@ function Workspace({
       return false;
     }
   });
-  const [narrow, setNarrow] = useState(
-    () => matchMedia("(max-width: 760px)").matches,
-  );
+  const [media] = useState(() => matchMedia("(width < 1020px)"));
+  const [narrow, setNarrow] = useState(media.matches);
   useEffect(() => {
-    const media = matchMedia("(max-width: 760px)");
     const resize = () => {
       setNarrow(media.matches);
       setDrawer(false);
     };
     media.addEventListener("change", resize);
     return () => media.removeEventListener("change", resize);
-  }, []);
+  }, [media]);
   useEffect(() => {
     try {
       localStorage.setItem(
@@ -304,18 +343,30 @@ function Workspace({
   }, []);
   useVaultBackup(snapshot?.topics, reload);
   const linked = useLinkedRepos(reload);
+  const [syncRefreshError, setSyncRefreshError] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
+  const refreshRevision = useRef(0);
+  const refreshLinked = linked.refresh;
+  const refreshAfterSync = useCallback(async (synced: boolean) => {
+    const revision = ++refreshRevision.current;
+    if (synced) setLastSyncedAt(new Date());
+    setCalendarRevision((n) => n + 1);
+    const results = await Promise.allSettled([
+      reload(),
+      refreshLinked(),
+      refreshSession(true),
+    ]);
+    if (revision !== refreshRevision.current) return false;
+    const failed = results.some((result) => result.status === "rejected");
+    setSyncRefreshError(failed);
+    return !failed;
+  }, [reload, refreshLinked, refreshSession]);
+
   useEffect(() => {
-    const onCloudSynced = () => {
-      void reload().catch(() => {});
-      void linked.refresh().catch(() => {});
-      setCalendarRevision((n) => n + 1);
-      void refreshSession().catch(() => {});
-    };
+    const onCloudSynced = () => void refreshAfterSync(true);
     window.addEventListener("bandito-cloud-synced", onCloudSynced);
-    return () => {
-      window.removeEventListener("bandito-cloud-synced", onCloudSynced);
-    };
-  }, [reload, linked, refreshSession]);
+    return () => window.removeEventListener("bandito-cloud-synced", onCloudSynced);
+  }, [refreshAfterSync]);
   const openGithub = (mode: "connect" | "manage") => {
     linked.clearError();
     setGithubModal(mode);
@@ -326,33 +377,24 @@ function Workspace({
       if (toastTimer.current) clearTimeout(toastTimer.current);
     };
   }, [reload]);
-  const loginSynced = useRef(false);
+  const loginSync = useRef<Promise<boolean> | null>(null);
   useEffect(() => {
-    if (!justLoggedIn || loginSynced.current) return;
-    loginSynced.current = true;
+    if (!justLoggedIn) return;
     let cancelled = false;
-    void (async () => {
-      try {
-        await backend.cloudSyncNow();
-      } catch {
-        // Keep local vault usable if offline or if manual conflict resolution is needed.
-      }
+    // Reuse the same sync if React replays the effect. Never refresh a signed-out account.
+    loginSync.current ??= backend.cloudSyncNow().then(
+      () => true,
+      () => false,
+    );
+    void loginSync.current.then(async (synced) => {
       if (cancelled) return;
-      try {
-        await reload();
-      } catch (e) {
-        if (!cancelled) setLoadError(errorMessage(e));
-      }
-      if (cancelled) return;
-      await linked.refresh().catch(() => {});
-      setCalendarRevision((n) => n + 1);
-      await refreshSession();
-      onAutoSyncDone();
-    })();
+      await refreshAfterSync(synced);
+      if (!cancelled) onAutoSyncDone();
+    });
     return () => {
       cancelled = true;
     };
-  }, [justLoggedIn, reload, linked, refreshSession, onAutoSyncDone]);
+  }, [justLoggedIn, refreshAfterSync, onAutoSyncDone]);
   const act = async (job: () => Promise<unknown>) => {
     if (saving.current) return false;
     saving.current = true;
@@ -696,27 +738,24 @@ function Workspace({
     });
   }
   async function syncAccount(notify = false) {
-    try {
-      const result = await backend.cloudSyncNow();
-      await reload();
-      await linked.refresh().catch(() => {});
-      setCalendarRevision((n) => n + 1);
-      if (notify) {
-        const label = isDesktop
-          ? tr("Память синхронизирована", "Memory synced")
-          : tr(
-              "Демо-копия обновлена в этом окне",
-              "Demo copy updated in this window",
-            );
-        report(
-          tr(
-            `${label}. Версия ${result.version}.`,
-            `${label}. Version ${result.version}.`,
-          ),
-        );
-      }
-    } finally {
-      await refreshSession();
+    const result = await backend.cloudSyncNow().catch(async (cause) => {
+      await refreshAfterSync(false);
+      throw cause;
+    });
+    const refreshed = await refreshAfterSync(true);
+    if (notify && refreshed) {
+      const label = isDesktop
+        ? tr("Память синхронизирована", "Memory synced")
+        : tr(
+            "Демо-копия обновлена в этом окне",
+            "Demo copy updated in this window",
+          );
+      report(
+        tr(
+          `${label}. Версия ${result.version}.`,
+          `${label}. Version ${result.version}.`,
+        ),
+      );
     }
   }
   const vaultLoading = (
@@ -735,12 +774,12 @@ function Workspace({
     <main
       className={
         "shell" +
-        (isDesktop ? " native" : "") +
+        (isDesktop && platform.isMac ? " native" : "") +
         (sidebarCollapsed ? " sidebar-collapsed" : "") +
         (view === "passwords" ? " passwords-shell" : "")
       }
     >
-      {isDesktop && <div className="mac-title" data-tauri-drag-region />}
+      {isDesktop && platform.isMac && <div className="mac-title" data-tauri-drag-region />}
       <nav aria-label={tr("Разделы", "Sections")} className="rail">
         <button
           type="button"
@@ -944,236 +983,236 @@ function Workspace({
             />
           )}
         </header>
-        {view === "usage" && (
-          <UsageView
-            initialAgent={initialUsageAgent}
-            onAgentChange={setInitialUsageAgent}
-            dockAgents={dock.agents}
-            onQuotaSnapshot={dock.receive}
-          />
-        )}
-        {view === "passwords" && (
-          <Suspense
-            fallback={
-              <div className="page" role="status">
-                {tr("Открываем пароли…", "Opening passwords…")}
-              </div>
-            }
-          >
-            <PasswordsView covered={search || guide} />
-          </Suspense>
-        )}
-        {view === "settings" && (
-          <SettingsView
-            tab={settingsTab ?? "appearance"}
-            openTab={openSettings}
-            collapsed={sidebarCollapsed}
-            setCollapsed={setSidebarCollapsed}
-            assistants={providers}
-            activeAssistant={provider.name}
-            openLinks={() => go("links")}
-            discoveryStatus={
-              discovery ? "ready" : discoveryFailed ? "error" : "loading"
-            }
-            profile={
-              <ProfileSettings
-                session={session}
-                avatarUrl={snapshot?.settings.avatar_data_url}
-                onAvatarChange={saveAvatar}
-                busy={accountBusy}
-                changeAccount={changeAccount}
-                cloudSync={syncAccount}
-                logout={async () => updateSession(await backend.cloudLogout())}
-              />
-            }
-            storage={
-              snapshot ? (
-                <Protection
-                  account={{
-                    session,
-                    busy: accountBusy,
-                    sync: () => changeAccount(() => syncAccount(true)),
-                  }}
-                  refreshDiscovery={refreshDiscovery}
-                  discovery={discovery}
-                  reload={reload}
-                  settings={snapshot.settings}
-                  save={save}
-                  busy={busy}
-                  report={report}
-                  vaultPath={snapshot.vault_path}
-                  brainReady={brainFolders.every(([id]) =>
-                    snapshot.topics.some((topic) => topic.id === id),
-                  )}
-                  applyBrain={() => act(backend.applyBrainStructure)}
-                />
-              ) : (
-                vaultLoading
-              )
-            }
-          />
-        )}
-        {!snapshot &&
-          view !== "usage" &&
-          view !== "passwords" &&
-          view !== "settings" &&
-          vaultLoading}
-        {snapshot && (
-          <>
-            <div className="memory-slot" hidden={view !== "memory"}>
-              <Memory
-                tab={memoryTab}
-                onTabChange={changeTab}
-                focusNote={view === "memory" ? focusNote : ""}
-                selectedTopicId={view === "memory" ? topicId : ""}
-                conversation={navigation.current.conversation}
-                onActiveConversation={identifyConversation}
-                onConversationChange={changeConversation}
-                onSelectNote={selectNote}
-                showCalendar={() => go("calendar")}
-                showTasks={() => go("tasks")}
-                newRequest={newConversation}
-                calendarRevision={calendarRevision}
-                topics={topics}
-                showConnections={() => go("links")}
-                githubRepo={linked.repos[0]?.slug}
-                openGithub={() =>
-                  openGithub(linked.repos.length ? "manage" : "connect")
-                }
-                showGuide={() => setGuide(true)}
-                clearSamples={() => act(backend.clearSampleData)}
-                vaultBusy={busy}
-                provider={provider}
-                askMemory={askMemory}
-                active={view === "memory"}
-                prep={prep}
-                open={openTopic}
-                reload={reload}
-                report={report}
-                showSearch={() => setSearch(true)}
-                openHarvestRequest={harvestRequest}
-                journeyCard={
-                  !journeyFlags.dismissed ? (
-                    <SetupJourneyCard
-                      compact
-                      summary={computeJourney({
-                        discovery,
-                        topics,
-                        settings: snapshot?.settings ?? null,
-                        session,
-                        flags: journeyFlags,
-                      })}
-                      actions={{
-                        onConnectAi: () => go("links"),
-                        onHarvestMemory: () => {
-                          go("memory");
-                          setHarvestRequest((v) => v + 1);
-                        },
-                        onAskFirstQuestion: (question) => {
-                          if (question) setPrep({ question });
-                          changeTab("chat");
-                          go("memory");
-                        },
-                        onConnectWorkspace: () => go("mail"),
-                        onEnableBackup: () => openSettings("storage"),
-                      }}
-                    />
-                  ) : undefined
-                }
-              />
+        <Suspense
+          fallback={
+            <div className="page view-skeleton" role="status" aria-label={tr("Загрузка…", "Loading…")}>
+              <span /><span /><span />
             </div>
-            {view === "tasks" && (
-              <TasksView
-                topics={topics}
-                open={openTopic}
-                act={act}
-                busy={busy}
-              />
-            )}
-            {view === "topics" && (
-              <TopicView
-                modal={!!current && newNote === current.id}
-                setModal={(show) =>
-                  setNewNote(show && current ? current.id : null)
-                }
-                key={current?.id}
-                topic={current}
-                hierarchy={hierarchy}
-                open={openTopic}
-                focusNote={focusNote}
-                act={act}
-                busy={busy}
-              />
-            )}
-            {view === "mail" && (
-              <MailView
-                save={async (message, body) => {
-                  const target =
-                    topics.find((t) => t.id === "inbox") ??
-                    topics.find((t) => t.id === "today") ??
-                    topics[0];
-                  if (!target)
-                    throw new Error(
+          }
+        >
+          {view === "usage" && (
+            <UsageView
+              initialAgent={initialUsageAgent}
+              onAgentChange={setInitialUsageAgent}
+              dockAgents={dock.agents}
+              onQuotaSnapshot={dock.receive}
+            />
+          )}
+          {view === "passwords" && (
+            <PasswordsView covered={search || guide} />
+          )}
+          {view === "settings" && (
+            <SettingsView
+              tab={settingsTab ?? "appearance"}
+              openTab={openSettings}
+              collapsed={sidebarCollapsed}
+              setCollapsed={setSidebarCollapsed}
+              assistants={providers}
+              activeAssistant={provider.name}
+              openLinks={() => go("links")}
+              discoveryStatus={
+                discovery ? "ready" : discoveryFailed ? "error" : "loading"
+              }
+              profile={
+                <ProfileSettings
+                  session={session}
+                  avatarUrl={snapshot?.settings.avatar_data_url}
+                  onAvatarChange={saveAvatar}
+                  busy={accountBusy}
+                  changeAccount={changeAccount}
+                  cloudSync={syncAccount}
+                  logout={async () => updateSession(await backend.cloudLogout())}
+                />
+              }
+              storage={
+                snapshot ? (
+                  <Protection
+                    account={{
+                      session,
+                      busy: accountBusy,
+                      sync: () => changeAccount(() => syncAccount(true)),
+                    }}
+                    refreshDiscovery={refreshDiscovery}
+                    discovery={discovery}
+                    reload={reload}
+                    settings={snapshot.settings}
+                    save={save}
+                    busy={busy}
+                    report={report}
+                    vaultPath={snapshot.vault_path}
+                    brainReady={brainFolders.every(([id]) =>
+                      snapshot.topics.some((topic) => topic.id === id),
+                    )}
+                    applyBrain={() => act(backend.applyBrainStructure)}
+                  />
+                ) : (
+                  vaultLoading
+                )
+              }
+            />
+          )}
+          {!snapshot &&
+            view !== "usage" &&
+            view !== "passwords" &&
+            view !== "settings" &&
+            vaultLoading}
+          {snapshot && (
+            <>
+              <div className="memory-slot" hidden={view !== "memory"}>
+                <Memory
+                  tab={memoryTab}
+                  onTabChange={changeTab}
+                  focusNote={view === "memory" ? focusNote : ""}
+                  selectedTopicId={view === "memory" ? topicId : ""}
+                  conversation={navigation.current.conversation}
+                  onActiveConversation={identifyConversation}
+                  onConversationChange={changeConversation}
+                  onSelectNote={selectNote}
+                  showCalendar={() => go("calendar")}
+                  showTasks={() => go("tasks")}
+                  newRequest={newConversation}
+                  calendarRevision={calendarRevision}
+                  topics={topics}
+                  showConnections={() => go("links")}
+                  githubRepo={linked.repos[0]?.slug}
+                  openGithub={() =>
+                    openGithub(linked.repos.length ? "manage" : "connect")
+                  }
+                  showGuide={() => setGuide(true)}
+                  clearSamples={() => act(backend.clearSampleData)}
+                  vaultBusy={busy}
+                  provider={provider}
+                  askMemory={askMemory}
+                  active={view === "memory"}
+                  prep={prep}
+                  open={openTopic}
+                  reload={reload}
+                  report={report}
+                  showSearch={() => setSearch(true)}
+                  openHarvestRequest={harvestRequest}
+                  journeyCard={
+                    !journeyFlags.dismissed ? (
+                      <SetupJourneyCard
+                        compact
+                        summary={computeJourney({
+                          discovery,
+                          topics,
+                          settings: snapshot?.settings ?? null,
+                          session,
+                          flags: journeyFlags,
+                        })}
+                        actions={{
+                          onConnectAi: () => go("links"),
+                          onHarvestMemory: () => {
+                            go("memory");
+                            setHarvestRequest((v) => v + 1);
+                          },
+                          onAskFirstQuestion: (question) => {
+                            if (question) setPrep({ question });
+                            changeTab("chat");
+                            go("memory");
+                          },
+                          onConnectWorkspace: () => go("mail"),
+                          onEnableBackup: () => openSettings("storage"),
+                        }}
+                      />
+                    ) : undefined
+                  }
+                />
+              </div>
+              {view === "tasks" && (
+                <TasksView
+                  topics={topics}
+                  open={openTopic}
+                  act={act}
+                  busy={busy}
+                />
+              )}
+              {view === "topics" && (
+                <TopicView
+                  modal={!!current && newNote === current.id}
+                  setModal={(show) =>
+                    setNewNote(show && current ? current.id : null)
+                  }
+                  key={current?.id}
+                  topic={current}
+                  hierarchy={hierarchy}
+                  open={openTopic}
+                  focusNote={focusNote}
+                  act={act}
+                  busy={busy}
+                />
+              )}
+              {view === "mail" && (
+                <MailView
+                  save={async (message, body) => {
+                    const target =
+                      topics.find((t) => t.id === "inbox") ??
+                      topics.find((t) => t.id === "today") ??
+                      topics[0];
+                    if (!target)
+                      throw new Error(
+                        tr(
+                          "Создайте тему для сохранения писем.",
+                          "Create a topic to save emails.",
+                        ),
+                      );
+                    await backend.createNote(
+                      target.id,
+                      message.subject || tr("Письмо без темы", "Untitled email"),
+                      body,
+                      "Gmail",
+                    );
+                    report(
                       tr(
-                        "Создайте тему для сохранения писем.",
-                        "Create a topic to save emails.",
+                        `Письмо сохранено в теме «${target.title}».`,
+                        `Email saved to "${target.title}".`,
                       ),
                     );
-                  await backend.createNote(
-                    target.id,
-                    message.subject || tr("Письмо без темы", "Untitled email"),
-                    body,
-                    "Gmail",
-                  );
-                  report(
-                    tr(
-                      `Письмо сохранено в теме «${target.title}».`,
-                      `Email saved to "${target.title}".`,
-                    ),
-                  );
-                  void reload().catch((e) => report(errorMessage(e)));
-                }}
-                ask={(question) => {
-                  setPrep({ question });
-                  go("memory");
-                }}
-                report={report}
-              />
-            )}
-            {view === "calendar" && (
-              <CalendarView
-                topics={topics}
-                reload={reload}
-                open={openTopic}
-                configure={() => setCalendarPicker(true)}
-                revision={calendarRevision}
-                report={report}
-                ask={(question) => {
-                  setPrep({ question });
-                  changeTab("chat");
-                }}
-              />
-            )}
-            {view === "links" && (
-              <Connections
-                linked={linked}
-                openGithub={openGithub}
-                calendarRevision={calendarRevision}
-                onAssistantChange={assistantChanged}
-                configureCalendar={() => setCalendarPicker(true)}
-                openTopic={openTopic}
-                discovery={discovery}
-                refreshDiscovery={refreshDiscovery}
-                reload={reload}
-                report={report}
-                settings={snapshot.settings}
-                topics={topics}
-                save={save}
-                busy={busy}
-              />
-            )}
-          </>
-        )}
+                    void reload().catch((e) => report(errorMessage(e)));
+                  }}
+                  ask={(question) => {
+                    setPrep({ question });
+                    go("memory");
+                  }}
+                  report={report}
+                />
+              )}
+              {view === "calendar" && (
+                <CalendarView
+                  topics={topics}
+                  reload={reload}
+                  open={openTopic}
+                  configure={() => setCalendarPicker(true)}
+                  revision={calendarRevision}
+                  report={report}
+                  ask={(question) => {
+                    setPrep({ question });
+                    changeTab("chat");
+                  }}
+                />
+              )}
+              {view === "links" && (
+                <Connections
+                  linked={linked}
+                  openGithub={openGithub}
+                  calendarRevision={calendarRevision}
+                  onAssistantChange={assistantChanged}
+                  configureCalendar={() => setCalendarPicker(true)}
+                  openTopic={openTopic}
+                  discovery={discovery}
+                  refreshDiscovery={refreshDiscovery}
+                  reload={reload}
+                  report={report}
+                  settings={snapshot.settings}
+                  topics={topics}
+                  save={save}
+                  busy={busy}
+                />
+              )}
+            </>
+          )}
+        </Suspense>
       </div>
       <div
         ref={swipeIndicator}
@@ -1246,6 +1285,24 @@ function Workspace({
           open={openTopic}
           close={() => setSearch(false)}
         />
+      )}
+      {syncRefreshError && !notice && (
+        <div role="status" className="toast sync-refresh">
+          <span>
+            {lastSyncedAt && (
+              <time dateTime={lastSyncedAt.toISOString()}>
+                {tr("Синхронизация", "Last sync")} {lastSyncedAt.toLocaleTimeString(locale)}
+              </time>
+            )}
+            {tr("Часть данных не обновилась", "Some data couldn't be refreshed")}
+          </span>
+          <button className="pill" onClick={() => void refreshAfterSync(false)}>
+            {tr("Повторить", "Retry")}
+          </button>
+          <IconButton label={tr("Скрыть", "Dismiss")} onClick={() => setSyncRefreshError(false)}>
+            <X size={15} />
+          </IconButton>
+        </div>
       )}
       {notice && (
         <div role="status" className="toast">

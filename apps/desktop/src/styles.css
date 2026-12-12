@@ -1314,14 +1314,9 @@ details[open] summary > svg:last-child {
     padding-bottom: 8px;
   }
 }
-@media (max-width: 760px) {
+@media (width < 1020px) {
   .shell {
     grid-template-columns: var(--rail-width) minmax(0, 1fr);
-  }
-  .brand-name,
-  .topbar,
-  .brand-mark {
-    height: 52px;
   }
   .sidebar {
     display: none;
@@ -1341,6 +1336,13 @@ details[open] summary > svg:last-child {
     inset: 0;
     background: #0008;
     z-index: 4;
+  }
+}
+@media (max-width: 760px) {
+  .brand-name,
+  .topbar,
+  .brand-mark {
+    height: 52px;
   }
   .mobile-topics {
     display: grid;
@@ -1510,8 +1512,6 @@ details[open] summary > svg:last-child {
 }
 .sidebar-label .icon-button {
   margin-left: auto;
-  width: 24px;
-  height: 24px;
 }
 .clear-samples {
   color: var(--muted);
@@ -1637,7 +1637,7 @@ details[open] summary > svg:last-child {
 }
 
 /* Keep the bottom actions reachable in a compact desktop window. */
-@media (max-height: 760px) {
+@media (max-height: 800px) {
   .rail-links { padding-block: 10px; gap: 3px; }
   .rail-end { padding-bottom: 8px; }
 }
@@ -1655,7 +1655,13 @@ details[open] summary > svg:last-child {
 }
 .crumb { gap: 6px; }
 .history-buttons { gap: 1px; }
-.history-buttons .icon-button { width: 26px; }
+.crumb .icon-button,
+.rail .usage-dock-ring,
+.sidebar-label .icon-button {
+  width: 36px;
+  height: 36px;
+}
+.topbar .ai-select, .space-home { min-height: 36px; }
 .space-home, .task-group-link {
   border-radius: 6px;
   padding: 4px 6px;
@@ -1667,7 +1673,7 @@ details[open] summary > svg:last-child {
 .task-group-link { gap: 9px; margin-bottom: 6px; font-weight: 550; }
 .open-tasks section { margin: 24px 0; }
 
-@media (min-width: 761px) {
+@media (min-width: 1020px) {
   .shell { transition: grid-template-columns 200ms cubic-bezier(.32,.72,0,1); }
   .shell.sidebar-collapsed { grid-template-columns: var(--rail-width) 0px minmax(0, 1fr); }
   .sidebar {
@@ -1718,3 +1724,157 @@ details[open] summary > svg:last-child {
     transition: none;
   }
 }
+
+@media (max-height: 760px) {
+  .rail .rail-link { width: 36px; height: 36px; }
+  .rail-links {
+    gap: 2px;
+  }
+  .rail-end { gap: 2px; padding-bottom: 4px; }
+  .usage-dock-stack { gap: 2px; padding-block: 0; }
+  .rail .brand-mark, .topbar, .brand-name { height: 46px; }
+}
+@media (max-height: 650px) {
+  .rail:has(.usage-dock-item) .rail-links {
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  .rail .usage-dock-panel {
+    position: fixed;
+    bottom: 12px;
+    left: 68px;
+    max-height: calc(100dvh - 48px);
+    overflow-y: auto;
+  }
+}
+@media (max-height: 560px) {
+  .rail-links { padding-block: 0; gap: 0; }
+  .rail-end { gap: 0; }
+  .rail .brand-mark { height: 38px; }
+}
+@media (min-width: 1680px) {
+  .page.usage-page, .page.cal-page { max-width: min(88vw, 2160px); }
+}
+.view-skeleton {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  padding-top: 32px;
+}
+.view-skeleton span {
+  height: 82px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.view-skeleton span:first-child { width: 28%; height: 28px; }
+.sync-refresh { width: max-content; box-shadow: 0 4px 16px #0001; }
+.sync-refresh time { display: block; font-size: 11px; }
+.sync-refresh button { min-height: 36px; }
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --rail: #ece9e1;
+  --list: #f1efe9;
+  --canvas: #f6f4ef;
+  --surface: #ffffff;
+  --hover: #ece9e1;
+  --active: #e5e1d8;
+  --line: rgba(24, 22, 19, 0.10);
+  --text: #181715;
+  --muted: #635f58;
+  --faint: #746f66;
+  --accent: #d97416;
+  --accent-ink: #934608;
+  --tint: #fbe6cf;
+  --green: #20734e;
+  --danger: #a53627;
+}
+[data-theme="light"] * { scrollbar-color: #18161338 transparent; }
+[data-theme="light"] ::-webkit-scrollbar-thumb { background: #18161338; }
+[data-theme="light"] :focus-visible { outline-color: var(--accent); }
+[data-theme="light"] :is(
+  .primary, .send, .auth-submit, .mail-primary, .cal-google-signin,
+  .sj-cta, .tour-next, .feedback-submit-btn, .smart-hint-cta,
+  .update-banner-primary, .update-changelog-cta
+):not(.destructive) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+[data-theme="light"] :is(
+  .primary, .send, .auth-submit, .mail-primary, .cal-google-signin,
+  .sj-cta, .tour-next, .feedback-submit-btn, .smart-hint-cta,
+  .update-banner-primary, .update-changelog-cta
+):not(.destructive):hover:enabled {
+  background: #eb8728;
+  color: #fff;
+}
+[data-theme="light"] :is(
+  .topic-link, .crumb strong, .select-trigger.ai-select, .exchange > p,
+  .markdown-view, .auth-content label, .tour-copy p, .sj-title-wrap h3,
+  .sj-item-copy strong, .sj-active-copy strong, .sj-secondary, .sj-toggle-btn,
+  .smart-hint-copy strong, .harvest-card-body, .usage-tooltip span
+) { color: var(--text); }
+[data-theme="light"] :is(
+  .brand-name span, .slash, .sj-sub, .sj-item-copy p, .sj-active-copy p,
+  .sj-item.is-done .sj-item-copy strong, .sj-icon-btn, .sj-check,
+  .smart-hint-copy p, .loading-pill, .tour-progress, .tour-skip, .tour-back, .harvest-intro p
+) { color: var(--muted); }
+[data-theme="light"] :is(
+  .markdown-view a, .markdown-view :not(pre) > code, .select-option .select-check,
+  .ai-select > svg:first-child, .profile-upload, .sj-badge, .tour-checklist-label,
+  .tour-check-num, .harvest-provider, .harvest-privacy-title, .harvest-notice,
+  .update-changelog-tag, .voice-listening, .pw-action, .pw-url, .pw-row-shield, .pw-warning svg, .pw-access svg
+) { color: var(--accent-ink); }
+[data-theme="light"] :is(
+  .rail-link.selected, .overview.current, .icon-picker button[aria-pressed="true"], .glyph, .account-foot-icon, .profile-portrait,
+  .smart-hint-icon, .harvest-icon, .harvest-intro-icon, .harvest-pills button[aria-pressed="true"],
+  .pw-list-row > button[aria-current="true"], .pw-section-icon, .pw-warning,
+  .pw-source-card:has(:checked), .pw-empty > svg
+) {
+  background: var(--tint);
+  color: var(--accent-ink);
+  border-color: var(--line);
+}
+[data-theme="light"] :is(
+  .select-trigger, .select-popup, .toast, .update-changelog-body, .loading-pill, .auth-tabs::before, .auth-content input,
+  .auth-content, .profile-sound-options input:checked + span, .tour-panel, .links-card, .sj-card,
+  .smart-hint, .harvest-intro, .pw-card, .pw-access, .pw-search, .pw-filters,
+  .usage-tooltip, .usage-refresh, .usage-quotas-refresh, .usage-plans, .usage-dock-panel,
+  .usage-dock-loading, .usage-dock-refresh, .quota-auth-hint--compact, .quota-cmd-pill
+) {
+  background: var(--surface);
+  border-color: var(--line);
+}
+[data-theme="light"] :is(.modal, .search-input, .search-trigger kbd, .composer, .composer-tools .divider) {
+  border-color: var(--line);
+}
+[data-theme="light"] :is(.auth-screen, .pw-view, .usage-page) {
+  --usage-surface: var(--surface);
+  background: var(--canvas);
+}
+[data-theme="light"] :is(
+  .auth-tabs, .profile-sound-options, .mail-sheen, .usage-dock-meter, .topic-link i, .usage-switch, .usage-emblem,
+  .pw-btn:not(.primary, .destructive), .pw-list-row > button:hover:not([aria-current]),
+  .rail :is(.rail-link, .brand-mark):is(:hover, :focus-visible)
+) { background: var(--hover); }
+[data-theme="light"] :is(.pw-filters button[aria-pressed="true"], .usage-switch button[aria-pressed="true"]) {
+  background: var(--active);
+  color: var(--text);
+}
+[data-theme="light"] .rail [data-tooltip]::after,
+[data-theme="light"] .tour-hero,
+[data-theme="light"] .pw-btn.destructive { color: #fff; }
+[data-theme="light"] .switch:not(.on) { background: #bbb6ac; }
+[data-theme="light"] .switch span { background: white; }
+[data-theme="light"] :is(.auth-error, .pw-error, .pw-danger, .folder-menu .danger, .ne-error) { color: var(--danger); }
+[data-theme="light"] :is(.pw-notice, .sj-badge-ok, .sj-item.is-done .sj-check) { color: var(--green); }
+[data-theme="light"] .auth-atmosphere { opacity: .12; }
+[data-theme="light"] .auth-content { box-shadow: 0 14px 44px #49351f12; }
+[data-theme="light"] .auth-trust li {
+  background: var(--hover);
+  color: var(--muted);
+}
+[data-theme="light"] .auth-trust svg { color: var(--accent-ink); }
