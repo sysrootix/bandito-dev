@@ -1138,3 +1138,157 @@ async fn privacy_first_visit_analytics_separates_humans_and_bots_and_computes_fu
 
     server.task.abort();
 }
+
+mod vault {
+    use super::*;
+    use axum::{
+        body::{to_bytes, Body},
+        http::Request,
+        response::Response,
+        Router,
+    };
+    use flate2::{read::GzDecoder, write::GzEncoder, Compression};
+    use futures_util::StreamExt;
+    use std::time::Duration;
+    use tokio::time::timeout;
+    use tower::ServiceExt;
+
+    async fn send(app: &Router, request: Request<Body>, expected: StatusCode) -> Response {
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), expected);
+        response
+    }
+
+    async fn json_body(response: Response) -> Value {
+        let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    async fn register(app: &Router, email: &str) -> String {
+        let request = Request::post("/api/v1/auth/register")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"email": email,"password":"test-password"}).to_string(),
+            ))
+            .unwrap();
+        token(&json_body(send(app, request, StatusCode::CREATED).await).await).to_owned()
+    }
+
+    fn push(token: &str, base: u64) -> Request<Body> {
+        let body = json!({"base_version":base, "device_name":"Mac", "payload_json":"[]"});
+        Request::post("/api/v1/sync/push")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn gzip_negotiation_and_legacy_routes() {
+        let dir = TempDir::new().unwrap();
+        let app = router(dir.path()).unwrap();
+        let token = register(&app, "gzip@example.org").await;
+        let payload = "# Папка\n".repeat(4096);
+        let upload = |method: Method, path: &str, body: Body| {
+            Request::builder()
+                .method(method)
+                .uri(format!("/api/v1/{path}"))
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .header("content-encoding", "gzip")
+                .body(body)
+                .unwrap()
+        };
+        let bad = upload(Method::POST, "vault", "broken".into());
+        let error = json_body(send(&app, bad, StatusCode::BAD_REQUEST).await).await;
+        assert_eq!(error["error"], "invalid_gzip");
+
+        for (base, method, path) in [
+            (0, Method::PUT, "vault"),
+            (1, Method::POST, "vault"),
+            (2, Method::POST, "sync/push"),
+        ] {
+            let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+            let update = json!({"base_version":base, "device_name":"Mac", "payload_json":payload});
+            serde_json::to_writer(&mut gzip, &update).unwrap();
+            let request = upload(method, path, gzip.finish().unwrap().into());
+            let saved = json_body(send(&app, request, StatusCode::OK).await).await;
+            assert_eq!(saved["version"], base + 1);
+        }
+        for path in ["vault", "sync/pull"] {
+            let get = || {
+                Request::get(format!("/api/v1/{path}"))
+                    .header("authorization", format!("Bearer {token}"))
+            };
+            let plain = send(&app, get().body(Body::empty()).unwrap(), StatusCode::OK).await;
+            assert!(!plain.headers().contains_key("content-encoding"));
+            let snapshot = json_body(plain).await;
+            assert_eq!(snapshot["payload_json"], payload);
+            let encoded = |coding: &str| {
+                get()
+                    .header("accept-encoding", coding)
+                    .body(Body::empty())
+                    .unwrap()
+            };
+            let declined = send(&app, encoded("gzip;q=0"), StatusCode::OK).await;
+            assert!(!declined.headers().contains_key("content-encoding"));
+            let zipped = send(&app, encoded("br, gzip"), StatusCode::OK).await;
+            assert_eq!(zipped.headers()["content-encoding"], "gzip");
+            let bytes = to_bytes(zipped.into_body(), payload.len() / 4)
+                .await
+                .unwrap();
+            let decoded: Value = serde_json::from_reader(GzDecoder::new(&bytes[..])).unwrap();
+            assert_eq!(decoded, snapshot);
+        }
+    }
+
+    #[tokio::test]
+    async fn events_are_authenticated_user_scoped_and_resume_at_latest_version() {
+        let dir = TempDir::new().unwrap();
+        let app = router(dir.path()).unwrap();
+        let events = || Request::get("/api/v1/events");
+        send(
+            &app,
+            events().body(Body::empty()).unwrap(),
+            StatusCode::UNAUTHORIZED,
+        )
+        .await;
+        let a = register(&app, "a@example.org").await;
+        let b = register(&app, "b@example.org").await;
+        let subscribe = || {
+            send(
+                &app,
+                events()
+                    .header("authorization", format!("Bearer {a}"))
+                    .body(Body::empty())
+                    .unwrap(),
+                StatusCode::OK,
+            )
+        };
+        let response = subscribe().await;
+        assert_eq!(response.headers()["content-type"], "text/event-stream");
+        let mut stream = response.into_body().into_data_stream();
+        send(&app, push(&b, 0), StatusCode::OK).await;
+        send(&app, push(&a, 1), StatusCode::CONFLICT).await;
+        assert!(timeout(Duration::from_millis(150), stream.next())
+            .await
+            .is_err());
+
+        send(&app, push(&a, 0), StatusCode::OK).await;
+        let first = timeout(Duration::from_secs(3), stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(first, "event: vault_updated\ndata: {\"version\":1}\n\n");
+        drop(stream);
+        send(&app, push(&a, 1), StatusCode::OK).await;
+        let mut resumed = subscribe().await.into_body().into_data_stream();
+        let latest = timeout(Duration::from_secs(3), resumed.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(latest, "event: vault_updated\ndata: {\"version\":2}\n\n");
+    }
+}

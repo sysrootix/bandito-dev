@@ -239,6 +239,28 @@ impl LinkedImport<'_> {
         Ok(())
     }
 
+    /// Explicit removal of a linked subtree, including its local descendants.
+    /// Return the affected IDs so the caller can validate its path mapping
+    /// before the changes and outbound intent are committed together.
+    pub fn remove_subtree(&mut self, root: &str) -> Result<BTreeSet<String>> {
+        let topics = storage::list_metadata(self.vault.root())?;
+        let order = storage::tree_order(&topics, |t| {
+            (&t.id, t.parent_id.as_deref(), t.private_by_default)
+        })?;
+        let mut ids = BTreeSet::new();
+        for (index, _, _) in order {
+            let topic = &topics[index];
+            if topic.id == root || topic.parent_id.as_ref().is_some_and(|id| ids.contains(id)) {
+                ensure!(topic.id != "today", "cannot delete the main topic");
+                ids.insert(topic.id.clone());
+                self.batch.delete_topic(&topic.id)?;
+                self.removed_topics.insert(topic.id.clone());
+            }
+        }
+        ensure!(!ids.is_empty(), "unknown topic");
+        Ok(ids)
+    }
+
     /// Candidates are ordered deepest first. Only remove empty leaves of the
     /// actual vault tree, including staged note deletions from this pull.
     pub fn prune_empty_folders(&mut self, candidates: &[String]) -> Result<BTreeSet<String>> {

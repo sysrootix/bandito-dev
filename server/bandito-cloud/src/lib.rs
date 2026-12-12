@@ -1,6 +1,7 @@
 mod admin;
 mod auth;
 mod db;
+mod events;
 mod feedback;
 pub mod model;
 pub mod oauth;
@@ -27,7 +28,8 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::sync::{RwLock, Semaphore};
+use tokio::sync::{broadcast, RwLock, Semaphore};
+use tower_http::compression::{CompressionLayer, CompressionLevel};
 use tower_http::{cors::CorsLayer, set_header::SetResponseHeaderLayer, trace::TraceLayer};
 
 pub const MAX_PAYLOAD_BYTES: usize = 256 * 1024 * 1024;
@@ -100,6 +102,7 @@ struct DownloadQuery {
 #[derive(Clone)]
 struct App {
     db: db::Db,
+    changes: broadcast::Sender<events::VaultChanged>,
     google: Option<oauth::GoogleOAuth>,
     admin_token: Option<Arc<String>>,
     passwords: Arc<Semaphore>,
@@ -213,12 +216,21 @@ fn router_with_options(
         google,
         admin_token,
         db: db::Db::new(data_dir)?,
+        changes: broadcast::channel(256).0,
         passwords: Arc::new(Semaphore::new(2)),
         dummy_hash: Arc::new(auth::hash_password(&uuid::Uuid::new_v4().to_string())?),
         http,
         releases_api_url: Arc::new(releases_api_url.to_owned()),
         release_cache: Arc::new(RwLock::new(None)),
     };
+    let pull = get(sync::pull).layer(CompressionLayer::new().quality(CompressionLevel::Fastest));
+    let push = post(sync::push)
+        .put(sync::push)
+        .layer(DefaultBodyLimit::max(MAX_PUSH_BODY))
+        .layer(from_fn_with_state(
+            Arc::new(Semaphore::new(2)),
+            limit_uploads,
+        ));
     let api = Router::new()
         .route("/auth/register", post(auth::register))
         .route("/auth/login", post(auth::login))
@@ -237,17 +249,11 @@ fn router_with_options(
             post(admin::update_feedback_status),
         )
         .route("/admin/feedback/{id}", delete(admin::delete_feedback))
-        .route("/sync/pull", get(sync::pull))
+        .route("/events", get(events::subscribe))
         .layer(DefaultBodyLimit::max(16 * 1024))
-        .route(
-            "/sync/push",
-            post(sync::push)
-                .layer(DefaultBodyLimit::max(MAX_PUSH_BODY))
-                .layer(from_fn_with_state(
-                    Arc::new(Semaphore::new(2)),
-                    limit_uploads,
-                )),
-        )
+        .route("/sync/pull", pull.clone())
+        .route("/sync/push", push.clone())
+        .route("/vault", pull.merge(push))
         .layer(SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-store"),
@@ -323,8 +329,8 @@ fn router_with_options(
         .method_not_allowed_fallback(|| async { ApiError(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed") })
         .layer(CorsLayer::new()
             .allow_origin(HeaderValue::from_static("https://bandito.dev"))
-            .allow_methods([Method::GET, Method::POST, Method::DELETE])
-            .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]))
+            .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
+            .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::CONTENT_ENCODING]))
         .layer(TraceLayer::new_for_http().make_span_with(|req: &Request| {
             tracing::info_span!("http", method = %req.method(), route = req.extensions().get::<axum::extract::MatchedPath>().map(|p| p.as_str()).unwrap_or("unmatched"))
         }))

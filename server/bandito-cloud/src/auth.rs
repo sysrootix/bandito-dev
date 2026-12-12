@@ -16,7 +16,7 @@ use crate::{model::*, now, ApiError, App, Body, Result};
 
 pub(crate) struct Session {
     pub user_id: String,
-    token_hash: String,
+    pub(crate) token_hash: String,
 }
 
 impl FromRequestParts<App> for Session {

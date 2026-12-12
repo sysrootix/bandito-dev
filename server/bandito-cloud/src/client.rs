@@ -3,8 +3,10 @@
 //! On conflict, preserve local edits until the caller merges or explicitly forces a push.
 
 use crate::model::*;
+use flate2::{write::GzEncoder, Compression};
 use reqwest::{redirect::Policy, Client, Method, RequestBuilder, Response, StatusCode, Url};
 use serde::{de::DeserializeOwned, Deserialize};
+use std::io::Write;
 use std::{fmt, net::IpAddr, time::Duration};
 
 #[derive(Debug)]
@@ -127,17 +129,79 @@ impl CloudClient {
         .await
     }
 
-    pub async fn pull(&self, token: &str) -> Result<Snapshot, Error> {
-        decode(self.request(Method::GET, "sync/pull").bearer_auth(token)).await
+    /// A stream has no overall deadline. Two missed heartbeats indicate a dead link.
+    pub async fn events(&self, token: &str) -> Result<Response, Error> {
+        let mut url = self.origin.clone();
+        url.set_path("/api/v1/events");
+        let response = Client::builder()
+            .redirect(Policy::none())
+            .connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(55))
+            .build()?
+            .get(url)
+            .header("accept", "text/event-stream")
+            .bearer_auth(token)
+            .send()
+            .await?;
+        checked(response).await
     }
 
-    pub async fn push(&self, token: &str, update: &Push) -> Result<PushResult, Error> {
-        let response = self
+    pub async fn pull(&self, token: &str) -> Result<Snapshot, Error> {
+        decode(
+            self.request(Method::GET, "sync/pull")
+                .header("accept-encoding", "gzip")
+                .bearer_auth(token),
+        )
+        .await
+    }
+
+    fn push_request(&self, token: &str, update: &Push) -> Result<reqwest::Request, Error> {
+        let mut request = self
             .request(Method::POST, "sync/push")
             .bearer_auth(token)
             .json(update)
-            .send()
-            .await?;
+            .build()?;
+        // The legacy JSON envelope may exceed the gzip decoder's strict inflated limit.
+        let compressed = request
+            .body()
+            .and_then(|body| body.as_bytes())
+            .filter(|body| body.len() <= crate::MAX_PAYLOAD_BYTES)
+            .and_then(|body| {
+                let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+                encoder.write_all(body).ok()?;
+                encoder.finish().ok()
+            });
+        if let Some(bytes) = compressed {
+            request.headers_mut().insert(
+                "content-encoding",
+                reqwest::header::HeaderValue::from_static("gzip"),
+            );
+            *request.body_mut() = Some(bytes.into());
+        }
+        Ok(request)
+    }
+
+    pub async fn push(&self, token: &str, update: &Push) -> Result<PushResult, Error> {
+        let request = self.push_request(token, update)?;
+        let gzip = request.headers().contains_key("content-encoding");
+        let mut response = self.http.execute(request).await?;
+        // Pre-gzip servers reject encoded JSON before any write. Never replay an
+        // ambiguous transport failure, conflict or server error.
+        if gzip
+            && matches!(
+                response.status(),
+                StatusCode::BAD_REQUEST
+                    | StatusCode::UNSUPPORTED_MEDIA_TYPE
+                    | StatusCode::UNPROCESSABLE_ENTITY
+            )
+        {
+            response = self
+                .request(Method::POST, "sync/push")
+                .bearer_auth(token)
+                .json(update)
+                .send()
+                .await?;
+        }
         if response.status() == StatusCode::CONFLICT {
             return Ok(PushResult::Conflict(response.json().await?));
         }
@@ -164,4 +228,29 @@ async fn checked(response: Response) -> Result<Response, Error> {
         .map(|body| body.error)
         .unwrap_or_else(|_| "unexpected_response".into());
     Err(Error::Api { status, error })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compressed_push_preserves_json_envelope_and_auth() {
+        let client = CloudClient::new("https://example.org").unwrap();
+        let update = Push {
+            base_version: 8,
+            force: false,
+            device_name: "Desktop".into(),
+            payload_json: serde_json::to_string(&"# Тест\n".repeat(4096)).unwrap(),
+        };
+        let request = client.push_request("session", &update).unwrap();
+        assert_eq!(request.headers()["authorization"], "Bearer session");
+        assert_eq!(request.headers()["content-encoding"], "gzip");
+        assert_eq!(request.headers()["content-type"], "application/json");
+        let bytes = request.body().unwrap().as_bytes().unwrap();
+        assert!(bytes.len() < update.payload_json.len() / 6);
+        let decoded: serde_json::Value =
+            serde_json::from_reader(flate2::read::GzDecoder::new(bytes)).unwrap();
+        assert_eq!(decoded, serde_json::to_value(update).unwrap());
+    }
 }
