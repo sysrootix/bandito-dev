@@ -1,4 +1,8 @@
-import "./lib/theme";
+import { setTheme } from "./lib/theme";
+import { activeQuotaWindows } from "./lib/usageData";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { QuickCaptureModal } from "./components/QuickCaptureModal";
 import { useAutoHarvest } from "./lib/autoHarvest";
 import {
   lazy,
@@ -6,6 +10,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useEffectEvent,
   useMemo,
   useReducer,
   useRef,
@@ -135,6 +140,7 @@ export default function App() {
       setNewAccount(false);
       setJustLoggedIn(false);
       setCacheScope(null);
+      if (isDesktop) void invoke("update_tray_quota_summary", { label: "AI quota —" }).catch(() => {});
     }
     setSession(next);
     setStatusError("");
@@ -246,6 +252,22 @@ function Workspace({
   const [lastSettingsTab, setLastSettingsTab] = useState(rememberedSettingsTab);
   const [initialUsageAgent, setInitialUsageAgent] = useState<string>();
   const dock = useDockSnapshot();
+  useEffect(() => {
+    if (!isDesktop) return;
+    const update = () => {
+      const quotas = dock.agents.flatMap((agent) => {
+        const windows = activeQuotaWindows(agent);
+        if (!windows.length) return [];
+        const remaining = windows.map((q) => Math.round(Math.min(100, Math.max(0, q.remainingPercent))) + "%");
+        return [agent.name + " " + remaining.join(" / ")];
+      });
+      const label = tr("Остаток квоты ИИ · ", "AI remaining · ") + (quotas.join(" · ") || "—");
+      void invoke("update_tray_quota_summary", { label }).catch(() => {});
+    };
+    update();
+    const timer = setInterval(update, 60_000);
+    return () => clearInterval(timer);
+  }, [dock.agents, tr]);
   const [createParent, setCreateParent] = useState<string | null>(null);
   const [guide, setGuide] = useState(() => newAccount || showWelcome());
   const [discovery, setDiscovery] = useState<DiscoveryReport | null>(null);
@@ -298,6 +320,12 @@ function Workspace({
       /* The preference still applies to this window. */
     }
   }, [sidebarCollapsed]);
+  const [capture, setCapture] = useState(false);
+  const openCapture = useCallback(() => {
+    setDrawer(false);
+    setSearch(false);
+    setCapture(true);
+  }, []);
   const [search, setSearch] = useState(false),
     [drawer, setDrawer] = useState(false),
     [providerId, setProviderId] = useState("");
@@ -551,8 +579,15 @@ function Workspace({
   );
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || guide) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || guide) return;
       if (event.key === "Escape") setDrawer(false);
+      if (event.altKey && event.code === "Space" && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
+        event.preventDefault();
+        if (event.repeat || capture) return;
+        if (isDesktop) void invoke("quick_capture").catch(openCapture);
+        else openCapture();
+        return;
+      }
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey)
         return;
       const matches = (key: string, code: string) =>
@@ -586,6 +621,8 @@ function Workspace({
     return () => window.removeEventListener("keydown", handler);
   }, [
     guide,
+    capture,
+    openCapture,
     search,
     snapshot,
     current,
@@ -758,6 +795,30 @@ function Workspace({
       );
     }
   }
+  const syncing = useRef(false);
+  const syncNow = async () => {
+    if (syncing.current || justLoggedIn) return;
+    syncing.current = true;
+    try {
+      await syncAccount(true);
+    } catch (cause) {
+      report(errorMessage(cause));
+    } finally {
+      syncing.current = false;
+    }
+  };
+  const traySync = useEffectEvent(() => void syncNow());
+  useEffect(() => {
+    if (!isDesktop) return;
+    const listeners = [
+      listen("bandito:quick-capture", openCapture, { target: "main" }),
+      listen("bandito:tray-sync", () => traySync(), { target: "main" }),
+    ];
+    for (const listener of listeners) void listener.catch(() => {});
+    return () => {
+      for (const listener of listeners) void listener.then((off) => off()).catch(() => {});
+    };
+  }, [openCapture]);
   const vaultLoading = (
     <div className="page">
       <h2>{loadError || tr("Открываем память…", "Opening memory…")}</h2>
@@ -999,10 +1060,11 @@ function Workspace({
             />
           )}
           {view === "passwords" && (
-            <PasswordsView covered={search || guide} />
+            <PasswordsView covered={search || capture || guide} />
           )}
           {view === "settings" && (
             <SettingsView
+              key={document.documentElement.dataset.theme}
               tab={settingsTab ?? "appearance"}
               openTab={openSettings}
               collapsed={sidebarCollapsed}
@@ -1279,8 +1341,42 @@ function Workspace({
           }}
         />
       )}
+      {capture && snapshot && (
+        <QuickCaptureModal
+          topics={topics}
+          initial={current?.id}
+          close={() => setCapture(false)}
+          ask={(question) => {
+            setCapture(false);
+            setPrep({ question });
+            changeTab("chat");
+          }}
+          saved={(message) => {
+            setCapture(false);
+            report(message);
+            void reload().catch((cause) => report(errorMessage(cause)));
+          }}
+        />
+      )}
       {search && (
         <Search
+          command={(id) => {
+            switch (id) {
+              case "note":
+                if (current) {
+                  openTopic(current.id);
+                  setNewNote(current.id);
+                } else setCreateParent("");
+                break;
+              case "capture": openCapture(); break;
+              case "sync": void syncNow(); break;
+              case "theme":
+                setTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
+                break;
+              case "settings": openSettings(); break;
+              default: go(id);
+            }
+          }}
           topics={topics}
           open={openTopic}
           close={() => setSearch(false)}
