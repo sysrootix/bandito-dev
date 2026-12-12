@@ -352,7 +352,25 @@ function Reader({
     savingLock.current = true;
     setSaving(true);
     try {
-      await save(selected, content);
+      const markdown = thread?.messages
+        .map((m) =>
+          [
+            "## " + formatTimestamp(m.date, locale),
+            "**" + tr("От", "From") + "** · " + m.from,
+            "**" + tr("Кому", "To") + "** · " + m.to,
+            "**" + tr("Ящик", "Inbox") + "** · " + m.accountEmail,
+            m.body.trim(),
+          ].join("\n\n"),
+        )
+        .join("\n\n---\n\n");
+      if (!markdown) return;
+      await save(
+        selected,
+        "# " +
+          (selected.subject || tr("Без темы", "No subject")) +
+          "\n\n" +
+          markdown,
+      );
       setSaved(true);
     } catch (e) {
       report(errorMessage(e));
@@ -426,13 +444,16 @@ function Reader({
           <div className="mail-tools">
             <button
               className="mail-plain"
-              disabled={saving || saved}
+              style={{ color: saved ? "var(--green)" : undefined }}
+              disabled={saving || saved || !thread?.messages.length}
               onClick={saveThread}
             >
               <Bookmark size={14} />
               {saved
                 ? tr("Сохранено", "Saved")
-                : tr("Сохранить в память", "Save to memory")}
+                : saving
+                  ? "…"
+                  : tr("В память", "Save to memory")}
             </button>
             <button
               className="mail-plain"

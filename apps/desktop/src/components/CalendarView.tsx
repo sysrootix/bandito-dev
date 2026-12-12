@@ -680,14 +680,36 @@ export function CalendarView({
     }
   }
 
+  const [savedNotes, setSavedNotes] = useState(new Map<string, string>());
+  const eventKey = (event: CalendarEventItem) =>
+    JSON.stringify([
+      event.provider,
+      event.sourceTitle,
+      event.calendarName,
+      event.id,
+      event.date,
+      event.startTime,
+    ]);
+  const savedNote = detail && savedNotes.get(eventKey(detail.original));
   function createNote(event: CalendarEventItem) {
     if (!noteTopic) return;
     void save(async () => {
+      const attendees = (event as CalendarEventItem & { attendees?: string[] })
+        .attendees;
       const body = [
-        eventDates(event, fullDate) + " · " + eventTime(event, tr),
+        "# " + event.title,
+        "**" +
+          eventDates(event, fullDate) +
+          " · " +
+          eventTime(event, tr) +
+          "**",
         event.calendarName,
+        attendees?.length &&
+          tr("Участники", "Attendees") + " · " + attendees.join(", "),
         event.location,
-        event.notes,
+        event.conferenceUrl,
+        event.notes &&
+          "## " + tr("Описание", "Description") + "\n\n" + event.notes,
       ]
         .filter(Boolean)
         .join("\n\n");
@@ -699,8 +721,8 @@ export function CalendarView({
         body,
         event.calendarName || tr("Календарь", "Calendar"),
       );
+      setSavedNotes((prev) => new Map(prev).set(eventKey(event), note.id));
       await reload();
-      open(noteTopic.id, note.id);
     });
   }
 
@@ -1271,10 +1293,17 @@ export function CalendarView({
                   type="button"
                   className="primary"
                   disabled={!noteTopic || busy}
-                  onClick={() => createNote(detail.original)}
+                  style={{ color: "#ffffff" }}
+                  onClick={() =>
+                    savedNote && noteTopic
+                      ? open(noteTopic.id, savedNote)
+                      : createNote(detail.original)
+                  }
                 >
                   <SquarePen size={15} />{" "}
-                  {tr("Создать конспект", "Create notes")}
+                  {savedNote
+                    ? tr("Сохранено · Открыть", "Saved · Open")
+                    : tr("В память", "Save to memory")}
                 </button>
                 <button
                   type="button"

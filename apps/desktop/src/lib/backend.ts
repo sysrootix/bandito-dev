@@ -111,7 +111,62 @@ function desktopGoogle(): never {
 let connectingGoogle: Promise<GoogleAccount> | null = null;
 const accountsChanged = () =>
   window.dispatchEvent(new Event("google-accounts-changed"));
+
+// Reuse the app's loaded topics for links without retaining a signed-out vault.
+let loadedTopics: WeakRef<Topic[]> | undefined;
+let snapshotSequence = 0;
+const topicListeners = new Set<(topics: Topic[]) => void>();
+export function watchTopics(listener: (topics: Topic[]) => void) {
+  const topics = loadedTopics?.deref();
+  if (topics) listener(topics);
+  topicListeners.add(listener);
+  return () => {
+    topicListeners.delete(listener);
+  };
+}
+async function snapshot() {
+  const sequence = ++snapshotSequence;
+  const result = await call<VaultSnapshot>("get_snapshot", {}, () => demo!);
+  if (sequence === snapshotSequence) {
+    loadedTopics = new WeakRef(result.topics);
+    for (const listener of topicListeners) listener(result.topics);
+  }
+  return result;
+}
+
+export type Revision = { revision_id: string; note: Note };
+// Both editor forms call updateNote synchronously in their submit handlers.
+// Reuse their busy guards, reload and close logic for a restore. Never leave
+// a pending revision behind if validation or a busy parent rejects the submit.
+let submittedRevision: Revision | undefined;
+export function submitRevision(form: HTMLFormElement, revision: Revision) {
+  submittedRevision = revision;
+  try {
+    form.requestSubmit();
+    return !submittedRevision;
+  } finally {
+    submittedRevision = undefined;
+  }
+}
+
 export const backend = {
+  getNoteHistory: (noteId: string) =>
+    call<Revision[]>("get_note_history", { noteId }, () => []),
+  restoreNoteVersion: (topicId: string, noteId: string, revisionId: string) =>
+    invoke<Note>("restore_note_version", { topicId, noteId, revisionId }),
+  pingMcpServer: () =>
+    call<{
+      ok: boolean;
+      latency_ms: number;
+      tools_count: number;
+      error: string | null;
+    }>("ping_mcp_server", {}, () => ({
+      ok: false,
+      latency_ms: 0,
+      tools_count: 0,
+      error: "Desktop only",
+    })),
+  exportVaultObsidianZip: () => invoke<boolean>("export_vault_obsidian_zip"),
   connectGoogleAccount: () => {
     connectingGoogle ??= call<GoogleAccount>(
       "connect_google_account",
@@ -359,7 +414,7 @@ export const backend = {
     call<CloudSyncResult>("cloud_sync_resolve", { direction }, () =>
       demoCloudSync(demo!),
     ),
-  snapshot: () => call<VaultSnapshot>("get_snapshot", {}, () => demo!),
+  snapshot,
   status: () => call<SyncStatus>("get_sync_status", {}, () => demoSync),
   createTopicCustom: (
     title: string,
@@ -405,15 +460,23 @@ export const backend = {
       item.updated_at = note.updated_at;
       return note;
     }),
-  updateNote: (topicId: string, noteId: string, body: string) =>
-    call<Note>("update_note", { topicId, noteId, body }, () => {
+  updateNote: (topicId: string, noteId: string, body: string): Promise<Note> => {
+    if (submittedRevision) {
+      const { note, revision_id } = submittedRevision;
+      if (note.topic_id !== topicId || note.id !== noteId)
+        return Promise.reject(new Error("Revision belongs to a different note"));
+      submittedRevision = undefined;
+      return backend.restoreNoteVersion(topicId, noteId, revision_id);
+    }
+    return call<Note>("update_note", { topicId, noteId, body }, () => {
       const item = topic(topicId);
       const note = item.notes.find((n) => n.id === noteId);
       if (!note) throw new Error("Заметка не найдена");
       note.body = body;
       note.updated_at = item.updated_at = now();
       return note;
-    }),
+    });
+  },
   addTask: (topicId: string, text: string, source: string) =>
     call<TaskItem>("add_task", { topicId, text, source }, () => {
       const task = { id: crypto.randomUUID(), text, source, done: false };

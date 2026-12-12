@@ -3,12 +3,15 @@ mod apple_notes;
 mod attachments;
 mod calendar;
 mod cloud;
+mod diagnostics;
 mod discovery;
+mod export_zip;
 mod folder;
 mod gemini_logs;
 mod github_repo;
 mod google_oauth;
 mod harvest;
+mod history;
 mod mail;
 mod passwords;
 mod speech;
@@ -284,6 +287,7 @@ async fn update_note(
     body: String,
 ) -> Result<Note> {
     github_repo::edit_note(app, state, move |vault| {
+        history::record(vault, &topic_id, &note_id, &body).map_err(|e| e.to_string())?;
         github_repo::save_note_deferred(
             vault,
             &topic_id,
@@ -804,6 +808,10 @@ pub fn run() {
             delete_topic,
             clear_sample_data,
             update_note,
+            history::get_note_history,
+            history::restore_note_version,
+            diagnostics::ping_mcp_server,
+            export_zip::export_vault_obsidian_zip,
             attachments::pick_and_save_attachment,
             attachments::read_attachment_preview,
             attachments::download_attachment,
