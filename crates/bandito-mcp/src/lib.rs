@@ -17,6 +17,8 @@ impl RpcError {
     }
 }
 
+const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+
 type RpcResult = std::result::Result<Value, RpcError>;
 
 /// Model Context Protocol (JSON-RPC 2.0) server backed by a Bandito Vault.
@@ -42,6 +44,11 @@ impl McpServer {
     }
 
     fn secrets(&self) -> std::result::Result<bandito_secrets::SecretVault, RpcError> {
+        let lock = self.vault.root().join(".bandito/password-lock.json");
+        if !matches!(std::fs::symlink_metadata(lock), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Err(RpcError(-32001, "Password vault is locked".into()));
+        }
         bandito_secrets::SecretVault::for_vault(self.vault.root())
             .map_err(|_| RpcError(-32603, "Could not open the credential vault".into()))
     }
@@ -95,6 +102,9 @@ impl McpServer {
                     .to_string(),
             )
         };
+        if frame.len() > MAX_MESSAGE_BYTES {
+            return error(-32600, "Message exceeds 4 MiB");
+        }
         let message: Value = match serde_json::from_slice(frame) {
             Ok(message) => message,
             Err(_) => return error(-32700, "Parse error"),
@@ -123,14 +133,40 @@ impl McpServer {
         Some(reply.to_string())
     }
 
-    pub fn run_stdio<R: BufRead, W: Write>(&self, reader: R, mut writer: W) -> Result<()> {
-        for frame in reader.split(b'\n') {
-            if let Some(reply) = self.handle_frame(&frame?) {
+    pub fn run_stdio<R: BufRead, W: Write>(&self, mut reader: R, mut writer: W) -> Result<()> {
+        let mut frame = Vec::new();
+        loop {
+            frame.clear();
+            let mut oversized = false;
+            loop {
+                let buf = reader.fill_buf()?;
+                if buf.is_empty() {
+                    if frame.is_empty() && !oversized {
+                        return Ok(());
+                    }
+                    break;
+                }
+                let end = buf.iter().position(|&b| b == b'\n');
+                let n = end.unwrap_or(buf.len());
+                oversized |= n > MAX_MESSAGE_BYTES - frame.len();
+                if !oversized {
+                    frame.extend_from_slice(&buf[..n]);
+                }
+                reader.consume(n + usize::from(end.is_some()));
+                if end.is_some() {
+                    break;
+                }
+            }
+            let reply = if oversized {
+                Some(json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Message exceeds 4 MiB"}}).to_string())
+            } else {
+                self.handle_frame(&frame)
+            };
+            if let Some(reply) = reply {
                 writeln!(writer, "{reply}")?;
                 writer.flush()?;
             }
         }
-        Ok(())
     }
 }
 

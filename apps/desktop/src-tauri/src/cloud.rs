@@ -1,3 +1,7 @@
+mod e2ee;
+use bandito_core::tombstones::{Tombstones, PATH as LOG};
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use e2ee::Key;
 pub(crate) mod events;
 #[path = "cloud_storage.rs"]
 pub(super) mod storage;
@@ -45,6 +49,10 @@ struct Session {
     // Digest of the last shared contents, independent of the device and its path.
     #[serde(default)]
     last_digest: Option<String>,
+    #[serde(default)]
+    encrypted: bool,
+    #[serde(default)]
+    file_digests: Option<BTreeMap<String, String>>,
     #[serde(default)]
     updated_at: Option<String>,
     #[serde(default)]
@@ -220,6 +228,9 @@ fn check_git(root: &Path, preparing: bool) -> Result<()> {
         "--exclude-standard",
         "--",
         SESSION,
+        e2ee::KEY,
+        LOG,
+        ".bandito/password-lock.json",
         OWNER_EMAIL,
         CALENDARS,
         GOOGLE_ACCOUNTS,
@@ -236,6 +247,9 @@ fn check_git(root: &Path, preparing: bool) -> Result<()> {
     }
     for (path, owner) in [
         (SESSION, SESSION),
+        (e2ee::KEY, e2ee::KEY),
+        (LOG, LOG),
+        (".bandito/password-lock.json", ".bandito/password-lock.json"),
         (OWNER_EMAIL, OWNER_EMAIL),
         (CALENDARS, CALENDARS),
         (GOOGLE_ACCOUNTS, GOOGLE_ACCOUNTS),
@@ -480,6 +494,7 @@ pub(super) async fn cloud_status(
 
 enum Auth {
     Login(Login),
+    Legacy(Login, String),
     Register(Register),
 }
 
@@ -494,12 +509,15 @@ async fn sign_in(access: &Access, server_url: String, auth: Auth) -> Result<Clou
         let _guard = VaultFileGuard::acquire(&access.root).map_err(|_| SESSION_ERROR)?;
         prepare_ignore(&access.root)?;
     }
+    let (auth, key) = tauri::async_runtime::spawn_blocking(move || Key::prepare(auth))
+        .await
+        .map_err(|_| SESSION_ERROR)??;
     let SignedIn {
         token,
         user,
         devices,
     } = match auth {
-        Auth::Login(request) => client.login(&request).await,
+        Auth::Login(request) | Auth::Legacy(request, _) => client.login(&request).await,
         Auth::Register(request) => client.register(&request).await,
     }
     .map_err(api_error)?;
@@ -510,9 +528,12 @@ async fn sign_in(access: &Access, server_url: String, auth: Auth) -> Result<Clou
         display_name: user.display_name,
         last_version: 0,
         last_digest: None,
+        encrypted: false,
+        file_digests: None,
         updated_at: None,
         devices,
     };
+    key.save(&access.root)?;
     if let Err(error) = access.save(&session) {
         let _ = client.logout(&session.token).await;
         return Err(error);
@@ -556,12 +577,15 @@ async fn sign_in_isolated(
 
     let server_url = server_url.trim().to_owned();
     let client = CloudClient::new(&server_url).map_err(api_error)?;
+    let (auth, key) = tauri::async_runtime::spawn_blocking(move || Key::prepare(auth))
+        .await
+        .map_err(|_| SESSION_ERROR)??;
     let SignedIn {
         token,
         user,
         devices,
     } = match auth {
-        Auth::Login(request) => client.login(&request).await,
+        Auth::Login(request) | Auth::Legacy(request, _) => client.login(&request).await,
         Auth::Register(request) => client.register(&request).await,
     }
     .map_err(api_error)?;
@@ -574,6 +598,8 @@ async fn sign_in_isolated(
         display_name: user.display_name,
         last_version: 0,
         last_digest: None,
+        encrypted: false,
+        file_digests: None,
         updated_at: None,
         devices,
     };
@@ -599,6 +625,7 @@ async fn sign_in_isolated(
             write_owner_email(&target, &email_for_owner)?;
             let parsed: Session =
                 serde_json::from_slice(&session_bytes).map_err(|_| SESSION_ERROR)?;
+            key.save(&target)?;
             target_access.save(&parsed)?;
             Ok::<_, String>(())
         })
@@ -693,6 +720,7 @@ pub(super) async fn cloud_login(
     server_url: String,
     email: String,
     password: String,
+    legacy_phrase: Option<String>,
 ) -> Result<CloudSessionStatus> {
     let request = Login {
         email,
@@ -704,7 +732,10 @@ pub(super) async fn cloud_login(
         Arc::clone(&state),
         active_account_pointer_path(),
         server_url,
-        Auth::Login(request),
+        match legacy_phrase {
+            Some(phrase) => Auth::Legacy(request, phrase),
+            None => Auth::Login(request),
+        },
     )
     .await?;
     events::start(&app);
@@ -742,6 +773,7 @@ pub(super) async fn cloud_logout(
     let result = logout_with_pointer(&access(&state).await?, ptr.as_deref()).await?;
     if !result.signed_in {
         events::stop(&app);
+        state.lock().map_err(|_| SESSION_ERROR)?.unlocked = None;
     }
     Ok(result)
 }
@@ -752,19 +784,55 @@ struct CloudPayload {
     snapshot: VaultSnapshot,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     workspace_files: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    password_key: Option<String>,
 }
 
 fn contents(
     snapshot: VaultSnapshot,
     workspace_files: BTreeMap<String, String>,
 ) -> Result<(String, String)> {
+    let mut workspace_files = workspace_files;
     let payload_doc = CloudPayload {
+        password_key: workspace_files.remove(storage::SECRETS_MASTER_KEY),
         snapshot: storage::portable(snapshot),
         workspace_files,
     };
     let payload = serde_json::to_string(&payload_doc).map_err(|_| READ_ERROR)?;
     let digest = format!("{:x}", Sha256::digest(payload.as_bytes()));
     Ok((payload, digest))
+}
+
+fn decode_payload(root: &Path, email: &str, json: &str) -> Result<(CloudPayload, bool)> {
+    #[derive(Deserialize)]
+    struct Header {
+        #[serde(default)]
+        bandito_e2ee: Option<u8>,
+    }
+    let legacy = serde_json::from_str::<Header>(json)
+        .map_err(|_| INVALID_COPY)?
+        .bandito_e2ee
+        .is_none();
+    let clear;
+    let data = if legacy {
+        json
+    } else {
+        clear = Key::load(root, email)?.decrypt(json)?;
+        &clear
+    };
+    let mut doc: CloudPayload = serde_json::from_str(data).map_err(|_| INVALID_COPY)?;
+    if let Some(key) = doc.password_key.take() {
+        if legacy
+            || doc
+                .workspace_files
+                .insert(storage::SECRETS_MASTER_KEY.into(), key)
+                .is_some()
+        {
+            return Err(INVALID_COPY.into());
+        }
+    }
+    storage::validate_workspace_files(&doc.workspace_files).map_err(|_| INVALID_COPY)?;
+    Ok((doc, legacy))
 }
 
 fn cmp_timestamp(a: &str, b: &str) -> std::cmp::Ordering {
@@ -854,7 +922,18 @@ fn merge_settings(local: &VaultSettings, remote: &VaultSettings) -> VaultSetting
     merged
 }
 
-fn merge_payloads(local: &CloudPayload, remote: &CloudPayload) -> CloudPayload {
+fn file_digests(files: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    files
+        .iter()
+        .map(|(path, data)| (path.clone(), B64.encode(Sha256::digest(data.as_bytes()))))
+        .collect()
+}
+
+fn merge_payloads(
+    local: &CloudPayload,
+    remote: &CloudPayload,
+    base: Option<&BTreeMap<String, String>>,
+) -> Result<CloudPayload> {
     let local_topics: BTreeMap<&str, &Topic> = local
         .snapshot
         .topics
@@ -884,19 +963,107 @@ fn merge_payloads(local: &CloudPayload, remote: &CloudPayload) -> CloudPayload {
 
     let merged_settings = merge_settings(&local.snapshot.settings, &remote.snapshot.settings);
 
-    let mut merged_files = remote.workspace_files.clone();
-    for (k, v) in &local.workspace_files {
-        merged_files.entry(k.clone()).or_insert_with(|| v.clone());
+    // Compare opaque files to their last shared hashes. Two different edits
+    // to the same encrypted database require explicit conflict resolution.
+    let mut merged_files = BTreeMap::new();
+    let left = file_digests(&local.workspace_files);
+    let right = file_digests(&remote.workspace_files);
+    for path in left
+        .keys()
+        .chain(right.keys())
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        if path == LOG {
+            continue;
+        }
+        let old = base.and_then(|map| map.get(path));
+        let chosen = if left.get(path) == right.get(path) || right.get(path) == old {
+            local.workspace_files.get(path)
+        } else if left.get(path) == old {
+            remote.workspace_files.get(path)
+        } else {
+            return Err(CONFLICT.into());
+        };
+        if let Some(data) = chosen {
+            merged_files.insert(path.clone(), data.clone());
+        }
     }
 
-    CloudPayload {
+    let mut log = Tombstones::default();
+    for doc in [local, remote] {
+        if let Some(encoded) = doc.workspace_files.get(LOG) {
+            let other = Tombstones::parse(&B64.decode(encoded).map_err(|_| INVALID_COPY)?)
+                .map_err(|_| INVALID_COPY)?;
+            for (entries, incoming) in [
+                (&mut log.deleted_topics, other.deleted_topics),
+                (&mut log.deleted_notes, other.deleted_notes),
+            ] {
+                for (id, time) in incoming {
+                    if entries
+                        .get(&id)
+                        .is_none_or(|old| cmp_timestamp(&time, old).is_gt())
+                    {
+                        entries.insert(id, time);
+                    }
+                }
+            }
+        }
+    }
+    if left.contains_key(LOG) || right.contains_key(LOG) {
+        merged_files.insert(
+            LOG.into(),
+            B64.encode(serde_json::to_vec(&log).map_err(|_| INVALID_COPY)?),
+        );
+    }
+    merged_topics.retain(|t| {
+        t.id == "today"
+            || log
+                .deleted_topics
+                .get(&t.id)
+                .is_none_or(|d| cmp_timestamp(&t.updated_at, d).is_gt())
+    });
+    for topic in &mut merged_topics {
+        topic.notes.retain(|n| {
+            log.deleted_notes
+                .get(&n.id)
+                .is_none_or(|d| cmp_timestamp(&n.updated_at, d).is_gt())
+        });
+    }
+    if let (Some(a), Some(b)) = (
+        local.workspace_files.get(storage::SECRETS_MASTER_KEY),
+        remote.workspace_files.get(storage::SECRETS_MASTER_KEY),
+    ) {
+        if a != b {
+            return Err(CONFLICT.into());
+        }
+    }
+    Ok(CloudPayload {
+        password_key: None,
         snapshot: storage::portable(VaultSnapshot {
             vault_path: String::new(),
             topics: merged_topics,
             settings: merged_settings,
         }),
         workspace_files: merged_files,
-    }
+    })
+}
+
+// Read files and documents under the same lock. A deletion during the
+// HTTP pull must not pair a stale note with its fresh tombstone.
+async fn capture_files(
+    root: PathBuf,
+    expected: &VaultSnapshot,
+) -> Result<BTreeMap<String, String>> {
+    let snapshot = expected.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = VaultFileGuard::acquire(&root).map_err(|_| READ_ERROR)?;
+        if guard.backup_snapshot().map_err(|_| READ_ERROR)? != snapshot {
+            return Err(CONFLICT.into());
+        }
+        storage::private_files(&root).map_err(|_| READ_ERROR.into())
+    })
+    .await
+    .map_err(|_| READ_ERROR)?
 }
 
 async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncResult> {
@@ -905,19 +1072,18 @@ async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncR
         .ok_or("Войдите в облако, чтобы синхронизировать память.")?;
     let client = CloudClient::new(&session.server_url).map_err(api_error)?;
     let remote = client.pull(&session.token).await.map_err(api_error)?;
-    let local_workspace_files = {
-        let root = access.root.clone();
-        tauri::async_runtime::spawn_blocking(move || storage::read_workspace_files(&root))
-            .await
-            .map_err(|_| READ_ERROR)?
-            .map_err(|_| READ_ERROR)?
-    };
+    let local_workspace_files = capture_files(access.root.clone(), &local).await?;
     let (payload, local_digest) = contents(local.clone(), local_workspace_files.clone())?;
+    let mut next_files = file_digests(&local_workspace_files);
+    let mut legacy = false;
     let (remote_payload, remote_digest) = match (remote.version, remote.payload_json) {
         (0, None) => (None, None),
         (1.., Some(json)) if json.len() <= bandito_cloud::MAX_PAYLOAD_BYTES => {
-            let parsed: CloudPayload = serde_json::from_str(&json).map_err(|_| INVALID_COPY)?;
-            storage::validate_workspace_files(&parsed.workspace_files).map_err(|_| INVALID_COPY)?;
+            let (parsed, plain) = decode_payload(&access.root, &session.email, &json)?;
+            if session.encrypted && plain {
+                return Err(INVALID_COPY.into());
+            }
+            legacy = plain;
             let (_, digest) = contents(parsed.snapshot.clone(), parsed.workspace_files.clone())?;
             (Some(parsed), Some(digest))
         }
@@ -926,7 +1092,9 @@ async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncR
     if remote.version < session.last_version {
         return Err(CONFLICT.into());
     }
-    let (result, next_digest) = if remote_digest.as_ref() == Some(&local_digest) {
+    let (result, next_digest) = if remote_digest.as_ref() == Some(&local_digest)
+        && !(legacy && remote.version == session.last_version)
+    {
         (
             CloudSyncResult {
                 action: Action::UpToDate,
@@ -945,9 +1113,16 @@ async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncR
         };
         if unchanged {
             let next = remote_payload.ok_or(INVALID_COPY)?;
+            next_files = file_digests(&next.workspace_files);
             let root = access.root.clone();
             tauri::async_runtime::spawn_blocking(move || {
-                storage::apply_payload(&root, &local, next.snapshot, next.workspace_files)
+                storage::apply_checked(
+                    &root,
+                    &local,
+                    next.snapshot,
+                    next.workspace_files,
+                    &local_workspace_files,
+                )
             })
             .await
             .map_err(|_| CONFLICT)?
@@ -968,10 +1143,12 @@ async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncR
             // Both devices share history on the same account: deterministic lossless smart merge.
             let remote_doc = remote_payload.ok_or(INVALID_COPY)?;
             let local_doc = CloudPayload {
+                password_key: None,
                 snapshot: storage::portable(local.clone()),
                 workspace_files: local_workspace_files.clone(),
             };
-            let merged = merge_payloads(&local_doc, &remote_doc);
+            let merged = merge_payloads(&local_doc, &remote_doc, session.file_digests.as_ref())?;
+            next_files = file_digests(&merged.workspace_files);
             let (merged_json, merged_digest) =
                 contents(merged.snapshot.clone(), merged.workspace_files.clone())?;
             if merged_json.len() > bandito_cloud::MAX_PAYLOAD_BYTES {
@@ -980,13 +1157,7 @@ async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncR
             let root = access.root.clone();
             let merged_snapshot = merged.snapshot.clone();
             let merged_files = merged.workspace_files.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                storage::apply_payload(&root, &local, merged_snapshot, merged_files)
-            })
-            .await
-            .map_err(|_| CONFLICT)?
-            .map_err(|_| CONFLICT)?;
-            if remote_digest.as_ref() == Some(&merged_digest) {
+            let confirmed = if !legacy && remote_digest.as_ref() == Some(&merged_digest) {
                 (
                     CloudSyncResult {
                         action: Action::Pulled,
@@ -999,7 +1170,7 @@ async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncR
                 let update = Push {
                     base_version: remote.version,
                     device_name: device_name(),
-                    payload_json: merged_json,
+                    payload_json: Key::load(&access.root, &session.email)?.encrypt(&merged_json)?,
                     force: false,
                 };
                 let PushResult::Saved(saved) = client
@@ -1017,7 +1188,20 @@ async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncR
                     },
                     Some(merged_digest),
                 )
-            }
+            };
+            tauri::async_runtime::spawn_blocking(move || {
+                storage::apply_checked(
+                    &root,
+                    &local,
+                    merged_snapshot,
+                    merged_files,
+                    &local_workspace_files,
+                )
+            })
+            .await
+            .map_err(|_| CONFLICT)?
+            .map_err(|_| CONFLICT)?;
+            confirmed
         }
     } else {
         if session.last_digest.is_some() && session.last_digest != remote_digest {
@@ -1029,7 +1213,7 @@ async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncR
         let update = Push {
             base_version: remote.version,
             device_name: device_name(),
-            payload_json: payload,
+            payload_json: Key::load(&access.root, &session.email)?.encrypt(&payload)?,
             force: false,
         };
         let PushResult::Saved(saved) = client
@@ -1048,11 +1232,34 @@ async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncR
             Some(local_digest),
         )
     };
+    session.encrypted = !legacy || result.version > remote.version;
+    session.file_digests = Some(next_files);
     session.last_digest = next_digest;
     session.last_version = result.version;
     session.updated_at.clone_from(&result.updated_at);
     access.save(&session)?;
     Ok(result)
+}
+
+#[tauri::command]
+pub(super) async fn cloud_recovery(
+    state: State<'_, Shared>,
+    code: Option<String>,
+) -> Result<String> {
+    let root = crate::protected(state, None, |s| Ok(s.vault.root().to_owned())).await?;
+    let access = tauri::async_runtime::spawn_blocking(move || Access::open(root))
+        .await
+        .map_err(|_| SESSION_ERROR)??;
+    let session = access.load()?.ok_or(SESSION_ERROR)?;
+    if let Some(input) = code {
+        let key = Key::recover(&session.email, &input)?;
+        let client = CloudClient::new(&session.server_url).map_err(api_error)?;
+        let remote = client.pull(&session.token).await.map_err(api_error)?;
+        key.decrypt(&remote.payload_json.ok_or(INVALID_COPY)?)?;
+        key.save(&access.root)?;
+        return Ok(String::new());
+    }
+    Ok(Key::load(&access.root, &session.email)?.recovery())
 }
 
 #[tauri::command]
@@ -1075,23 +1282,24 @@ pub(super) async fn cloud_sync_resolve(
         .ok_or("Войдите в облако, чтобы синхронизировать память.")?;
     let client = CloudClient::new(&session.server_url).map_err(api_error)?;
     let remote = client.pull(&session.token).await.map_err(api_error)?;
-    let local_workspace_files = {
-        let root = access.root.clone();
-        tauri::async_runtime::spawn_blocking(move || storage::read_workspace_files(&root))
-            .await
-            .map_err(|_| READ_ERROR)?
-            .map_err(|_| READ_ERROR)?
-    };
-    let (payload, local_digest) = contents(local.clone(), local_workspace_files)?;
+    let local_workspace_files = capture_files(access.root.clone(), &local).await?;
+    let (payload, local_digest) = contents(local.clone(), local_workspace_files.clone())?;
     let result = match direction.as_str() {
         "push" => {
+            // A wrong recovery phrase must never overwrite an encrypted backup.
+            if let Some(json) = remote.payload_json.as_deref() {
+                let (_, legacy) = decode_payload(&access.root, &session.email, json)?;
+                if legacy && session.encrypted {
+                    return Err(INVALID_COPY.into());
+                }
+            }
             if payload.len() > bandito_cloud::MAX_PAYLOAD_BYTES {
                 return Err("Размер памяти превышает лимит облачной копии.".into());
             }
             let update = Push {
                 base_version: remote.version,
                 device_name: device_name(),
-                payload_json: payload,
+                payload_json: Key::load(&access.root, &session.email)?.encrypt(&payload)?,
                 force: true,
             };
             let PushResult::Saved(saved) = client
@@ -1101,6 +1309,8 @@ pub(super) async fn cloud_sync_resolve(
             else {
                 return Err(CONFLICT.into());
             };
+            session.encrypted = true;
+            session.file_digests = Some(file_digests(&local_workspace_files));
             session.last_digest = Some(local_digest);
             session.last_version = saved.version;
             session.updated_at = Some(saved.updated_at.clone());
@@ -1117,12 +1327,22 @@ pub(super) async fn cloud_sync_resolve(
             else {
                 return Err(INVALID_COPY.into());
             };
-            let next: CloudPayload = serde_json::from_str(&json).map_err(|_| INVALID_COPY)?;
-            storage::validate_workspace_files(&next.workspace_files).map_err(|_| INVALID_COPY)?;
+            let (next, legacy) = decode_payload(&access.root, &session.email, &json)?;
+            if session.encrypted && legacy {
+                return Err(INVALID_COPY.into());
+            }
+            session.encrypted = !legacy;
+            session.file_digests = Some(file_digests(&next.workspace_files));
             let (_, remote_digest) = contents(next.snapshot.clone(), next.workspace_files.clone())?;
             let root = access.root.clone();
             tauri::async_runtime::spawn_blocking(move || {
-                storage::apply_payload(&root, &local, next.snapshot, next.workspace_files)
+                storage::apply_checked(
+                    &root,
+                    &local,
+                    next.snapshot,
+                    next.workspace_files,
+                    &local_workspace_files,
+                )
             })
             .await
             .map_err(|_| CONFLICT)?
@@ -1153,6 +1373,127 @@ mod tests {
         let vault = Vault::open(root.path()).unwrap();
         let access = Access::open(vault.root().into()).unwrap();
         (root, vault, access)
+    }
+
+    #[test]
+    fn recovery_and_encrypted_migration_keep_keys_off_the_wire() {
+        let (_dir, v, _access) = vault();
+        let email = "test@example.org";
+        let (_, key) = Key::prepare(Auth::Login(Login {
+            email: email.into(),
+            password: "test-password".into(),
+            device_name: None,
+            platform: None,
+        }))
+        .unwrap();
+        key.save(v.root()).unwrap();
+        let dir = v.root().join(".bandito/secrets");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("master.key"), [255; 32]).unwrap();
+        fs::write(dir.join("secrets.enc.json"), b"{}").unwrap();
+        assert!(!storage::read_workspace_files(v.root())
+            .unwrap()
+            .contains_key(storage::SECRETS_MASTER_KEY));
+        let files = storage::private_files(v.root()).unwrap();
+        assert!(!files.contains_key(e2ee::KEY));
+        let legacy = serde_json::to_string(&CloudPayload {
+            snapshot: v.snapshot().unwrap(),
+            workspace_files: files.clone(),
+            password_key: None,
+        })
+        .unwrap();
+        let (parsed, plain) = decode_payload(v.root(), email, &legacy).unwrap();
+        assert!(plain);
+        let (data, _) = contents(parsed.snapshot, parsed.workspace_files).unwrap();
+        assert!(!data.contains("master.key"));
+        let wire = key.encrypt(&data).unwrap();
+        assert_ne!(wire, key.encrypt(&data).unwrap());
+        assert!(!wire.contains("master.key") && !wire.contains(&B64.encode([255; 32])));
+        assert_eq!(
+            Key::recover(email, &key.recovery())
+                .unwrap()
+                .decrypt(&wire)
+                .unwrap(),
+            data
+        );
+        let (roundtrip, plain) = decode_payload(v.root(), email, &wire).unwrap();
+        assert!(!plain);
+        assert_eq!(roundtrip.workspace_files, files);
+        let (_other, device, _access) = vault();
+        storage::apply_payload(
+            device.root(),
+            &device.snapshot().unwrap(),
+            roundtrip.snapshot,
+            roundtrip.workspace_files,
+        )
+        .unwrap();
+        assert_eq!(storage::private_files(device.root()).unwrap(), files);
+        let mut tampered: serde_json::Value = serde_json::from_str(&wire).unwrap();
+        tampered["nonce_b64"] = B64.encode([0; 12]).into();
+        assert!(key.decrypt(&tampered.to_string()).is_err());
+        assert!(key.decrypt(&wire.replace("argon2id", "other")).is_err());
+    }
+
+    #[test]
+    fn login_derives_same_key_as_registration_without_disclosing_password() {
+        let pass = "fixture-password";
+        let (auth, signup) = Key::prepare(Auth::Register(Register {
+            email: "Person@example.org".into(),
+            password: pass.into(),
+            device_name: None,
+            platform: None,
+            display_name: None,
+        }))
+        .unwrap();
+        let Auth::Register(register) = auth else {
+            unreachable!()
+        };
+        let (auth, login) = Key::prepare(Auth::Login(Login {
+            email: "person@example.org".into(),
+            password: pass.into(),
+            device_name: None,
+            platform: None,
+        }))
+        .unwrap();
+        let Auth::Login(request) = auth else {
+            unreachable!()
+        };
+        assert_ne!(request.password, pass);
+        assert_eq!(request.password, register.password);
+        assert_eq!(
+            login.decrypt(&signup.encrypt("example").unwrap()).unwrap(),
+            "example"
+        );
+    }
+
+    #[test]
+    fn tombstones_win_over_stale_edits_on_either_device() {
+        let (_dir, v, _access) = vault();
+        let topic = v
+            .create_topic_custom("Drop", "Projects", "", false)
+            .unwrap();
+        let note = v.create_note("today", "remove", "body", "test").unwrap();
+        let read = || CloudPayload {
+            snapshot: v.snapshot().unwrap(),
+            workspace_files: storage::private_files(v.root()).unwrap(),
+            password_key: None,
+        };
+        let old = read();
+        v.delete_topic(&topic.id).unwrap();
+        v.delete_note("today", &note.id).unwrap();
+        let new = read();
+        for result in [
+            merge_payloads(&old, &new, None),
+            merge_payloads(&new, &old, None),
+        ] {
+            let doc = result.unwrap();
+            assert!(doc.workspace_files.contains_key(LOG));
+            assert!(!doc
+                .snapshot
+                .topics
+                .iter()
+                .any(|t| t.id == topic.id || t.notes.iter().any(|n| n.id == note.id)));
+        }
     }
 
     #[test]
@@ -1189,6 +1530,7 @@ mod tests {
             Some("https://example.org/fixture.ics")
         );
         let services = crate::Services {
+            unlocked: None,
             default_root: root.to_owned(),
             vault: Vault::open(root).unwrap(),
             sync: bandito_sync::SyncEngine::new(root),
@@ -1355,8 +1697,13 @@ mod tests {
         assert_eq!(second.load().unwrap().unwrap().last_version, 3);
         let client = CloudClient::new(&origin).unwrap();
         let saved = client.pull(&session.token).await.unwrap();
-        assert!(saved.payload_json.as_ref().unwrap().contains("from A"));
-        assert!(saved.payload_json.as_ref().unwrap().contains("from B"));
+        let wire = saved.payload_json.as_ref().unwrap();
+        assert!(!wire.contains("from A"));
+        let plain = Key::load(&first.root, email)
+            .unwrap()
+            .decrypt(wire)
+            .unwrap();
+        assert!(plain.contains("from A") && plain.contains("from B"));
         assert!(!saved
             .payload_json
             .as_ref()
@@ -1481,6 +1828,8 @@ mod tests {
             display_name: "Demo".into(),
             last_version: 0,
             last_digest: None,
+            encrypted: false,
+            file_digests: None,
             updated_at: None,
             devices: vec![],
         };
@@ -1823,6 +2172,20 @@ mod tests {
         let pulled = synchronize(&second, b.snapshot().unwrap()).await.unwrap();
         assert!(matches!(pulled.action, Action::Pulled));
         assert_eq!(b.search("Legacy Note", None).unwrap().len(), 1);
+        let migrated = synchronize(&second, b.snapshot().unwrap()).await.unwrap();
+        assert!(matches!(migrated.action, Action::Pushed));
+        let wire = client
+            .pull(&session_a.token)
+            .await
+            .unwrap()
+            .payload_json
+            .unwrap();
+        assert!(!wire.contains("Legacy Note"));
+        assert!(Key::load(&first.root, email)
+            .unwrap()
+            .decrypt(&wire)
+            .unwrap()
+            .contains("Legacy Note"));
 
         server.abort();
     }

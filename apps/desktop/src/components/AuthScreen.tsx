@@ -348,7 +348,7 @@ export function AuthScreen({
   serverUrl: string;
   onAuthenticated: (session: CloudSessionStatus, registered: boolean) => void;
 }) {
-  const { t } = useI18n();
+  const { t, tr } = useI18n();
   const { scene, canvas } = useAuthAtmosphere();
   const tabs = useRef<HTMLDivElement>(null);
   const submitting = useRef(false);
@@ -426,7 +426,7 @@ export function AuthScreen({
     function reject(field: string, message: string) {
       setInvalid(field);
       setError(message);
-      if (field === "server") form.querySelector("details")!.open = true;
+      if (field === "server") (form.elements.namedItem("server") as HTMLInputElement).closest("details")!.open = true;
       (form.elements.namedItem(field) as HTMLInputElement).focus();
     }
     const emailInput = form.elements.namedItem("username") as HTMLInputElement;
@@ -472,7 +472,7 @@ export function AuthScreen({
             password,
             name.trim() || null,
           )
-        : await backend.cloudLogin(address, email, password);
+        : await backend.cloudLogin(address, email, password, String(new FormData(form).get("legacyPhrase") || "") || undefined);
       onAuthenticated(session, register);
     } catch (cause) {
       setError(errorMessage(cause));
@@ -661,6 +661,13 @@ export function AuthScreen({
                     <ArrowRight size={17} />
                   )}
                 </button>
+                {!register && <details className="auth-server" onToggle={e => {
+                  if (!e.currentTarget.open) e.currentTarget.querySelector("input")!.value = "";
+                }}>
+                  <summary>{tr("Аккаунт до версии 1.3", "Account created before 1.3")}</summary>
+                  <label htmlFor={id + "-phrase"}>{tr("Придумайте отдельную фразу для шифрования и используйте её на всех устройствах. Старый пароль передаётся серверу для входа.", "Choose a separate encryption phrase for all devices. Legacy sign-in sends the old password to the server.")}</label>
+                  <input id={id + "-phrase"} name="legacyPhrase" type="password" autoComplete="off" placeholder={tr("От 12 символов", "12+ characters")} />
+                </details>}
                 <details className="auth-server">
                   <summary>
                     <Settings2 size={14} /> {t("auth.serverToggle")}{" "}

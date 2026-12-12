@@ -1287,6 +1287,9 @@ export default function PasswordsView({
   const categories = getCategories(tr);
   const filters = getFilters(tr);
   const accessDescription = getAccessDescription(tr);
+  const [locked, setLocked] = useState(false);
+  const [unlockPin, setUnlockPin] = useState("");
+  const [unlockError, setUnlockError] = useState("");
   const [items, setItems] = useState<Summary[]>([]);
   const [load, setLoad] = useState<"loading" | "ready" | "error">("loading");
   const [query, setQuery] = useState("");
@@ -1308,11 +1311,16 @@ export default function PasswordsView({
     try {
       const rows = isDesktop ? await invoke<Summary[]>("list_passwords") : [];
       if (request === revision.current) {
+        setLocked(false);
         setItems(rows);
         setLoad("ready");
       }
-    } catch {
-      if (request === revision.current) setLoad("error");
+    } catch (cause) {
+      if (request === revision.current) {
+        setLocked(cause === "PASSWORD_LOCKED");
+        setItems([]);
+        setLoad("error");
+      }
     }
   }, []);
   useEffect(() => {
@@ -1384,6 +1392,24 @@ export default function PasswordsView({
   const searchLabel = tr(
     "Поиск по сайту, сервису или логину…",
     "Search by site, service or username…",
+  );
+  if (locked) return (
+    <form className="vault-unlock" onSubmit={async e => {
+      e.preventDefault();
+      setUnlockError("");
+      try {
+        await invoke("password_lock", { pin: unlockPin });
+        setUnlockPin("");
+        await refresh();
+      } catch {
+        setUnlockError(tr("Не удалось разблокировать. Проверьте PIN или пароль.", "Could not unlock. Check your PIN or password."));
+      }
+    }}>
+      <strong>{tr("Пароли заблокированы", "Passwords locked")}</strong>
+      <input autoFocus required type="password" autoComplete="off" value={unlockPin} onChange={e => setUnlockPin(e.target.value)} placeholder={tr("Локальный PIN или пароль", "Local PIN or password")} />
+      {unlockError && <span role="alert">{unlockError}</span>}
+      <button className="pw-btn primary">{tr("Разблокировать", "Unlock")}</button>
+    </form>
   );
   return (
     <section

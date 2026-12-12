@@ -265,6 +265,33 @@ fn interrupted_batch_is_rolled_back_before_search_and_read() -> Result<()> {
 }
 
 #[test]
+fn failed_cloud_document_commit_restores_binary_workspace_and_tombstones() -> Result<()> {
+    let dir = tempdir()?;
+    let vault = Vault::open(dir.path())?;
+    let before = vault.snapshot()?;
+    let key = ".bandito/secrets/master.key";
+    fs::create_dir(dir.path().join(".bandito/secrets"))?;
+    fs::write(dir.path().join(key), [255; 32])?;
+    let guard = VaultFileGuard::acquire(dir.path())?;
+    // The invalid YAML causes index rebuild to fail after the binary writes.
+    let result = guard.apply_workspace(
+        [(PathBuf::from("topics/today/topic.yaml"), Some("[".into()))].into(),
+        BTreeSet::new(),
+        [
+            (key.into(), Some(vec![1; 32])),
+            (crate::tombstones::PATH.into(), Some(vec![42])),
+        ]
+        .into(),
+    );
+    assert!(result.is_err());
+    drop(guard);
+    assert_eq!(fs::read(dir.path().join(key))?, [255; 32]);
+    assert!(!dir.path().join(crate::tombstones::PATH).exists());
+    assert_eq!(vault.snapshot()?, before);
+    Ok(())
+}
+
+#[test]
 fn existing_empty_topics_stays_empty_and_ids_are_confined() -> Result<()> {
     let dir = tempdir()?;
     fs::create_dir(dir.path().join("topics"))?;

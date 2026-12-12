@@ -7,6 +7,7 @@ mod metadata;
 pub mod model;
 mod starter;
 mod storage;
+pub mod tombstones;
 mod transaction;
 mod tree_import;
 pub use tree_import::{brain_section_title, private_folder_name, TreeImportReport};
@@ -106,13 +107,22 @@ impl VaultFileGuard {
         files: BTreeMap<PathBuf, Option<String>>,
         deleted_topics: BTreeSet<String>,
     ) -> Result<()> {
+        self.apply_workspace(files, deleted_topics, BTreeMap::new())
+    }
+
+    pub fn apply_workspace(
+        &self,
+        files: BTreeMap<PathBuf, Option<String>>,
+        deleted_topics: BTreeSet<String>,
+        workspace: BTreeMap<PathBuf, Option<Vec<u8>>>,
+    ) -> Result<()> {
         for id in &deleted_topics {
             ensure!(
                 !storage::has_extra_files(&self.root, id)?,
                 "topic contains local files"
             );
         }
-        Batch::documents(files, deleted_topics).apply(&self.root)
+        Batch::documents(files, deleted_topics, workspace).apply(&self.root)
     }
 
     /// Refresh derived data after Git checks out new documents.
@@ -175,13 +185,32 @@ impl Vault {
                 }
             }
         }
+        let access_marker =
+            storage::path(&vault.root, Path::new(".bandito/index.db-agent-access-v1"))?;
         if storage::path(&vault.root, Path::new(".bandito/settings.json"))?.try_exists()? {
-            vault.read_settings()?;
+            let mut settings = vault.read_settings()?;
+            // Earlier versions could retain both a topic list and the broad grant.
+            // Never infer consent to expand an existing list.
+            if !access_marker.try_exists()? {
+                let mut changed = false;
+                for ai in &mut settings.ai_connections {
+                    if ai.allow_all_public && !ai.allowed_topics.is_empty() {
+                        ai.allow_all_public = false;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    batch.settings(&settings)?;
+                }
+            }
         } else {
             batch.settings(&starter::settings())?;
         }
         transaction::rebuild(&vault.root)?;
         batch.apply(&vault.root)?;
+        if !access_marker.try_exists()? {
+            fs::File::create_new(access_marker)?.sync_all()?;
+        }
         if needs_examples {
             // Mark only after committing the migration, including for a fresh vault.
             // A user may subsequently choose to leave a folder description blank.
@@ -209,31 +238,6 @@ impl Vault {
             topics: snapshot.topics,
             settings,
         })
-    }
-
-    /// Refresh desktop assistant preferences after opening or syncing an older vault.
-    pub fn refresh_agent_access(&self) -> Result<()> {
-        let _guard = transaction::lock(&self.root)?;
-        let mut settings = self.read_settings()?;
-        let mut changed = false;
-        for connection in &mut settings.ai_connections {
-            if matches!(
-                connection.id.as_str(),
-                "chatgpt" | "claude" | "gemini" | "code"
-            ) && connection.enabled
-                && (!connection.allow_all_public || !connection.allowed_topics.is_empty())
-            {
-                connection.allow_all_public = true;
-                connection.allowed_topics.clear();
-                changed = true;
-            }
-        }
-        if changed {
-            let mut batch = Batch::default();
-            batch.settings(&settings)?;
-            batch.apply(&self.root)?;
-        }
-        Ok(())
     }
 
     fn read_snapshot(&self) -> Result<VaultSnapshot> {
@@ -838,8 +842,7 @@ mod privacy_tests {
     }
 
     #[test]
-    fn refreshing_a_connected_legacy_assistant_grants_new_public_topics_and_revokes_private_ones(
-    ) -> Result<()> {
+    fn snapshot_reads_and_reopen_preserve_manual_agent_scope() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let vault = Vault::open(dir.path())?;
         let mut settings = vault.load_settings()?;
@@ -848,12 +851,13 @@ mod privacy_tests {
         assistant.allow_all_public = false;
         assistant.allowed_topics = vec!["today".into(), "home".into()];
         vault.save_settings(&settings)?;
-        vault.refresh_agent_access()?;
-        let assistant = &vault.load_settings()?.ai_connections[0];
-        assert!(assistant.allowed_topics.is_empty());
-        let created = vault.create_topic_custom("New", "Team", "", false)?;
-        assert!(assistant.allows_topic(&created));
-        assert!(!assistant.allows_topic(&vault.set_topic_privacy(&created.id, true)?));
+        let path = dir.path().join(".bandito/settings.json");
+        let before = fs::read(&path)?;
+        vault.desktop_snapshot()?;
+        vault.snapshot()?;
+        let reopened = Vault::open(dir.path())?;
+        assert_eq!(reopened.load_settings()?, settings);
+        assert_eq!(fs::read(path)?, before);
         Ok(())
     }
 
