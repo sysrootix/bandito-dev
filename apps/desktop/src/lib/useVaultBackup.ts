@@ -23,6 +23,24 @@ export function useVaultBackup(
       if (running || !navigator.onLine) return;
       running = true;
       try {
+        // 1. Automatic Bandito Cloud sync (push local edits & pull remote updates)
+        const cloud = await backend.cloudStatus().catch(() => null);
+        if (active && cloud?.signed_in) {
+          try {
+            const cloudResult = await backend.cloudSyncNow();
+            if (active && cloudResult.action === "pulled") {
+              window.dispatchEvent(
+                new CustomEvent("bandito-cloud-synced", {
+                  detail: cloudResult,
+                }),
+              );
+              await reload();
+            }
+          } catch {
+            // Conflicts or offline errors stay non-blocking and can be resolved in Settings.
+          }
+        }
+        // 2. Optional Git backup (GitHub / VPS)
         const status = await backend.status();
         if (!active || !status.remote_url || status.synced) return;
         const result = await backend.sync();

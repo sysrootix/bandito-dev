@@ -97,9 +97,28 @@ async fn get_snapshot(
 #[tauri::command]
 async fn get_sync_status(state: State<'_, Shared>) -> Result<SyncStatus> {
     with_services(state, |s| {
-        s.sync
-            .backup_status()
-            .map_err(|_| "Не удалось проверить копию".into())
+        if !s.vault.root().join(".git").exists() {
+            return Ok(SyncStatus {
+                github: None,
+                vps: None,
+                is_git_repo: false,
+                remote_url: None,
+                branch: String::new(),
+                last_commit: None,
+                dirty_files: 0,
+                synced: true,
+            });
+        }
+        Ok(s.sync.backup_status().unwrap_or(SyncStatus {
+            github: None,
+            vps: None,
+            is_git_repo: false,
+            remote_url: None,
+            branch: String::new(),
+            last_commit: None,
+            dirty_files: 0,
+            synced: true,
+        }))
     })
     .await
 }
