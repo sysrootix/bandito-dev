@@ -1027,3 +1027,48 @@ fn reopened_brain_import_preserves_project_paths_and_private_scope() -> Result<(
     assert!(!map.contains("О себе") && !map.contains("Private fixture"));
     Ok(())
 }
+
+#[test]
+fn incremental_open_skips_unchanged_notes_and_tracks_external_edits() -> Result<()> {
+    let dir = tempdir()?;
+    let v = Vault::open(dir.path())?;
+    let kept = v.create_note("today", "first", "Космонавтика", "manual")?;
+    let edited = v.create_note("today", "second", "oldword", "manual")?;
+    let removed = v.create_note("home", "third", "removedword", "manual")?;
+    let db = transaction::connection(v.root())?;
+    db.execute_batch("CREATE TABLE changes(path TEXT);
+        CREATE TRIGGER watch AFTER INSERT ON fingerprints BEGIN INSERT INTO changes VALUES(new.path); END;")?;
+    drop(db);
+    let v = Vault::open(dir.path())?;
+    let db = transaction::connection(v.root())?;
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM changes", [], |r| r.get::<_, i32>(0))?,
+        0
+    );
+    drop(db);
+    let path = storage::note_file("today", &edited.id)?;
+    let file = v.root().join(&path);
+    fs::write(
+        &file,
+        fs::read_to_string(&file)?.replace("oldword", "newword"),
+    )?;
+    fs::remove_file(v.root().join(storage::note_file("home", &removed.id)?))?;
+    let v = Vault::open(dir.path())?;
+    let db = transaction::connection(v.root())?;
+    assert_eq!(
+        db.query_row("SELECT path FROM changes", [], |r| r.get::<_, String>(0))?,
+        path.to_string_lossy()
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM changes", [], |r| r.get::<_, i32>(0))?,
+        1
+    );
+    let hits = v.search_notes_fts("КОСМО", Some("today"), 1)?;
+    assert_eq!(hits[0].note_id, kept.id);
+    assert_eq!(hits[0].updated_at, kept.updated_at);
+    assert!(v.search_notes_fts("космо", Some("home"), 1)?.is_empty());
+    assert_eq!(v.search_notes_fts("newword", None, 10)?.len(), 1);
+    assert!(v.search("oldword", None)?.is_empty());
+    assert!(v.search("removedword", None)?.is_empty());
+    Ok(())
+}

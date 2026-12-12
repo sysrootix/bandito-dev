@@ -1,4 +1,5 @@
 mod brain_index;
+mod incremental;
 pub use brain_index::is_managed_document;
 mod index;
 mod linked_import;
@@ -592,6 +593,21 @@ impl Vault {
             topic.unread = 0;
             Ok(())
         })
+    }
+
+    pub fn search_notes_fts(
+        &self,
+        query: &str,
+        topic_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>> {
+        let _guard = transaction::lock(&self.root)?;
+        index::search_notes(
+            &transaction::connection(&self.root)?,
+            query,
+            topic_id,
+            limit,
+        )
     }
 
     pub fn search(&self, query: &str, allowed_topics: Option<&[String]>) -> Result<Vec<SearchHit>> {

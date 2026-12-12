@@ -2,16 +2,27 @@ use crate::model::{Note, SearchHit, Topic};
 use anyhow::Result;
 use rusqlite::{functions::FunctionFlags, params, Connection};
 
+pub(crate) const VERSION: i32 = 1;
+
 pub(crate) fn init(db: &Connection) -> Result<()> {
     db.execute_batch(
         "CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
-            topic_id, topic_title, note_id, title, body, tokenize='unicode61'
+            topic_id, topic_title, note_id, title, body, updated_at UNINDEXED, source, tokenize='unicode61'
         );
+        CREATE TABLE fingerprints (
+            path TEXT PRIMARY KEY, topic_id TEXT NOT NULL, fts_id INTEGER UNIQUE NOT NULL,
+            mtime_secs INTEGER NOT NULL, nanos INTEGER NOT NULL, size_bytes INTEGER NOT NULL,
+            change_stamp TEXT NOT NULL
+        );
+        CREATE TRIGGER forget_note AFTER DELETE ON fingerprints BEGIN
+            DELETE FROM notes_fts WHERE rowid=old.fts_id;
+        END;
         CREATE TABLE IF NOT EXISTS topics (
             id TEXT PRIMARY KEY, parent_id TEXT, title TEXT NOT NULL, private INTEGER NOT NULL,
             updated_at TEXT NOT NULL, open_tasks INTEGER NOT NULL, note_count INTEGER NOT NULL DEFAULT 0
         )",
     )?;
+    db.pragma_update(None, "user_version", VERSION)?;
     Ok(())
 }
 
@@ -20,7 +31,9 @@ pub(crate) fn put_topic(db: &Connection, topic: &Topic) -> Result<()> {
         "INSERT INTO topics(id,parent_id,title,private,updated_at,open_tasks)
          VALUES (?1,?2,?3,?4,?5,?6)
          ON CONFLICT(id) DO UPDATE SET parent_id=excluded.parent_id,title=excluded.title,
-         private=excluded.private,updated_at=excluded.updated_at,open_tasks=excluded.open_tasks",
+         private=excluded.private,updated_at=excluded.updated_at,open_tasks=excluded.open_tasks
+         WHERE (parent_id,title,private,updated_at,open_tasks)
+            IS NOT (excluded.parent_id,excluded.title,excluded.private,excluded.updated_at,excluded.open_tasks)",
     )?
     .execute(params![
         topic.id,
@@ -41,15 +54,17 @@ pub(crate) fn count_notes(db: &Connection, topic_id: &str, delta: i64) -> Result
 
 pub(crate) fn insert(db: &Connection, topic_title: &str, note: &Note) -> Result<()> {
     db.prepare_cached(
-        "INSERT INTO notes_fts(topic_id, topic_title, note_id, title, body)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO notes_fts(topic_id, topic_title, note_id, title, body, updated_at, source)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     )?
     .execute(params![
         note.topic_id,
         topic_title,
         note.id,
         note.title,
-        note.body
+        note.body,
+        note.updated_at,
+        note.source
     ])?;
     Ok(())
 }
@@ -64,18 +79,12 @@ pub(crate) fn search(
         return Ok(Vec::new());
     }
     let allowed = allowed_topics.map(serde_json::to_string).transpose()?;
-    let prefixes = query
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(|word| format!("\"{word}\"*"))
-        .collect::<Vec<_>>()
-        .join(" ");
-
+    let prefixes = prefixes(query);
     if !prefixes.is_empty() {
         let hits = query_hits(
             db,
             "SELECT topic_id, topic_title, note_id, title,
-                    snippet(notes_fts, 4, '', '', '…', 20)
+                    snippet(notes_fts, 4, '', '', '…', 20), updated_at
              FROM notes_fts WHERE notes_fts MATCH ?1",
             &format!("{{topic_title title body}} : ({prefixes})"),
             allowed.as_deref(),
@@ -102,7 +111,7 @@ pub(crate) fn search(
         .replace('_', "!_");
     query_hits(
         db,
-        "SELECT topic_id, topic_title, note_id, title, body FROM notes_fts
+        "SELECT topic_id, topic_title, note_id, title, body, updated_at FROM notes_fts
          WHERE (unicode_lower(body) LIKE ?1 ESCAPE '!'
              OR unicode_lower(title) LIKE ?1 ESCAPE '!'
              OR unicode_lower(topic_title) LIKE ?1 ESCAPE '!')",
@@ -173,7 +182,7 @@ pub(crate) fn search_question(
         .join(" OR ");
     query_hits(
         db,
-        "SELECT topic_id, topic_title, note_id, title, snippet(notes_fts, 4, '', '', '…', 42)
+        "SELECT topic_id, topic_title, note_id, title, snippet(notes_fts, 4, '', '', '…', 42), updated_at
          FROM notes_fts WHERE notes_fts MATCH ?1",
         &format!("{{topic_title title body}} : ({query})"),
         Some(&serde_json::to_string(allowed)?),
@@ -204,6 +213,7 @@ fn query_hits(
             topic_title: row.get(1)?,
             note_id: row.get(2)?,
             title: row.get(3)?,
+            updated_at: row.get(5)?,
             snippet: excerpt(&body, excerpt_needle, width),
         })
     })?;
@@ -242,4 +252,49 @@ fn excerpt(body: &str, folded_needle: Option<&str>, width: usize) -> String {
         snippet.push('…');
     }
     snippet
+}
+
+fn prefixes(query: &str) -> String {
+    query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(|word| format!("\"{word}\"*"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub(crate) fn search_notes(
+    db: &Connection,
+    query: &str,
+    topic: Option<&str>,
+    limit: usize,
+) -> Result<Vec<SearchHit>> {
+    let words = prefixes(query);
+    if words.is_empty() || limit == 0 {
+        return Ok(vec![]);
+    }
+    let mut stmt = db.prepare(
+        "SELECT topic_id, topic_title, note_id, title,
+        snippet(notes_fts, 4, '', '', '…', 20), updated_at FROM notes_fts
+        WHERE notes_fts MATCH ?1 AND (?2 IS NULL OR topic_id=?2)
+        ORDER BY rank LIMIT ?3",
+    )?;
+    let rows = stmt.query_map(
+        params![
+            format!("{{topic_title title body source}} : ({words})"),
+            topic,
+            limit
+        ],
+        |row| {
+            Ok(SearchHit {
+                topic_id: row.get(0)?,
+                topic_title: row.get(1)?,
+                note_id: row.get(2)?,
+                title: row.get(3)?,
+                snippet: excerpt(&row.get::<_, String>(4)?, None, 160),
+                updated_at: row.get(5)?,
+            })
+        },
+    )?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }

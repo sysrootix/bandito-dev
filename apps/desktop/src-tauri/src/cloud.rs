@@ -1066,44 +1066,90 @@ async fn capture_files(
     .map_err(|_| READ_ERROR)?
 }
 
+#[derive(Debug, PartialEq)]
+enum SyncStep {
+    Pull,
+    Push,
+    UpToDate,
+}
+
+fn sync_step(session: &Session, server_version: u64, digest: &str) -> SyncStep {
+    if server_version != session.last_version || session.last_digest.is_none() {
+        SyncStep::Pull
+    } else if session.encrypted && session.last_digest.as_deref() == Some(digest) {
+        SyncStep::UpToDate
+    } else {
+        // A legacy plaintext snapshot still needs one encrypted push at the same base.
+        SyncStep::Push
+    }
+}
+
 async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncResult> {
     let mut session = access
         .load()?
         .ok_or("Войдите в облако, чтобы синхронизировать память.")?;
     let client = CloudClient::new(&session.server_url).map_err(api_error)?;
-    let remote = client.pull(&session.token).await.map_err(api_error)?;
+    let me = client.me(&session.token).await.map_err(api_error)?;
     let local_workspace_files = capture_files(access.root.clone(), &local).await?;
     let (payload, local_digest) = contents(local.clone(), local_workspace_files.clone())?;
+    let step = sync_step(&session, me.sync_version, &local_digest);
+    if step == SyncStep::UpToDate {
+        return Ok(CloudSyncResult {
+            action: Action::UpToDate,
+            version: me.sync_version,
+            updated_at: me.updated_at,
+        });
+    }
     let mut next_files = file_digests(&local_workspace_files);
-    let mut legacy = false;
-    let (remote_payload, remote_digest) = match (remote.version, remote.payload_json) {
-        (0, None) => (None, None),
-        (1.., Some(json)) if json.len() <= bandito_cloud::MAX_PAYLOAD_BYTES => {
-            let (parsed, plain) = decode_payload(&access.root, &session.email, &json)?;
-            if session.encrypted && plain {
-                return Err(INVALID_COPY.into());
+    let (version, updated_at, remote_payload, remote_digest, legacy) = if step == SyncStep::Push {
+        // The server checks base_version atomically if another device races our push.
+        (
+            me.sync_version,
+            me.updated_at,
+            None,
+            session.last_digest.clone(),
+            !session.encrypted,
+        )
+    } else {
+        let remote = client.pull(&session.token).await.map_err(api_error)?;
+        let mut legacy = false;
+        let (remote_payload, remote_digest) = match (remote.version, remote.payload_json) {
+            (0, None) => (None, None),
+            (1.., Some(json)) if json.len() <= bandito_cloud::MAX_PAYLOAD_BYTES => {
+                let (parsed, plain) = decode_payload(&access.root, &session.email, &json)?;
+                if session.encrypted && plain {
+                    return Err(INVALID_COPY.into());
+                }
+                legacy = plain;
+                let (_, digest) =
+                    contents(parsed.snapshot.clone(), parsed.workspace_files.clone())?;
+                (Some(parsed), Some(digest))
             }
-            legacy = plain;
-            let (_, digest) = contents(parsed.snapshot.clone(), parsed.workspace_files.clone())?;
-            (Some(parsed), Some(digest))
-        }
-        _ => return Err(INVALID_COPY.into()),
+            _ => return Err(INVALID_COPY.into()),
+        };
+        (
+            remote.version,
+            remote.updated_at,
+            remote_payload,
+            remote_digest,
+            legacy,
+        )
     };
-    if remote.version < session.last_version {
+    if version < session.last_version {
         return Err(CONFLICT.into());
     }
     let (result, next_digest) = if remote_digest.as_ref() == Some(&local_digest)
-        && !(legacy && remote.version == session.last_version)
+        && !(legacy && version == session.last_version)
     {
         (
             CloudSyncResult {
                 action: Action::UpToDate,
-                version: remote.version,
-                updated_at: remote.updated_at,
+                version,
+                updated_at,
             },
             Some(local_digest),
         )
-    } else if remote.version > session.last_version {
+    } else if version > session.last_version {
         let unchanged = match session.last_digest.as_ref() {
             Some(base) => *base == local_digest,
             None => {
@@ -1130,8 +1176,8 @@ async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncR
             (
                 CloudSyncResult {
                     action: Action::Pulled,
-                    version: remote.version,
-                    updated_at: remote.updated_at,
+                    version,
+                    updated_at,
                 },
                 remote_digest,
             )
@@ -1161,14 +1207,14 @@ async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncR
                 (
                     CloudSyncResult {
                         action: Action::Pulled,
-                        version: remote.version,
-                        updated_at: remote.updated_at,
+                        version,
+                        updated_at,
                     },
                     Some(merged_digest),
                 )
             } else {
                 let update = Push {
-                    base_version: remote.version,
+                    base_version: version,
                     device_name: device_name(),
                     payload_json: Key::load(&access.root, &session.email)?.encrypt(&merged_json)?,
                     force: false,
@@ -1211,7 +1257,7 @@ async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncR
             return Err("Размер памяти превышает лимит облачной копии.".into());
         }
         let update = Push {
-            base_version: remote.version,
+            base_version: version,
             device_name: device_name(),
             payload_json: Key::load(&access.root, &session.email)?.encrypt(&payload)?,
             force: false,
@@ -1232,7 +1278,7 @@ async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncR
             Some(local_digest),
         )
     };
-    session.encrypted = !legacy || result.version > remote.version;
+    session.encrypted = !legacy || result.version > version;
     session.file_digests = Some(next_files);
     session.last_digest = next_digest;
     session.last_version = result.version;
@@ -1373,6 +1419,22 @@ mod tests {
         let vault = Vault::open(root.path()).unwrap();
         let access = Access::open(vault.root().into()).unwrap();
         (root, vault, access)
+    }
+
+    #[test]
+    fn only_unknown_or_changed_remote_versions_need_a_pull() {
+        let mut session: Session = serde_json::from_value(serde_json::json!({
+            "server_url":"https://example.org", "token":"fixture", "email":"demo@example.org",
+            "display_name":"Demo", "last_version":7, "encrypted":true
+        }))
+        .unwrap();
+        assert_eq!(sync_step(&session, 7, "local"), SyncStep::Pull);
+        session.last_digest = Some("base".into());
+        assert_eq!(sync_step(&session, 8, "local"), SyncStep::Pull);
+        assert_eq!(sync_step(&session, 7, "base"), SyncStep::UpToDate);
+        assert_eq!(sync_step(&session, 7, "local"), SyncStep::Push);
+        session.encrypted = false;
+        assert_eq!(sync_step(&session, 7, "base"), SyncStep::Push);
     }
 
     #[test]

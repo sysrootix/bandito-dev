@@ -3,7 +3,7 @@
 //! undo journal. Removing that journal after the SQLite commit publishes the
 //! batch. A surviving journal is rolled back before any subsequent Vault read.
 use crate::{
-    brain_index, index,
+    brain_index, incremental, index,
     model::{Note, Topic},
     storage,
 };
@@ -64,25 +64,60 @@ pub(crate) fn connection(root: &Path) -> Result<Connection> {
     Ok(Connection::open(storage::path(root, Path::new(INDEX))?)?)
 }
 
-// Build a fresh database before replacing the cache. This also handles an
-// obsolete schema or damaged SQLite file without touching any user document.
 pub(crate) fn rebuild(root: &Path) -> Result<()> {
-    let topics = storage::list_topics(root)?;
-    storage::tree_order(&topics, |t| {
-        (&t.id, t.parent_id.as_deref(), t.private_by_default)
-    })?;
+    let path = storage::path(root, Path::new(INDEX))?;
+    if path.try_exists()? {
+        match refresh_existing(root) {
+            Ok(true) => return Ok(()),
+            Ok(false) => (),
+            // Never replace a busy database or mask a storage/permission failure.
+            Err(err) if invalid_cache(&err) => (),
+            Err(err) => return Err(err),
+        }
+    }
+    replace_index(root)
+}
+
+fn invalid_cache(err: &anyhow::Error) -> bool {
+    use rusqlite::{Error, ErrorCode};
+    match err.downcast_ref::<Error>() {
+        Some(Error::SqliteFailure(code, _)) => matches!(
+            code.code,
+            ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase | ErrorCode::Unknown
+        ),
+        Some(Error::InvalidColumnType(..) | Error::FromSqlConversionFailure(..)) => true,
+        _ => false,
+    }
+}
+
+fn refresh_existing(root: &Path) -> Result<bool> {
+    let mut db = connection(root)?;
+    let tx = db.transaction()?;
+    if tx.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0))? != index::VERSION {
+        return Ok(false);
+    }
+    // Check the FTS schema and row count without reading all stored bodies.
+    tx.prepare("SELECT updated_at,source FROM notes_fts LIMIT 0")?;
+    if !tx.query_row(
+        "SELECT (SELECT count(*) FROM notes_fts_docsize) = (SELECT count(*) FROM fingerprints)",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Ok(false);
+    }
+    incremental::refresh(&tx, root)?;
+    tx.commit()?;
+    Ok(true)
+}
+
+// Build a fresh database before replacing an obsolete or damaged cache.
+fn replace_index(root: &Path) -> Result<()> {
     let temp = temporary(root)?;
     {
         let mut db = Connection::open(temp.path())?;
         let tx = db.transaction()?;
         index::init(&tx)?;
-        for topic in &topics {
-            index::put_topic(&tx, topic)?;
-            index::count_notes(&tx, &topic.id, topic.notes.len().try_into()?)?;
-            for note in &topic.notes {
-                index::insert(&tx, &topic.title, note)?;
-            }
-        }
+        incremental::refresh(&tx, root)?;
         tx.commit()?;
     }
     for suffix in ["-journal", "-wal", "-shm"] {
@@ -233,28 +268,19 @@ impl Batch {
                 [title, id],
             )?;
         }
-        for (title, note) in &self.notes {
+        for (_, note) in &self.notes {
             let path = storage::note_file(&note.topic_id, &note.id)?;
-            if undo.previous[&path].is_some() {
-                tx.execute(
-                    "DELETE FROM notes_fts WHERE topic_id = ?1 AND note_id = ?2",
-                    [&note.topic_id, &note.id],
-                )?;
-            } else {
+            if undo.previous[&path].is_none() {
                 index::count_notes(&tx, &note.topic_id, 1)?;
             }
-            index::insert(&tx, title, note)?;
         }
         for (topic_id, note_id) in self.deleted_notes {
-            tx.execute(
-                "DELETE FROM notes_fts WHERE topic_id = ?1 AND note_id = ?2",
-                [&topic_id, &note_id],
-            )?;
+            incremental::forget(&tx, &storage::note_file(&topic_id, &note_id)?)?;
             index::count_notes(&tx, &topic_id, -1)?;
         }
         if !self.rebuild_index {
             for id in &undo.deleted_topics {
-                tx.execute("DELETE FROM notes_fts WHERE topic_id=?1", [id])?;
+                tx.execute("DELETE FROM fingerprints WHERE topic_id=?1", [id])?;
                 tx.execute("DELETE FROM topics WHERE id=?1", [id])?;
             }
             let index = brain_index::render_index(&tx)?;
@@ -307,6 +333,9 @@ impl Batch {
                 }
                 sync_dir(&trash)?;
                 sync_dir(&root.join("topics"))?;
+            }
+            for (title, note) in &self.notes {
+                incremental::store(&tx, root, title, note)?;
             }
             tx.commit()?;
             Ok(())

@@ -685,7 +685,7 @@ async fn admin_auth_downloads_analytics_and_feedback_management() {
             Some("https://www.github.com/sysrootix/bandito-dev"),
             "Mozilla/5.0",
         ),
-        (None, "curl/8.7.1"),
+        (None, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"),
     ] {
         let mut req = no_redirect
             .get(format!("{}/download", server.origin))
@@ -1038,6 +1038,10 @@ async fn privacy_first_visit_analytics_separates_humans_and_bots_and_computes_fu
     for _ in 0..2 {
         let dl = no_redirect
             .get(format!("{}/download", server.origin))
+            .header(
+                "user-agent",
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36",
+            )
             .header("referer", "https://bandito.dev/")
             .send()
             .await
