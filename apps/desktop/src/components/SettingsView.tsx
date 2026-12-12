@@ -1,3 +1,4 @@
+import { getTheme, setTheme, type Theme } from "../lib/theme";
 import { AutoHarvestSettings } from "./AutoHarvestSettings";
 import { LanguageSelector } from "./LanguageSelector";
 import { SelectDropdown } from "./SelectDropdown";
@@ -32,20 +33,36 @@ import { FeedbackModal } from "./FeedbackModal";
 import { Toggle } from "./shared";
 import "./settings-view.css";
 
-const tabIds: readonly SettingsTab[] = [
-  "profile",
-  "appearance",
-  "storage",
-  "models",
-];
-
-export function rememberedSettingsTab(): SettingsTab {
-  try {
-    const value = localStorage.getItem("bandito.settings.tab");
-    return tabIds.find((id) => id === value) ?? "appearance";
-  } catch {
-    return "appearance";
-  }
+function ThemeSelector() {
+  const { tr } = useI18n();
+  const [selected, select] = useState(getTheme);
+  const choices: [Theme, string, string][] = [
+    ["dark", tr("Тёплый графит", "Warm Graphite"), tr("Тёмная", "Dark")],
+    ["light", tr("Тёплая бумага", "Warm Paper"), tr("Светлая", "Light")],
+    ["system", tr("Как в системе", "System"), tr("Авто", "Auto")],
+  ];
+  return (
+    <fieldset className="theme-picker">
+      <legend>{tr("Тема", "Theme")}</legend>
+      {choices.map(([id, name, mode]) => (
+        <label key={id}>
+          <input
+            type="radio"
+            name="theme"
+            value={id}
+            checked={selected === id}
+            onChange={() => {
+              setTheme(id);
+              select(id);
+            }}
+          />
+          <span className={`theme-preview theme-${id}`} aria-hidden="true" />
+          <strong>{name}</strong>
+          <small>{mode}</small>
+        </label>
+      ))}
+    </fieldset>
+  );
 }
 
 interface Assistant {
@@ -286,6 +303,7 @@ export function SettingsView({
           {tab === "profile" && profile}
           {tab === "appearance" && (
             <>
+              <ThemeSelector />
               <LanguageSelector variant="card" />
               <div className="settings-card">
                 <SoundPackSelector label={tr("Звук нажатия", "Click sound")} />
