@@ -36,14 +36,29 @@ interface AccountProps {
   sync: () => Promise<void>;
 }
 
-function CloudBackup({ busy, session, sync }: AccountProps) {
+function CloudBackup({
+  busy,
+  session,
+  sync,
+  reload,
+}: AccountProps & { reload: () => Promise<void> }) {
   const { tr, locale } = useI18n();
   const { isMac } = usePlatform();
   const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
   const [resolving, setResolving] = useState<"" | "push" | "pull">("");
   const isConflict = error.includes("Копии памяти различаются");
+  const isWorking = busy || !!resolving;
+  const progressLabel =
+    resolving === "pull"
+      ? tr("Загружаем копию из облака…", "Downloading copy from cloud…")
+      : resolving === "push"
+        ? tr("Отправляем копию в облако…", "Uploading copy to cloud…")
+        : tr("Синхронизируем с облаком…", "Syncing with cloud…");
+
   async function syncNow() {
     setError("");
+    setSuccess("");
     try {
       await sync();
     } catch (cause) {
@@ -53,9 +68,27 @@ function CloudBackup({ busy, session, sync }: AccountProps) {
   async function resolveConflict(direction: "push" | "pull") {
     setResolving(direction);
     setError("");
+    setSuccess("");
     try {
-      await backend.cloudSyncResolve(direction);
+      const result = await backend.cloudSyncResolve(direction);
+      window.dispatchEvent(
+        new CustomEvent("bandito-cloud-synced", { detail: result }),
+      );
+      if (direction === "pull") {
+        await reload();
+      }
       await sync();
+      setSuccess(
+        direction === "pull"
+          ? tr(
+              `Загружено из облака · версия v${result.version}`,
+              `Downloaded from cloud · v${result.version}`,
+            )
+          : tr(
+              `Отправлено в облако · версия v${result.version}`,
+              `Uploaded to cloud · v${result.version}`,
+            ),
+      );
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -74,8 +107,8 @@ function CloudBackup({ busy, session, sync }: AccountProps) {
           minute: "2-digit",
         })
       : null;
-  const syncLabel = busy
-    ? tr("Синхронизируем…", "Syncing…")
+  const syncLabel = isWorking
+    ? progressLabel
     : error
       ? tr("Не удалось обновить копию", "Couldn't update backup")
       : hasCopy
@@ -101,13 +134,13 @@ function CloudBackup({ busy, session, sync }: AccountProps) {
             className="protection-sync"
             role="status"
             data-state={
-              busy ? "pending" : error ? "error" : hasCopy ? "saved" : "new"
+              isWorking ? "pending" : error ? "error" : hasCopy ? "saved" : "new"
             }
           >
             <i aria-hidden="true" />
             <span>
               {syncLabel}
-              {hasCopy && !busy && !error && copyDate && (
+              {hasCopy && !isWorking && !error && copyDate && (
                 <time dateTime={session.updated_at ?? undefined}>
                   {" "}
                   · {copyDate}
@@ -115,10 +148,36 @@ function CloudBackup({ busy, session, sync }: AccountProps) {
               )}
             </span>
           </p>
+          {isWorking && (
+            <div
+              className="cloud-progress"
+              role="progressbar"
+              aria-busy="true"
+              aria-label={progressLabel}
+            >
+              <div className="cloud-progress-track">
+                <div className="cloud-progress-bar" />
+              </div>
+              <span className="cloud-progress-label">{progressLabel}</span>
+            </div>
+          )}
+          {success && !isWorking && !error && (
+            <p className="protection-cloud-success" role="status">
+              <Check size={14} aria-hidden="true" />
+              <span>{success}</span>
+            </p>
+          )}
           <div className="protection-actions">
-            <button className="primary" disabled={busy} onClick={syncNow}>
-              <RefreshCw size={15} />
-              {busy
+            <button
+              className="primary"
+              disabled={isWorking}
+              onClick={syncNow}
+            >
+              <RefreshCw
+                size={15}
+                className={isWorking ? "protection-spin" : ""}
+              />
+              {isWorking
                 ? tr("Синхронизация…", "Syncing…")
                 : tr("Синхронизировать сейчас", "Sync now")}
             </button>
@@ -134,7 +193,7 @@ function CloudBackup({ busy, session, sync }: AccountProps) {
             <div className="protection-actions">
               <button
                 className="primary"
-                disabled={busy || !!resolving}
+                disabled={isWorking}
                 onClick={() => void resolveConflict("push")}
               >
                 {resolving === "push"
@@ -150,7 +209,7 @@ function CloudBackup({ busy, session, sync }: AccountProps) {
                       )}
               </button>
               <button
-                disabled={busy || !!resolving}
+                disabled={isWorking}
                 onClick={() => void resolveConflict("pull")}
               >
                 {resolving === "pull"
@@ -1081,7 +1140,7 @@ export function Protection({
   };
   return (
     <div className="protection-page">
-      <CloudBackup {...account} />
+      <CloudBackup {...account} reload={reload} />
       <section className="settings-card settings-local">
         <h3>{tr("Локальная папка памяти", "Local memory folder")}</h3>
         <code>{vaultPath}</code>

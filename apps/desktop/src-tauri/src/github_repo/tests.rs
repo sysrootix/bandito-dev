@@ -970,3 +970,77 @@ fn new_note_is_pushed_after_importing_over_one_thousand_files() {
     );
     assert_eq!(sync(&f.vault, &id).unwrap().pushed_commits, 0);
 }
+
+#[test]
+fn second_device_creates_topic_and_note_in_synced_github_folder_without_local_checkout() {
+    let f = Fixture::new();
+    let (id, _checkout) = f.connect();
+    let repo = super::lookup(&f.vault, &id).unwrap();
+
+    // Simulate Bandito Cloud sync from Device 1 -> Device 2 (no local git checkout).
+    let snap1 = f.vault.snapshot().unwrap();
+    let files1 = crate::cloud::storage::read_workspace_files(f.vault.root()).unwrap();
+    let map_key = format!(".bandito/linked-maps/{id}.json");
+    assert!(
+        files1.contains_key(&map_key),
+        "linked map file must be included in synced workspace files"
+    );
+
+    let dir2 = tempfile::tempdir().unwrap();
+    let vault2 = Vault::open(dir2.path()).unwrap();
+    let expected2 = vault2.snapshot().unwrap();
+    crate::cloud::storage::apply_payload(vault2.root(), &expected2, snap1, files1).unwrap();
+    assert!(
+        !super::checkout::checkout_path(&vault2, &repo.slug)
+            .unwrap()
+            .exists(),
+        "second device should not have a local git checkout"
+    );
+
+    // Creating a subfolder inside the synced GitHub-linked root topic must succeed cleanly!
+    let child = super::create_folder(
+        &vault2,
+        "WindowsIdeas",
+        "GitHub",
+        "📁",
+        false,
+        Some(&repo.root_topic_id),
+    )
+    .unwrap();
+    assert_eq!(child.parent_id.as_deref(), Some(repo.root_topic_id.as_str()));
+
+    // Creating a note inside that new folder must also succeed and queue cleanly in outbox!
+    let (created_note, queued_repo) = super::save_note(
+        &vault2,
+        &child.id,
+        NoteEdit::Create {
+            title: "Draft",
+            body: "Created on Device 2 without checkout",
+            source: "Test",
+        },
+    )
+    .unwrap();
+    assert_eq!(queued_repo.as_deref(), Some(id.as_str()));
+    assert_eq!(created_note.topic_id, child.id);
+    assert_eq!(
+        vault2
+            .search("Created on Device 2 without checkout", None)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let repo2 = super::lookup(&vault2, &id).unwrap();
+    assert_eq!(repo2.status, "pending");
+    assert!(repo2.last_error.is_none());
+    let map2 = super::load_map(&vault2, &id).unwrap();
+    assert!(map2.draft_folders.contains("WindowsIdeas"));
+    assert_eq!(map2.outbox.len(), 1);
+
+    // Even if a map file is missing (legacy synced vault), creating a regular topic must not fail with META_ERROR.
+    fs::remove_file(vault2.root().join(&map_key)).unwrap();
+    super::edits::invalidate(&vault2).unwrap();
+    let regular = super::create_folder(&vault2, "Standalone", "Мои темы", "📝", false, None)
+        .unwrap();
+    assert_eq!(regular.title, "Standalone");
+}

@@ -6,7 +6,10 @@ use bandito_cloud::{
     client::{CloudClient, Error, PushResult},
     model::{Device, Login, Me, Push, Register, SignedIn},
 };
-use bandito_core::{model::VaultSnapshot, Vault, VaultFileGuard};
+use bandito_core::{
+    model::{Note, Topic, VaultSettings, VaultSnapshot},
+    Vault, VaultFileGuard,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -741,6 +744,138 @@ fn contents(
     Ok((payload, digest))
 }
 
+fn cmp_timestamp(a: &str, b: &str) -> std::cmp::Ordering {
+    match (
+        chrono::DateTime::parse_from_rfc3339(a),
+        chrono::DateTime::parse_from_rfc3339(b),
+    ) {
+        (Ok(ta), Ok(tb)) => ta.cmp(&tb),
+        _ => a.cmp(b),
+    }
+}
+
+fn merge_topic(local: &Topic, remote: &Topic) -> Topic {
+    let local_newer =
+        cmp_timestamp(&local.updated_at, &remote.updated_at) == std::cmp::Ordering::Greater;
+    let mut merged = if local_newer {
+        local.clone()
+    } else {
+        remote.clone()
+    };
+
+    // Merge notes by note.id: keep notes from both sides; on collision pick newer updated_at (tie-break: remote).
+    let mut notes_by_id: BTreeMap<String, Note> = remote
+        .notes
+        .iter()
+        .cloned()
+        .map(|n| (n.id.clone(), n))
+        .collect();
+    for local_note in &local.notes {
+        match notes_by_id.get(&local_note.id) {
+            None => {
+                notes_by_id.insert(local_note.id.clone(), local_note.clone());
+            }
+            Some(remote_note) => {
+                if cmp_timestamp(&local_note.updated_at, &remote_note.updated_at)
+                    == std::cmp::Ordering::Greater
+                {
+                    notes_by_id.insert(local_note.id.clone(), local_note.clone());
+                }
+            }
+        }
+    }
+    merged.notes = notes_by_id.into_values().collect();
+
+    // Merge tasks by task.id: keep tasks from both sides without losing concurrent additions.
+    let (primary_tasks, secondary_tasks) = if local_newer {
+        (&local.tasks, &remote.tasks)
+    } else {
+        (&remote.tasks, &local.tasks)
+    };
+    let mut merged_tasks = primary_tasks.clone();
+    for task in secondary_tasks {
+        if !merged_tasks.iter().any(|existing| existing.id == task.id) {
+            merged_tasks.push(task.clone());
+        }
+    }
+    merged.tasks = merged_tasks;
+
+    if cmp_timestamp(&local.updated_at, &remote.updated_at) == std::cmp::Ordering::Greater {
+        merged.updated_at = local.updated_at.clone();
+    } else {
+        merged.updated_at = remote.updated_at.clone();
+    }
+    merged
+}
+
+fn merge_settings(local: &VaultSettings, remote: &VaultSettings) -> VaultSettings {
+    let mut merged = remote.clone();
+    for conn in &local.ai_connections {
+        if !merged.ai_connections.iter().any(|c| c.id == conn.id) {
+            merged.ai_connections.push(conn.clone());
+        }
+    }
+    for src in &local.app_sources {
+        if !merged.app_sources.iter().any(|s| s.id == src.id) {
+            merged.app_sources.push(src.clone());
+        }
+    }
+    for dev in &local.devices {
+        if !merged.devices.iter().any(|d| d.id == dev.id) {
+            merged.devices.push(dev.clone());
+        }
+    }
+    if merged.avatar_data_url.is_none() {
+        merged.avatar_data_url = local.avatar_data_url.clone();
+    }
+    merged
+}
+
+fn merge_payloads(local: &CloudPayload, remote: &CloudPayload) -> CloudPayload {
+    let local_topics: BTreeMap<&str, &Topic> = local
+        .snapshot
+        .topics
+        .iter()
+        .map(|t| (t.id.as_str(), t))
+        .collect();
+    let remote_topics: BTreeMap<&str, &Topic> = remote
+        .snapshot
+        .topics
+        .iter()
+        .map(|t| (t.id.as_str(), t))
+        .collect();
+
+    let mut all_ids: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    all_ids.extend(local_topics.keys().copied());
+    all_ids.extend(remote_topics.keys().copied());
+
+    let mut merged_topics = Vec::with_capacity(all_ids.len());
+    for id in all_ids {
+        match (local_topics.get(id), remote_topics.get(id)) {
+            (Some(l), Some(r)) => merged_topics.push(merge_topic(l, r)),
+            (Some(l), None) => merged_topics.push((*l).clone()),
+            (None, Some(r)) => merged_topics.push((*r).clone()),
+            (None, None) => {}
+        }
+    }
+
+    let merged_settings = merge_settings(&local.snapshot.settings, &remote.snapshot.settings);
+
+    let mut merged_files = remote.workspace_files.clone();
+    for (k, v) in &local.workspace_files {
+        merged_files.entry(k.clone()).or_insert_with(|| v.clone());
+    }
+
+    CloudPayload {
+        snapshot: storage::portable(VaultSnapshot {
+            vault_path: String::new(),
+            topics: merged_topics,
+            settings: merged_settings,
+        }),
+        workspace_files: merged_files,
+    }
+}
+
 async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncResult> {
     let mut session = access
         .load()?
@@ -769,12 +904,15 @@ async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncR
     if remote.version < session.last_version {
         return Err(CONFLICT.into());
     }
-    let result = if remote_digest.as_ref() == Some(&local_digest) {
-        CloudSyncResult {
-            action: Action::UpToDate,
-            version: remote.version,
-            updated_at: remote.updated_at,
-        }
+    let (result, next_digest) = if remote_digest.as_ref() == Some(&local_digest) {
+        (
+            CloudSyncResult {
+                action: Action::UpToDate,
+                version: remote.version,
+                updated_at: remote.updated_at,
+            },
+            Some(local_digest),
+        )
     } else if remote.version > session.last_version {
         let unchanged = match session.last_digest.as_ref() {
             Some(base) => *base == local_digest,
@@ -783,21 +921,81 @@ async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncR
                     && storage::pristine(&local).map_err(|_| READ_ERROR)?
             }
         };
-        if !unchanged {
+        if unchanged {
+            let next = remote_payload.ok_or(INVALID_COPY)?;
+            let root = access.root.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                storage::apply_payload(&root, &local, next.snapshot, next.workspace_files)
+            })
+            .await
+            .map_err(|_| CONFLICT)?
+            .map_err(|_| CONFLICT)?;
+            (
+                CloudSyncResult {
+                    action: Action::Pulled,
+                    version: remote.version,
+                    updated_at: remote.updated_at,
+                },
+                remote_digest,
+            )
+        } else if session.last_version == 0 {
+            // Uninitialized foreign vault with non-pristine local data: keep explicit
+            // conflict so it never silently merges into or overwrites the cloud.
             return Err(CONFLICT.into());
-        }
-        let next = remote_payload.ok_or(INVALID_COPY)?;
-        let root = access.root.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            storage::apply_payload(&root, &local, next.snapshot, next.workspace_files)
-        })
-        .await
-        .map_err(|_| CONFLICT)?
-        .map_err(|_| CONFLICT)?;
-        CloudSyncResult {
-            action: Action::Pulled,
-            version: remote.version,
-            updated_at: remote.updated_at,
+        } else {
+            // Both devices share history on the same account: deterministic lossless smart merge.
+            let remote_doc = remote_payload.ok_or(INVALID_COPY)?;
+            let local_doc = CloudPayload {
+                snapshot: storage::portable(local.clone()),
+                workspace_files: local_workspace_files.clone(),
+            };
+            let merged = merge_payloads(&local_doc, &remote_doc);
+            let (merged_json, merged_digest) =
+                contents(merged.snapshot.clone(), merged.workspace_files.clone())?;
+            if merged_json.len() > bandito_cloud::MAX_PAYLOAD_BYTES {
+                return Err("Размер памяти превышает лимит облачной копии.".into());
+            }
+            let root = access.root.clone();
+            let merged_snapshot = merged.snapshot.clone();
+            let merged_files = merged.workspace_files.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                storage::apply_payload(&root, &local, merged_snapshot, merged_files)
+            })
+            .await
+            .map_err(|_| CONFLICT)?
+            .map_err(|_| CONFLICT)?;
+            if remote_digest.as_ref() == Some(&merged_digest) {
+                (
+                    CloudSyncResult {
+                        action: Action::Pulled,
+                        version: remote.version,
+                        updated_at: remote.updated_at,
+                    },
+                    Some(merged_digest),
+                )
+            } else {
+                let update = Push {
+                    base_version: remote.version,
+                    device_name: device_name(),
+                    payload_json: merged_json,
+                    force: false,
+                };
+                let PushResult::Saved(saved) = client
+                    .push(&session.token, &update)
+                    .await
+                    .map_err(api_error)?
+                else {
+                    return Err(CONFLICT.into());
+                };
+                (
+                    CloudSyncResult {
+                        action: Action::Pulled,
+                        version: saved.version,
+                        updated_at: Some(saved.updated_at),
+                    },
+                    Some(merged_digest),
+                )
+            }
         }
     } else {
         if session.last_digest.is_some() && session.last_digest != remote_digest {
@@ -819,17 +1017,16 @@ async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncR
         else {
             return Err(CONFLICT.into());
         };
-        CloudSyncResult {
-            action: Action::Pushed,
-            version: saved.version,
-            updated_at: Some(saved.updated_at),
-        }
+        (
+            CloudSyncResult {
+                action: Action::Pushed,
+                version: saved.version,
+                updated_at: Some(saved.updated_at),
+            },
+            Some(local_digest),
+        )
     };
-    session.last_digest = if matches!(result.action, Action::Pulled) {
-        remote_digest
-    } else {
-        Some(local_digest)
-    };
+    session.last_digest = next_digest;
     session.last_version = result.version;
     session.updated_at.clone_from(&result.updated_at);
     access.save(&session)?;
@@ -1128,26 +1325,51 @@ mod tests {
 
         a.add_task("today", "from A", "test").unwrap();
         b.add_task("today", "from B", "test").unwrap();
-        let unsent = b.snapshot().unwrap();
         let sent = synchronize(&first, a.snapshot().unwrap()).await.unwrap();
         assert_eq!(sent.version, 2);
-        assert!(matches!(synchronize(&second, unsent.clone()).await, Err(e) if e == CONFLICT));
-        assert_eq!(b.snapshot().unwrap(), unsent);
-        assert_eq!(second.load().unwrap().unwrap().last_version, 1);
+        // Both devices share history (last_version == 1 > 0), so concurrent edits smart-merge cleanly!
+        let merged = synchronize(&second, b.snapshot().unwrap()).await.unwrap();
+        assert!(matches!(merged.action, Action::Pulled));
+        assert_eq!(merged.version, 3);
+        assert_eq!(second.load().unwrap().unwrap().last_version, 3);
         let client = CloudClient::new(&origin).unwrap();
         let saved = client.pull(&session.token).await.unwrap();
         assert!(saved.payload_json.as_ref().unwrap().contains("from A"));
-        assert!(!saved.payload_json.as_ref().unwrap().contains("from B"));
+        assert!(saved.payload_json.as_ref().unwrap().contains("from B"));
         assert!(!saved
             .payload_json
             .as_ref()
             .unwrap()
             .contains(&a.root().display().to_string()));
 
+        // An uninitialized foreign vault (last_version == 0, non-pristine) MUST still return CONFLICT.
+        let (_dc, c, third) = vault();
+        c.create_note("today", "Foreign local note", "Do not overwrite", "test")
+            .unwrap();
+        sign_in(
+            &third,
+            origin.clone(),
+            Auth::Login(Login {
+                email: email.into(),
+                password: password.into(),
+                device_name: Some("Device C".into()),
+                platform: Some("windows".into()),
+            }),
+        )
+        .await
+        .unwrap();
+        let unsent_c = c.snapshot().unwrap();
+        assert!(matches!(
+            synchronize(&third, unsent_c.clone()).await,
+            Err(e) if e == CONFLICT
+        ));
+        assert_eq!(c.snapshot().unwrap(), unsent_c);
+        assert_eq!(third.load().unwrap().unwrap().last_version, 0);
+
         assert!(!logout(&first).await.unwrap().signed_in);
         assert!(first.load().unwrap().is_none());
         assert!(client.me(&session.token).await.is_err());
-        assert_eq!(status(&second).await.unwrap().devices.len(), 1);
+        assert_eq!(status(&second).await.unwrap().devices.len(), 2);
         server.abort();
     }
 
@@ -1576,5 +1798,101 @@ mod tests {
         let mut bad_owner = BTreeMap::new();
         bad_owner.insert(OWNER_EMAIL.into(), "YWJj".into());
         assert!(storage::validate_workspace_files(&bad_owner).is_err());
+
+        let mut bad_map_traversal = BTreeMap::new();
+        bad_map_traversal.insert(".bandito/linked-maps/../evil.json".into(), "e30=".into());
+        assert!(storage::validate_workspace_files(&bad_map_traversal).is_err());
+
+        let mut bad_map_ext = BTreeMap::new();
+        bad_map_ext.insert(".bandito/linked-maps/abc.txt".into(), "e30=".into());
+        assert!(storage::validate_workspace_files(&bad_map_ext).is_err());
+
+        let mut valid_map = BTreeMap::new();
+        valid_map.insert(
+            ".bandito/linked-maps/0123456789abcdef.json".into(),
+            "e30=".into(),
+        );
+        assert!(storage::validate_workspace_files(&valid_map).is_ok());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn concurrent_topic_creation_auto_merges_without_conflict_or_data_loss() {
+        let data = tempfile::tempdir().unwrap();
+        let router = bandito_cloud::router(data.path()).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+        let (_da, a, first) = vault();
+        let (_db, b, second) = vault();
+        let email = "merge@example.org";
+        let password = "merge-password-123";
+
+        sign_in(
+            &first,
+            origin.clone(),
+            Auth::Register(Register {
+                email: email.into(),
+                password: password.into(),
+                display_name: Some("Merger".into()),
+                device_name: Some("Mac".into()),
+                platform: Some("macos".into()),
+            }),
+        )
+        .await
+        .unwrap();
+        let initial = synchronize(&first, a.snapshot().unwrap()).await.unwrap();
+        assert_eq!(initial.version, 1);
+
+        sign_in(
+            &second,
+            origin.clone(),
+            Auth::Login(Login {
+                email: email.into(),
+                password: password.into(),
+                device_name: Some("Windows".into()),
+                platform: Some("windows".into()),
+            }),
+        )
+        .await
+        .unwrap();
+        let pulled = synchronize(&second, b.snapshot().unwrap()).await.unwrap();
+        assert!(matches!(pulled.action, Action::Pulled));
+        assert_eq!(pulled.version, 1);
+
+        // Device A creates Topic X + note and pushes (v2).
+        let topic_x = a.create_topic("Topic X", "Мои темы", "🚀").unwrap();
+        a.create_note(&topic_x.id, "Note X", "Created on Device A", "test")
+            .unwrap();
+        let pushed_a = synchronize(&first, a.snapshot().unwrap()).await.unwrap();
+        assert!(matches!(pushed_a.action, Action::Pushed));
+        assert_eq!(pushed_a.version, 2);
+
+        // Simultaneously, Device B (still at v1) creates Topic Y + note locally.
+        let topic_y = b.create_topic("Topic Y", "Мои темы", "📌").unwrap();
+        b.create_note(&topic_y.id, "Note Y", "Created on Device B", "test")
+            .unwrap();
+
+        // Device B syncs: MUST auto-merge Topic X and Topic Y with zero conflict and push v3!
+        let merged_b = synchronize(&second, b.snapshot().unwrap()).await.unwrap();
+        assert!(matches!(merged_b.action, Action::Pulled));
+        assert_eq!(merged_b.version, 3);
+        assert_eq!(b.search("Created on Device A", None).unwrap().len(), 1);
+        assert_eq!(b.search("Created on Device B", None).unwrap().len(), 1);
+        assert!(b.get_topic(&topic_x.id).unwrap().is_some());
+        assert!(b.get_topic(&topic_y.id).unwrap().is_some());
+
+        // Device A syncs next and pulls v3 cleanly, getting Topic Y too!
+        let pulled_a = synchronize(&first, a.snapshot().unwrap()).await.unwrap();
+        assert!(matches!(pulled_a.action, Action::Pulled));
+        assert_eq!(pulled_a.version, 3);
+        assert_eq!(a.search("Created on Device A", None).unwrap().len(), 1);
+        assert_eq!(a.search("Created on Device B", None).unwrap().len(), 1);
+        assert_eq!(
+            storage::portable(a.snapshot().unwrap()),
+            storage::portable(b.snapshot().unwrap())
+        );
+
+        server.abort();
     }
 }

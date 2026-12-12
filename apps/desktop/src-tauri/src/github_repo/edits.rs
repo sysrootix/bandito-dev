@@ -51,7 +51,10 @@ fn folder(vault: &Vault, topic: &str) -> Result<Option<(String, String)>> {
     if index.generation != generation {
         let mut folders = HashMap::new();
         for repo in list(vault)? {
-            for (rel, id) in load_map(vault, &repo.id)?.folder_map {
+            let Some(map) = load_map_optional(vault, &repo.id)? else {
+                continue;
+            };
+            for (rel, id) in map.folder_map {
                 if !import::allowed_dir(Path::new(&rel))
                     || folders.insert(id, (repo.id.clone(), rel)).is_some()
                 {
@@ -100,16 +103,19 @@ pub(crate) fn create_folder(
     {
         return Err("Это имя папки занято или недоступно для синхронизации.".into());
     }
-    let repo = lookup(vault, &id)?;
+    let mut repo = lookup(vault, &id)?;
     let dir = checkout_path(vault, &repo.slug)?;
-    check_directory(&dir, Path::new(&rel))?;
+    let has_checkout = dir.join(".git").is_dir();
+    if has_checkout {
+        check_directory(&dir, Path::new(&rel))?;
+    }
     let display = if parent_dir.is_empty() {
         bandito_core::brain_section_title(name).unwrap_or(name)
     } else {
         name
     };
     invalidate(vault)?;
-    vault
+    let topic = vault
         .create_topic_nested_with_map(
             display,
             "GitHub",
@@ -119,10 +125,17 @@ pub(crate) fn create_folder(
             |topic| {
                 map.folder_map.insert(rel.clone(), topic.into());
                 map.draft_folders.insert(rel);
-                Ok(Some((id, serde_json::to_string(&map)?)))
+                Ok(Some((id.clone(), serde_json::to_string(&map)?)))
             },
         )
-        .map_err(|_| "Не удалось создать связанную папку.".into())
+        .map_err(|_| "Не удалось создать связанную папку.".to_string())?;
+    repo.topic_count = map.folder_map.len();
+    if !has_checkout {
+        repo.status = "pending".into();
+        repo.last_error = None;
+    }
+    update_registry(vault, &repo)?;
+    Ok(topic)
 }
 
 pub(super) fn linked_topic(vault: &Vault, id: &str) -> Result<bool> {
@@ -216,11 +229,19 @@ fn save_note_mode(
     // Interactive UI saves use flush_now=false so the durable outbox intent
     // returns immediately (<20ms) and the background sync worker drains it.
     let result = if flush_now {
-        let checkout = lock_file(vault, CHECKOUT_LOCK)?;
-        match checkout.try_lock() {
-            Ok(()) => verify_checkout(vault, &repo).and_then(|dir| flush(vault, &dir, &id, &mut map)),
-            Err(std::fs::TryLockError::WouldBlock) => Ok(()),
-            Err(std::fs::TryLockError::Error(_)) => Err(META_ERROR.to_string()),
+        let has_checkout =
+            checkout_path(vault, &repo.slug).is_ok_and(|dir| dir.join(".git").is_dir());
+        if !has_checkout {
+            Ok(())
+        } else {
+            let checkout = lock_file(vault, CHECKOUT_LOCK)?;
+            match checkout.try_lock() {
+                Ok(()) => {
+                    verify_checkout(vault, &repo).and_then(|dir| flush(vault, &dir, &id, &mut map))
+                }
+                Err(std::fs::TryLockError::WouldBlock) => Ok(()),
+                Err(std::fs::TryLockError::Error(_)) => Err(META_ERROR.to_string()),
+            }
         }
     } else {
         Ok(())
