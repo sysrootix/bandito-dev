@@ -38,14 +38,24 @@ impl FromRequestParts<App> for Session {
         state
             .db
             .run(move |conn| {
-                let user_id = conn
+                let (user_id, stale): (String, bool) = conn
                     .query_row(
-                        "UPDATE sessions SET last_seen_at=? WHERE token_hash=? RETURNING user_id",
-                        params![now(), token_hash],
-                        |row| row.get(0),
+                        "SELECT user_id, julianday(last_seen_at)<julianday('now','-5 minutes')
+                         FROM active_sessions WHERE token_hash=?",
+                        [&token_hash],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
                     )
                     .optional()?
                     .ok_or_else(ApiError::unauthorized)?;
+                if stale {
+                    conn.execute(
+                        "UPDATE sessions SET last_seen_at=? WHERE token_hash=?
+                         AND julianday(last_seen_at)<julianday('now','-5 minutes')
+                         AND julianday(last_seen_at)>julianday('now','-14 days')
+                         AND julianday(expires_at)>julianday('now')",
+                        params![now(), token_hash],
+                    )?;
+                }
                 Ok(Self {
                     user_id,
                     token_hash,
@@ -81,7 +91,7 @@ pub(crate) async fn optional_user_email(
         .run(move |conn| {
             let email = conn
                 .query_row(
-                    "SELECT u.email FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
+                    "SELECT u.email FROM active_sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
                     [token_hash],
                     |row| row.get::<_, String>(0),
                 )
@@ -152,8 +162,8 @@ pub(crate) fn label(value: &str) -> Result<&str> {
 
 fn devices(conn: &Connection, session: &Session) -> Result<Vec<Device>> {
     let mut stmt = conn.prepare(
-        "SELECT device_name, platform, created_at, last_seen_at, token_hash=? FROM sessions
-         WHERE user_id=? ORDER BY created_at, rowid",
+        "SELECT device_name, platform, created_at, last_seen_at, token_hash=?, device_id FROM active_sessions
+         WHERE user_id=? ORDER BY created_at, device_id",
     )?;
     let rows = stmt.query_map(params![session.token_hash, session.user_id], |row| {
         Ok(Device {
@@ -162,6 +172,7 @@ fn devices(conn: &Connection, session: &Session) -> Result<Vec<Device>> {
             created_at: row.get(2)?,
             last_seen_at: row.get(3)?,
             is_current: row.get(4)?,
+            id: row.get(5)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -183,8 +194,8 @@ fn sign_in(
         token_hash: digest(&token),
     };
     conn.execute(
-        "INSERT INTO sessions(token_hash,user_id,device_name,platform,created_at,last_seen_at)
-         VALUES(?1,?2,?3,?4,?5,?5)",
+        "INSERT INTO sessions(token_hash,user_id,device_name,platform,created_at,last_seen_at,expires_at,device_id)
+         VALUES(?1,?2,?3,?4,?5,?5,strftime('%Y-%m-%dT%H:%M:%fZ',?5,'+30 days'),lower(hex(randomblob(16))))",
         params![
             session.token_hash,
             user.id,
@@ -220,22 +231,50 @@ pub(crate) async fn register(
         display_name,
     };
     let hash = password_job(&app, move || hash_password(&req.password)).await?;
-    let signed = app.db.write(move |conn| {
-        let inserted = conn.execute(
+    let telegram = crate::feedback::read_telegram_config();
+    let notify = telegram.is_some();
+    let (signed, total) = app
+        .db
+        .write(move |conn| {
+            let inserted = conn.execute(
             "INSERT INTO users(id,email,password_hash,display_name,created_at) VALUES(?,?,?,?,?)
-             ON CONFLICT(email) DO NOTHING", params![user.id, user.email, hash, user.display_name, now()],
+             ON CONFLICT(email) DO NOTHING",
+            params![user.id, user.email, hash, user.display_name, now()],
         )?;
-        if inserted == 0 { return Err(ApiError(StatusCode::CONFLICT, "email_already_registered")); }
-        sign_in(conn, user, req.device_name, req.platform)
-    }).await?;
+            if inserted == 0 {
+                return Err(ApiError(StatusCode::CONFLICT, "email_already_registered"));
+            }
+            let signed = sign_in(conn, user, req.device_name, req.platform)?;
+            let total = notify
+                .then(|| {
+                    conn.query_row("SELECT COUNT(*) FROM users", [], |row| row.get::<_, i64>(0))
+                })
+                .transpose()?;
+            Ok((signed, total))
+        })
+        .await?;
+    if let Some((config, total)) = telegram.zip(total) {
+        if let Some(device) = signed.devices.iter().find(|d| d.is_current) {
+            let text = format!(
+                "Новая регистрация Bandito\nИмя: {}\nПлатформа: {}\nВсего пользователей: {total}",
+                signed.user.display_name, device.platform
+            );
+            crate::feedback::send_telegram(config, text, "registration".into());
+        }
+    }
     Ok((StatusCode::CREATED, Json(signed)))
 }
 
 pub(crate) async fn login(
     State(app): State<App>,
     Body(req): Body<Login>,
-) -> Result<Json<SignedIn>> {
+) -> axum::response::Result<Json<SignedIn>> {
     let email = email(&req.email).map_err(|_| ApiError::unauthorized())?;
+    app.limits.login(&email).map_err(crate::rate_limit::retry)?;
+    Ok(authenticate(app, req, email).await?)
+}
+
+async fn authenticate(app: App, req: Login, email: String) -> Result<Json<SignedIn>> {
     let account = app
         .db
         .run(move |conn| {
@@ -273,6 +312,25 @@ pub(crate) async fn login(
         .write(move |conn| sign_in(conn, user, req.device_name, req.platform))
         .await
         .map(Json)
+}
+
+pub(crate) async fn revoke(
+    State(app): State<App>,
+    session: Session,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Result<StatusCode> {
+    app.db
+        .run(move |conn| {
+            let deleted = conn.execute(
+                "DELETE FROM sessions WHERE user_id=? AND device_id=? AND token_hash<>?",
+                params![session.user_id, id, session.token_hash],
+            )?;
+            if deleted == 0 {
+                return Err(ApiError(StatusCode::NOT_FOUND, "device_not_found"));
+            }
+            Ok(StatusCode::NO_CONTENT)
+        })
+        .await
 }
 
 pub(crate) async fn logout(State(app): State<App>, session: Session) -> Result<StatusCode> {

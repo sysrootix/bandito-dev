@@ -1,3 +1,5 @@
 bandito.dev, api.bandito.dev {
-    reverse_proxy 127.0.0.1:4410
+    reverse_proxy 127.0.0.1:4410 {
+        header_up X-Real-IP {remote_host}
+    }
 }

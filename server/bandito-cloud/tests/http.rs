@@ -476,7 +476,8 @@ async fn feedback_stores_anonymous_and_authenticated_reports_and_validates_input
     .await;
     assert_eq!(bad_tok["ok"], true);
 
-    // Validation errors.
+    // Use a fresh IP budget for the five validation failures.
+    let validation = Server::new().await;
     for (payload, expected_err) in [
         (
             json!({"kind": "other", "title": "Hi", "body": "Body"}),
@@ -500,7 +501,7 @@ async fn feedback_stores_anonymous_and_authenticated_reports_and_validates_input
         ),
     ] {
         let err = check(
-            server.api(Method::POST, "feedback").json(&payload),
+            validation.api(Method::POST, "feedback").json(&payload),
             StatusCode::BAD_REQUEST,
         )
         .await;
