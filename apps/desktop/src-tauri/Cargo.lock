@@ -409,13 +409,14 @@ dependencies = [
 
 [[package]]
 name = "bandito-desktop"
-version = "0.1.0"
+version = "1.2.3"
 dependencies = [
  "anyhow",
  "axum",
  "bandito-cloud",
  "bandito-core",
  "bandito-discover",
+ "bandito-mcp",
  "bandito-secrets",
  "bandito-sync",
  "base64 0.22.1",
@@ -465,6 +466,17 @@ dependencies = [
  "toml_edit 0.22.27",
  "wait-timeout",
  "which",
+]
+
+[[package]]
+name = "bandito-mcp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bandito-core",
+ "bandito-secrets",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

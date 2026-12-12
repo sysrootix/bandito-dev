@@ -1,6 +1,6 @@
 [package]
 name = "bandito-desktop"
-version = "0.1.0"
+version = "1.2.3"
 edition = "2021"
 publish = false
 
@@ -12,6 +12,7 @@ cc = "1"
 
 [dependencies]
 bandito-core = { path = "../../../crates/bandito-core" }
+bandito-mcp = { path = "../../../crates/bandito-mcp" }
 bandito-sync = { path = "../../../crates/bandito-sync" }
 bandito-secrets = { path = "../../../crates/bandito-secrets" }
 tauri = { version = "2", features = [] }

@@ -502,15 +502,47 @@ pub async fn install_app_update(app: tauri::AppHandle, download_url: String) -> 
 
         emit_progress(&app, "installing", 100);
         let lower = filename.to_ascii_lowercase();
-        let mut cmd = if lower.ends_with(".msi") {
+        let current_exe = std::env::current_exe().ok();
+
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        if lower.ends_with(".msi") {
             let mut c = std::process::Command::new("msiexec");
-            c.arg("/i").arg(&installer_path);
-            c
+            c.args(["/i"])
+                .arg(&installer_path)
+                .arg("/passive")
+                .creation_flags(CREATE_NO_WINDOW);
+            c.spawn()
+                .map_err(|_| "Не удалось запустить установщик обновления.".to_owned())?;
+        } else if let Some(exe_path) = current_exe {
+            // Silent NSIS upgrade (/S) + automatic relaunch without showing any wizard or console window.
+            let script_path = std::env::temp_dir().join("bandito-silent-update.cmd");
+            let installer_str = installer_path.to_string_lossy().replace('"', "");
+            let exe_str = exe_path.to_string_lossy().replace('"', "");
+            let script = format!(
+                "@echo off\r\n\
+                 ping -n 3 127.0.0.1 >nul\r\n\
+                 \"{installer_str}\" /S\r\n\
+                 ping -n 2 127.0.0.1 >nul\r\n\
+                 start \"\" \"{exe_str}\"\r\n\
+                 del /f /q \"{installer_str}\" >nul 2>&1\r\n\
+                 del /f /q \"%~f0\" >nul 2>&1\r\n"
+            );
+            std::fs::write(&script_path, script)
+                .map_err(|_| "Не удалось подготовить тихое обновление.".to_owned())?;
+            std::process::Command::new("cmd.exe")
+                .args(["/C"])
+                .arg(&script_path)
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .map_err(|_| "Не удалось запустить тихое обновление.".to_owned())?;
         } else {
-            std::process::Command::new(&installer_path)
-        };
-        cmd.spawn()
-            .map_err(|_| "Не удалось запустить установщик обновления.".to_owned())?;
+            let mut c = std::process::Command::new(&installer_path);
+            c.arg("/S").creation_flags(CREATE_NO_WINDOW);
+            c.spawn()
+                .map_err(|_| "Не удалось запустить установщик обновления.".to_owned())?;
+        }
 
         emit_progress(&app, "restarting", 100);
         let app_handle = app.clone();

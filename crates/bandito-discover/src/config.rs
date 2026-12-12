@@ -100,9 +100,10 @@ impl Client {
 // Both old server keys were shipped. Only recognize the product CLI running
 // its MCP subcommand: users may have an unrelated server with the same key.
 fn cli_name(command: &str) -> Option<&'static str> {
-    match command.rsplit(['/', '\\']).next()? {
+    let base = command.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
+    match base.as_str() {
         "kora" | "kora.exe" => Some(LEGACY),
-        "bandito" | "bandito.exe" => Some(SERVER),
+        "bandito" | "bandito.exe" | "bandito-desktop" | "bandito-desktop.exe" => Some(SERVER),
         _ => None,
     }
 }

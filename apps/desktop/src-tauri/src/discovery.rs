@@ -46,15 +46,22 @@ fn bandito_binary() -> Option<PathBuf> {
         }
     }
     candidates.extend(executable(&name));
-    candidates.into_iter().find_map(|path| {
-        let path = which::which(path).ok()?;
-        if desktop == path.canonicalize().ok()? {
-            return None;
-        }
-        let help = command_stdout(Command::new(&path).arg("--help"))?;
-        (help.contains("Manage your local Bandito memory vault") && help.contains("--vault"))
-            .then_some(path)
-    })
+    candidates
+        .into_iter()
+        .find_map(|path| {
+            let path = which::which(path).ok()?;
+            if desktop == path.canonicalize().ok()? {
+                return None;
+            }
+            let help = command_stdout(Command::new(&path).arg("--help"))?;
+            (help.contains("Manage your local Bandito memory vault") && help.contains("--vault"))
+                .then_some(path)
+        })
+        // Fallback to the desktop binary itself, which serves built-in `mcp` mode.
+        .or_else(|| {
+            let exe = std::env::current_exe().ok()?;
+            Some(exe)
+        })
 }
 
 // Discovery returns repo names without visibility. Keep the one-click destination
