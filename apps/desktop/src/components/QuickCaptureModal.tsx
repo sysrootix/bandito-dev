@@ -4,6 +4,7 @@ import { backend } from "../lib/backend";
 import { useI18n } from "../lib/i18n";
 import type { Topic } from "../lib/model";
 import { errorMessage, Modal } from "./shared";
+import { SelectDropdown } from "./SelectDropdown";
 import "./quick-capture.css";
 
 export function QuickCaptureModal({ topics, initial, close, ask, saved }: {
@@ -71,11 +72,18 @@ export function QuickCaptureModal({ topics, initial, close, ask, saved }: {
           }} />
         {error && <div role="alert">{error}</div>}
         <div className="capture-footer">
-          {mode !== "ask" && (target ?
-            <select aria-label={tr("Тема", "Topic")} disabled={busy}
-              value={target.id} onChange={(e) => setTopic(e.target.value)}>
-              {topics.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
-            </select> : <small>{tr("Сначала создайте тему", "Create a topic first")}</small>)}
+          {mode !== "ask" &&
+            (target ? (
+              <SelectDropdown
+                label={tr("Тема", "Topic")}
+                disabled={busy}
+                value={target.id}
+                onChange={setTopic}
+                options={topics.map((t) => ({ value: t.id, label: t.title }))}
+              />
+            ) : (
+              <small>{tr("Сначала создайте тему", "Create a topic first")}</small>
+            ))}
           <button className="capture-submit" disabled={busy || !text || (mode !== "ask" && !target)}
             onClick={() => void submit()}>
             {mode === "ask" ? tr("В диалог", "Open chat") : tr("Сохранить", "Save")}

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { BrandIcon } from "./BrandIcons";
+import { SelectDropdown } from "./SelectDropdown";
 import "./assistant-picker.css";
 import type { AiConnection, ChatProvider } from "../lib/model";
 
@@ -69,16 +70,18 @@ function ModelSettings({
       {provider.id === "codex" && (
         <label>
           Глубина рассуждения
-          <select
+          <SelectDropdown
+            label="Глубина рассуждения"
             value={effort}
             disabled={busy}
-            onChange={(event) => setEffort(event.target.value as typeof effort)}
-          >
-            <option value="">По умолчанию</option>
-            <option value="low">Низкая</option>
-            <option value="medium">Средняя</option>
-            <option value="high">Высокая</option>
-          </select>
+            onChange={(val) => setEffort(val as typeof effort)}
+            options={[
+              { value: "", label: "По умолчанию" },
+              { value: "low", label: "Низкая" },
+              { value: "medium", label: "Средняя" },
+              { value: "high", label: "Высокая" },
+            ]}
+          />
         </label>
       )}
       {dirty && (

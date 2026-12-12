@@ -2,7 +2,7 @@ use crate::model::{Note, SearchHit, Topic};
 use anyhow::Result;
 use rusqlite::{functions::FunctionFlags, params, Connection};
 
-pub(crate) const VERSION: i32 = 1;
+pub(crate) const VERSION: i32 = 2;
 
 pub(crate) fn init(db: &Connection) -> Result<()> {
     db.execute_batch(

@@ -38,6 +38,7 @@ import {
   useI18n,
 } from "../lib/i18n";
 import { IconButton, Modal, Toggle } from "./shared";
+import { SelectDropdown } from "./SelectDropdown";
 import { bulkUpdatePasswords, getPasswordTotp } from "../lib/passwords";
 import { usePlatform } from "../lib/platform";
 import { createPasswordFocusGuard } from "./passwordFocus";
@@ -498,16 +499,15 @@ function Editor({
             </label>
             <label>
               {tr("Категория", "Category")}
-              <select
+              <SelectDropdown
+                label={tr("Категория", "Category")}
                 value={draft.category}
-                onChange={(e) => change("category", e.target.value as Category)}
-              >
-                {Object.entries(categories).map(([value, { title }]) => (
-                  <option key={value} value={value}>
-                    {title}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => change("category", val as Category)}
+                options={Object.entries(categories).map(([value, { title }]) => ({
+                  value,
+                  label: title,
+                }))}
+              />
             </label>
             <label>
               {tr("Адрес сервиса", "Service URL")}

@@ -258,6 +258,14 @@ impl Batch {
         undo.deleted_topics = self.deleted_topics;
         undo.validate()?;
         let mut db = connection(root)?;
+        let current_ver: i32 = db
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap_or(0);
+        if current_ver != index::VERSION {
+            drop(db);
+            replace_index(root)?;
+            db = connection(root)?;
+        }
         let tx = db.transaction()?;
         for topic in self.topics.values() {
             index::put_topic(&tx, topic)?;

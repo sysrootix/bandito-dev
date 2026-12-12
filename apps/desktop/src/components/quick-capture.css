@@ -5,13 +5,13 @@ dialog.modal:has(.palette) {
   box-shadow: 0 18px 60px #0003;
 }
 .quick-capture { display: grid; gap: 14px; }
-.capture-modes, .capture-footer, .quick-capture button {
+.capture-modes, .capture-footer, .capture-modes button, .quick-capture .capture-submit {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 .capture-modes { background: var(--canvas); padding: 4px; border-radius: 12px; }
-.quick-capture button {
+.capture-modes button, .quick-capture .capture-submit {
   justify-content: center;
   border-radius: 9px;
   font-weight: 550;
@@ -28,12 +28,18 @@ dialog.modal:has(.palette) {
   font-size: 18px;
   line-height: 1.5;
   border: 0;
+  outline: none;
   min-height: 80px;
 }
+.quick-capture textarea:focus,
+.quick-capture textarea:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
 .capture-footer { border-top: 1px solid var(--line); padding-top: 14px; }
-.capture-footer select { width: auto; max-width: 60%; background: var(--canvas); color: var(--text); }
-.quick-capture .capture-submit { margin-left: auto; background: #c4510b; color: white; }
-.quick-capture .capture-submit:hover:enabled { background: #af4305; }
+.capture-footer .select-dropdown { min-width: 200px; max-width: 62%; }
+.quick-capture .capture-submit { margin-left: auto; background: var(--accent); color: #ffffff; }
+.quick-capture .capture-submit:hover:enabled { filter: brightness(1.06); }
 .palette { overflow-y: auto; max-height: min(49dvh, 450px); padding: 2px; }
 .palette h3 { margin: 14px 8px 5px; color: var(--muted); font-size: 12px; }
 .palette .result[aria-current] { background: var(--active); box-shadow: inset 3px 0 var(--accent); }

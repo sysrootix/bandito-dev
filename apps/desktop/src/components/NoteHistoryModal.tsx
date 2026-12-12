@@ -3,6 +3,7 @@ import { backend, submitRevision, type Revision } from "../lib/backend";
 import { useI18n } from "../lib/i18n";
 import type { Note } from "../lib/model";
 import { Modal, errorMessage } from "./shared";
+import { SelectDropdown } from "./SelectDropdown";
 
 // Longest common subsequence with bounded memory for large imported notes.
 function diff(current: string, previous: string) {
@@ -102,17 +103,15 @@ export function NoteHistoryModal({
       )}
       {version && (
         <>
-          <select
-            aria-label={tr("Версия", "Revision")}
-            value={index}
-            onChange={(e) => setIndex(Number(e.target.value))}
-          >
-            {items?.map((item, i) => (
-              <option value={i} key={item.revision_id}>
-                {new Date(Number(item.revision_id)).toLocaleString(locale)}
-              </option>
-            ))}
-          </select>
+          <SelectDropdown
+            label={tr("Версия", "Revision")}
+            value={String(index)}
+            onChange={(val) => setIndex(Number(val))}
+            options={(items ?? []).map((item, i) => ({
+              value: String(i),
+              label: new Date(Number(item.revision_id)).toLocaleString(locale),
+            }))}
+          />
           <p className="muted">
             {tr(
               "− Сейчас   + После восстановления",

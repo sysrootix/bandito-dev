@@ -255,71 +255,6 @@ export function SettingsView({
               <span>{title}</span>
             </button>
           ))}
-          <div className="settings-nav-footer">
-            <div className="settings-version-row" style={{ flexWrap: "wrap" }}>
-              <span className="settings-version">
-                {APP_NAME} · v{APP_VERSION}
-              </span>
-              <button
-                type="button"
-                style={{ color: "var(--accent)", fontSize: 12 }}
-                onClick={() => setShowNews(true)}
-              >
-                {whatsNew[locale]}
-              </button>
-              {showNews && <ChangelogModal close={() => setShowNews(false)} />}
-            </div>
-            <div className="settings-footer-actions">
-              <button
-                type="button"
-                className={
-                  "settings-footer-action" +
-                  (updater.release ? " settings-footer-update-ready" : "")
-                }
-                disabled={updater.status === "checking"}
-                onClick={() => void handleCheckUpdates()}
-              >
-                <RefreshCw
-                  size={13}
-                  className={
-                    updater.status === "checking" ? "settings-spin" : ""
-                  }
-                />
-                <span>
-                  {updater.release
-                    ? tr(
-                        `Доступно v${updater.release.version}`,
-                        `v${updater.release.version} available`,
-                      )
-                    : updater.status === "checking"
-                      ? tr("Проверяем…", "Checking…")
-                      : tr("Проверить обновления", "Check for updates")}
-                </span>
-              </button>
-              <button
-                type="button"
-                className="settings-footer-action"
-                onClick={() => setFeedbackOpen(true)}
-              >
-                <MessageSquarePlus size={13} />
-                <span>{tr("Написать разработчику", "Send feedback")}</span>
-              </button>
-            </div>
-            {manualCheckDone && updater.status === "up-to-date" && (
-              <p className="settings-update-note ok" role="status">
-                {tr("Установлена последняя версия", "You're up to date")}
-              </p>
-            )}
-            {manualCheckDone && updater.status === "error" && (
-              <p className="settings-update-note error" role="status">
-                {updater.error ||
-                  tr(
-                    "Не удалось проверить обновления",
-                    "Couldn't check for updates",
-                  )}
-              </p>
-            )}
-          </div>
         </nav>
         <section
           className="settings-panel"
@@ -449,8 +384,73 @@ export function SettingsView({
               </div>
             </div>
           )}
+          <footer className="settings-panel-footer">
+            <div className="settings-version-row">
+              <span className="settings-version">
+                {APP_NAME} · v{APP_VERSION}
+              </span>
+              <button
+                type="button"
+                className="settings-changelog-btn"
+                onClick={() => setShowNews(true)}
+              >
+                {whatsNew[locale]}
+              </button>
+            </div>
+            <div className="settings-footer-actions">
+              <button
+                type="button"
+                className={
+                  "settings-footer-action" +
+                  (updater.release ? " settings-footer-update-ready" : "")
+                }
+                disabled={updater.status === "checking"}
+                onClick={() => void handleCheckUpdates()}
+              >
+                <RefreshCw
+                  size={13}
+                  className={
+                    updater.status === "checking" ? "settings-spin" : ""
+                  }
+                />
+                <span>
+                  {updater.release
+                    ? tr(
+                        `Доступно v${updater.release.version}`,
+                        `v${updater.release.version} available`,
+                      )
+                    : updater.status === "checking"
+                      ? tr("Проверяем…", "Checking…")
+                      : tr("Проверить обновления", "Check for updates")}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="settings-footer-action"
+                onClick={() => setFeedbackOpen(true)}
+              >
+                <MessageSquarePlus size={13} />
+                <span>{tr("Написать разработчику", "Send feedback")}</span>
+              </button>
+            </div>
+            {manualCheckDone && updater.status === "up-to-date" && (
+              <p className="settings-update-note ok" role="status">
+                {tr("Установлена последняя версия", "You're up to date")}
+              </p>
+            )}
+            {manualCheckDone && updater.status === "error" && (
+              <p className="settings-update-note error" role="status">
+                {updater.error ||
+                  tr(
+                    "Не удалось проверить обновления",
+                    "Couldn't check for updates",
+                  )}
+              </p>
+            )}
+          </footer>
         </section>
       </div>
+      {showNews && <ChangelogModal close={() => setShowNews(false)} />}
       {feedbackOpen && (
         <FeedbackModal onClose={() => setFeedbackOpen(false)} />
       )}
