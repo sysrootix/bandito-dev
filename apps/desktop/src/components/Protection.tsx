@@ -1,3 +1,4 @@
+import { VaultProtection } from "./VaultProtection";
 import { useEffect, useRef, useState } from "react";
 import {
   Check,
@@ -1212,6 +1213,7 @@ export function Protection({
             />
           </div>
         )}
+        {isDesktop && <VaultProtection key={vaultPath + account.session.signed_in} localLock={!supportsBiometrics} signedIn={account.session.signed_in} />}
         <div className="protection-keys-heading">
           <h3>{tr("Сохранённые ключи", "Saved keys")}</h3>
           <button className="pill" onClick={() => setModal(true)}>

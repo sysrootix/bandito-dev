@@ -98,6 +98,7 @@ pub(crate) fn rebuild(root: &Path) -> Result<()> {
 #[derive(Default)]
 pub(crate) struct Batch {
     files: BTreeMap<PathBuf, Option<String>>,
+    workspace: BTreeMap<PathBuf, Option<Vec<u8>>>,
     deleted_notes: Vec<(String, String)>,
     renamed_topics: BTreeMap<String, String>,
     deleted_topics: BTreeSet<String>,
@@ -110,9 +111,11 @@ impl Batch {
     pub(crate) fn documents(
         files: BTreeMap<PathBuf, Option<String>>,
         deleted_topics: BTreeSet<String>,
+        workspace: BTreeMap<PathBuf, Option<Vec<u8>>>,
     ) -> Self {
         Self {
             files,
+            workspace,
             deleted_topics,
             rebuild_index: true,
             ..Self::default()
@@ -181,8 +184,42 @@ impl Batch {
             self.files.keys().all(|p| !brain_index::is_derived(p)),
             "canonical batch contains a derived document"
         );
+        if !self.rebuild_index
+            && (!self.deleted_notes.is_empty() || !self.deleted_topics.is_empty())
+        {
+            let mut log = crate::tombstones::Tombstones::load(root)?;
+            let now = chrono::Utc::now().to_rfc3339();
+            for id in &self.deleted_topics {
+                log.deleted_topics.insert(id.clone(), now.clone());
+            }
+            for (_, id) in &self.deleted_notes {
+                log.deleted_notes.insert(id.clone(), now.clone());
+            }
+            self.files.insert(
+                crate::tombstones::PATH.into(),
+                Some(serde_json::to_string(&log)?),
+            );
+        }
         let managed = brain_index::managed_paths(root)?;
         let mut undo = Journal::capture(root, self.files.keys().chain(managed.iter()))?;
+        for path in self.workspace.keys() {
+            ensure!(
+                !undo.previous.contains_key(path),
+                "duplicate workspace destination"
+            );
+            let file = storage::path(root, path)?;
+            let bytes = if file.try_exists()? {
+                Some(fs::read(file)?)
+            } else {
+                None
+            };
+            undo.workspace.insert(path.clone(), bytes);
+            if let Some(parent) = path.parent() {
+                if !root.join(parent).try_exists()? {
+                    undo.created_dirs.insert(parent.into());
+                }
+            }
+        }
         undo.deleted_topics = self.deleted_topics;
         undo.validate()?;
         let mut db = connection(root)?;
@@ -228,7 +265,7 @@ impl Batch {
                 }
             }
         }
-        if self.files.is_empty() && undo.deleted_topics.is_empty() {
+        if self.workspace.is_empty() && self.files.is_empty() && undo.deleted_topics.is_empty() {
             return Ok(());
         }
         replace(root, Path::new(JOURNAL), &serde_json::to_vec(&undo)?)?;
@@ -236,8 +273,17 @@ impl Batch {
         let result = (|| -> Result<()> {
             for dir in &undo.created_dirs {
                 let path = storage::path(root, dir)?;
-                fs::create_dir(&path)?;
+                let mut builder = fs::DirBuilder::new();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::DirBuilderExt;
+                    builder.mode(0o700);
+                }
+                builder.create(&path)?;
                 sync_dir(path.parent().context("missing parent directory")?)?;
+            }
+            for (path, contents) in self.workspace {
+                write_workspace_file(root, &path, contents.as_deref())?;
             }
             for (path, contents) in self.files {
                 if brain_index::is_derived(&path) && !brain_index::writable(root, &path)? {
@@ -296,6 +342,8 @@ impl Batch {
 
 #[derive(Serialize, Deserialize)]
 struct Journal {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    workspace: BTreeMap<PathBuf, Option<Vec<u8>>>,
     previous: BTreeMap<PathBuf, Option<String>>,
     created_dirs: BTreeSet<PathBuf>,
     #[serde(default)]
@@ -305,6 +353,7 @@ struct Journal {
 impl Journal {
     fn capture<'a>(root: &Path, paths: impl Iterator<Item = &'a PathBuf>) -> Result<Self> {
         let mut journal = Journal {
+            workspace: BTreeMap::new(),
             previous: BTreeMap::new(),
             created_dirs: BTreeSet::new(),
             deleted_topics: BTreeSet::new(),
@@ -333,13 +382,42 @@ impl Journal {
             ensure!(id != "today", "invalid deleted topic in vault journal");
         }
         let mut parents = BTreeSet::new();
+        for file in self.workspace.keys() {
+            let parts: Vec<_> = file
+                .iter()
+                .map(|part| part.to_str().unwrap_or(""))
+                .collect();
+            let valid = match parts.as_slice() {
+                [".bandito", "tombstones.json"
+                | "linked-repos.json"
+                | "calendars.json"
+                | "google-accounts.json"] => true,
+                [".bandito", "secrets", "master.key" | "credentials.enc.json" | "secrets.enc.json"] => {
+                    true
+                }
+                [".bandito", "linked-maps", name] => name.strip_suffix(".json").is_some_and(|id| {
+                    !id.is_empty()
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                }),
+                _ => false,
+            };
+            ensure!(
+                valid && !self.previous.contains_key(file),
+                "invalid workspace journal path"
+            );
+            if parts.len() == 3 {
+                parents.insert(file.parent().unwrap());
+            }
+        }
         for (file, previous) in &self.previous {
             let parts: Vec<_> = file
                 .iter()
                 .map(|part| part.to_str().unwrap_or(""))
                 .collect();
             let valid = match parts.as_slice() {
-                [".bandito", "settings.json" | "linked-repos.json"] => true,
+                [".bandito", "settings.json" | "linked-repos.json" | "tombstones.json"] => true,
                 [".bandito", "linked-maps", name] => name
                     .strip_suffix(".json")
                     .is_some_and(|id| crate::linked_import::map_path(id).is_ok_and(|p| p == *file)),
@@ -367,6 +445,19 @@ impl Journal {
         );
         Ok(())
     }
+}
+
+fn write_workspace_file(root: &Path, file: &Path, bytes: Option<&[u8]>) -> Result<()> {
+    let path = storage::path(root, file)?;
+    if let Some(data) = bytes {
+        if !fs::read(&path).is_ok_and(|old| old == data) {
+            replace(root, file, data)?;
+        }
+    } else if path.try_exists()? {
+        fs::remove_file(&path)?;
+        sync_dir(path.parent().context("no parent")?)?;
+    }
+    Ok(())
 }
 
 fn clear_journal(root: &Path) -> Result<()> {
@@ -425,6 +516,9 @@ fn recover(root: &Path) -> Result<()> {
             fs::remove_file(&path)?;
             sync_dir(path.parent().context("missing parent directory")?)?;
         }
+    }
+    for (file, bytes) in &undo.workspace {
+        write_workspace_file(root, file, bytes.as_deref())?;
     }
     for dir in undo.created_dirs.iter().rev() {
         let path = storage::path(root, dir)?;

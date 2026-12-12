@@ -41,6 +41,8 @@ const PRIVATE_PATHS: &[&str] = &[
     "*.key",
     ".bandito/index.db*",
     ".bandito/cloud-session.json",
+    ".bandito/tombstones.json",
+    ".bandito/password-lock.json",
     ".bandito/calendars.json",
     ".bandito/google-accounts.json",
     ".bandito/secrets",

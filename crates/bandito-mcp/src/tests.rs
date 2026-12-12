@@ -316,3 +316,26 @@ fn credentials_require_an_explicit_grant_by_id_and_title_and_revocation_is_immed
     assert_eq!(get(&visible)["error"]["code"], -32001);
     assert_eq!(get("shared")["error"]["code"], -32001);
 }
+
+#[test]
+fn oversized_line_is_drained_before_next_request() {
+    let (_dir, server) = server(None);
+    let mut input = vec![b' '; 4 * 1024 * 1024 + 1];
+    input.extend_from_slice(b"\n");
+    input.extend_from_slice(br#"{"jsonrpc":"2.0","method":"ping","id":42}"#);
+    let mut out = Vec::new();
+    server
+        .run_stdio(
+            std::io::BufReader::with_capacity(512, input.as_slice()),
+            &mut out,
+        )
+        .unwrap();
+    let replies: Vec<Value> = std::str::from_utf8(&out)
+        .unwrap()
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 2);
+    assert_eq!(replies[0]["error"]["code"], -32600);
+    assert_eq!(replies[1]["id"], 42);
+}

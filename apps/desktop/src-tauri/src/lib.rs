@@ -36,6 +36,7 @@ const GITHUB_RELEASES_URL: &str =
 
 type Result<T> = std::result::Result<T, String>;
 struct Services {
+    unlocked: Option<String>,
     default_root: PathBuf,
     vault: Vault,
     sync: SyncEngine,
@@ -43,6 +44,7 @@ struct Services {
 impl Services {
     fn open(default_root: PathBuf, active_root: &Path) -> anyhow::Result<Self> {
         Ok(Self {
+            unlocked: None,
             default_root,
             vault: Vault::open(active_root)?,
             sync: SyncEngine::new(active_root).with_github_cli(discovery::executable("gh")),
@@ -53,6 +55,7 @@ impl Services {
         let vault = Vault::open(next_root)
             .map_err(|_| "Не удалось открыть локальное хранилище аккаунта.".to_owned())?;
         self.sync = SyncEngine::new(next_root).with_github_cli(discovery::executable("gh"));
+        self.unlocked = None;
         self.vault = vault;
         Ok(())
     }
@@ -79,14 +82,58 @@ async fn with_services<T: Send + 'static>(
     .map_err(|_| "Не удалось завершить операцию".to_owned())?
 }
 
+// Snapshot the policy, release Services during the OS prompt, then verify
+// that neither the account nor its authorization policy changed.
+async fn protected<T: Send + 'static>(
+    state: State<'_, Shared>,
+    new_policy: Option<bool>,
+    work: impl FnOnce(&Services) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let services = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        run_protected(&services, new_policy, authenticate, work)
+    })
+    .await
+    .map_err(|_| "Не удалось подтвердить доступ")?
+}
+
+fn run_protected<T>(
+    services: &Mutex<Services>,
+    new_policy: Option<bool>,
+    verify: impl FnOnce() -> Result<()>,
+    work: impl FnOnce(&Services) -> Result<T>,
+) -> Result<T> {
+    let policy = |s: &Services| -> Result<_> {
+        if new_policy.is_none() {
+            passwords::lock::check(s)?;
+        }
+        Ok((
+            s.vault.root().to_owned(),
+            s.vault
+                .load_settings()
+                .map_err(|_| "Не удалось прочитать настройки")?
+                .touch_id_secrets,
+        ))
+    };
+    let before = {
+        let s = services.lock().map_err(|_| "Хранилище занято")?;
+        policy(&s)?
+    };
+    if new_policy.map_or(before.1, |next| next != before.1) {
+        verify()?;
+    }
+    let s = services.lock().map_err(|_| "Хранилище занято")?;
+    if policy(&s)? != before {
+        return Err("Хранилище изменилось. Повторите действие.".into());
+    }
+    work(&s)
+}
+
 #[tauri::command]
 async fn get_snapshot(
     state: State<'_, Shared>,
 ) -> Result<VaultSnapshot<bandito_core::model::local::VaultSettings>> {
     with_services(state, |s| {
-        s.vault
-            .refresh_agent_access()
-            .map_err(|_| "Не удалось обновить доступ помощников")?;
         s.vault
             .desktop_snapshot()
             .map_err(|_| "Не удалось прочитать память".into())
@@ -351,14 +398,7 @@ fn get_platform_info() -> PlatformInfo {
 
 #[tauri::command]
 async fn save_settings(state: State<'_, Shared>, settings: VaultSettings) -> Result<()> {
-    with_services(state, move |s| {
-        let previous = s
-            .vault
-            .load_settings()
-            .map_err(|_| "Не удалось открыть настройки")?;
-        if previous.touch_id_secrets != settings.touch_id_secrets {
-            authenticate()?;
-        }
+    protected(state, Some(settings.touch_id_secrets), move |s| {
         s.vault
             .save_settings(&settings)
             .map_err(|_| "Не удалось сохранить настройки")?;
@@ -531,14 +571,7 @@ async fn set_secret(
     value: String,
     note: String,
 ) -> Result<()> {
-    with_services(state, move |s| {
-        if s.vault
-            .load_settings()
-            .map_err(|_| "Не удалось прочитать настройки")?
-            .touch_id_secrets
-        {
-            authenticate()?;
-        }
+    protected(state, None, move |s| {
         let secrets = s.secrets()?;
         secrets
             .set(&name, &value, &note)
@@ -812,6 +845,9 @@ pub fn run() {
             cloud::cloud_logout,
             cloud::cloud_sync_now,
             cloud::cloud_sync_resolve,
+            passwords::lock::password_lock_enabled,
+            passwords::lock::password_lock,
+            cloud::cloud_recovery,
             passwords::list_passwords,
             passwords::save_password,
             passwords::reveal_password,

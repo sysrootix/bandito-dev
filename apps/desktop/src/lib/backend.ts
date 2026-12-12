@@ -342,10 +342,10 @@ export const backend = {
       { serverUrl, email, password, displayName },
       () => demoAuth(serverUrl, email, password, true, displayName),
     ),
-  cloudLogin: (serverUrl: string, email: string, password: string) =>
+  cloudLogin: (serverUrl: string, email: string, password: string, legacyPhrase?: string) =>
     call<CloudSessionStatus>(
       "cloud_login",
-      { serverUrl, email, password },
+      { serverUrl, email, password, legacyPhrase },
       () => demoAuth(serverUrl, email, password, false),
     ),
   cloudLogout: () => call<CloudSessionStatus>("cloud_logout", {}, demoLogout),

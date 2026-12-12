@@ -36,6 +36,7 @@ test("native focus transitions and selection changes protect the revealed entry"
     allowAgents: false,
     updatedAt: "2025-01-01T12:00:00Z",
   }));
+  let locked = true;
   let authorize;
   let bulkRequest;
   window.__TAURI_INTERNALS__ = {
@@ -54,7 +55,14 @@ test("native focus transitions and selection changes protect the revealed entry"
         bulkRequest = args;
         return;
       }
-      if (command === "list_passwords") return rows;
+      if (command === "password_lock") {
+        locked = false;
+        return;
+      }
+      if (command === "list_passwords") {
+        if (locked) throw "PASSWORD_LOCKED";
+        return rows;
+      }
       assert.equal(command, "reveal_password");
       return new Promise((resolve) => {
         authorize = resolve;
@@ -76,6 +84,12 @@ test("native focus transitions and selection changes protect the revealed entry"
   );
   t.after(() => act(() => root.unmount()));
   await act(() => root.render(createElement(View)));
+  assert.ok(document.querySelector(".vault-unlock input[type=password]"));
+  assert.equal(document.querySelector(".pw-list-row"), null);
+  await act(() => document.querySelector(".vault-unlock").dispatchEvent(
+    new window.Event("submit", { bubbles: true, cancelable: true }),
+  ));
+  assert.equal(locked, false);
   const icons = [...document.querySelectorAll(".pw-list-row img")];
   assert.deepEqual(
     icons.map((img) => new URL(img.src).searchParams.get("domain")),

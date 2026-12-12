@@ -13,7 +13,7 @@ use std::{
 };
 
 const SETTINGS: &str = ".bandito/settings.json";
-const SECRETS_MASTER_KEY: &str = ".bandito/secrets/master.key";
+pub(super) const SECRETS_MASTER_KEY: &str = ".bandito/secrets/master.key";
 const SECRETS_DB: &str = ".bandito/secrets/secrets.enc.json";
 const CREDENTIALS_DB: &str = ".bandito/secrets/credentials.enc.json";
 const LINKED_MAPS_DIR: &str = ".bandito/linked-maps";
@@ -25,7 +25,7 @@ pub(super) const SYNCED_WORKSPACE_FILES: &[&str] = &[
     ".bandito/google-accounts.json",
     ".bandito/calendars.json",
     ".bandito/linked-repos.json",
-    SECRETS_MASTER_KEY,
+    bandito_core::tombstones::PATH,
     SECRETS_DB,
     CREDENTIALS_DB,
 ];
@@ -240,7 +240,18 @@ pub(super) fn pristine(snapshot: &VaultSnapshot) -> Result<bool> {
     Ok(format!("{digest:x}") == LEGACY_SEED_SHA256)
 }
 
+#[cfg(test)]
 pub(super) fn apply(root: &Path, expected: &VaultSnapshot, incoming: VaultSnapshot) -> Result<()> {
+    commit(root, expected, incoming, None, None)
+}
+
+fn commit(
+    root: &Path,
+    expected: &VaultSnapshot,
+    incoming: VaultSnapshot,
+    files: Option<BTreeMap<String, String>>,
+    baseline: Option<&BTreeMap<String, String>>,
+) -> Result<()> {
     let guard = VaultFileGuard::acquire(root)?;
     let current = read_docs(root)?;
     let live = read_staged(&current)?;
@@ -295,7 +306,26 @@ pub(super) fn apply(root: &Path, expected: &VaultSnapshot, incoming: VaultSnapsh
             changes.insert(path.clone(), next.get(path).cloned());
         }
     }
-    guard.apply_documents(changes, deleted_topics)
+    let Some(files) = files else {
+        return guard.apply_documents(changes, deleted_topics);
+    };
+    let mut decoded = validate_workspace_files(&files)?;
+    let existing = private_files(root)?;
+    ensure!(
+        baseline.is_none_or(|old| old == &existing),
+        "workspace changed during sync"
+    );
+    let mut workspace = BTreeMap::new();
+    for rel in existing.keys().chain(files.keys()).collect::<BTreeSet<_>>() {
+        if existing.get(rel) != files.get(rel) {
+            safe_path(root, Path::new(rel))?;
+            workspace.insert(PathBuf::from(rel), decoded.remove(rel));
+        }
+    }
+    let generation = safe_path(root, Path::new(LINKED_GENERATION))?;
+    guard.apply_workspace(changes, deleted_topics, workspace)?;
+    let _ = fs::remove_file(generation);
+    Ok(())
 }
 
 pub(crate) fn read_workspace_files(root: &Path) -> Result<BTreeMap<String, String>> {
@@ -333,10 +363,8 @@ pub(crate) fn read_workspace_files(root: &Path) -> Result<BTreeMap<String, Strin
             }
         }
     }
-    // Opening an empty Passwords tab creates a random master.key before any secrets
-    // or credentials exist. Omit a lone master.key so a fresh device stays pristine.
-    if !raw.contains_key(SECRETS_DB) && !raw.contains_key(CREDENTIALS_DB) {
-        raw.remove(SECRETS_MASTER_KEY);
+    if let Some(bytes) = raw.get_mut(bandito_core::tombstones::PATH) {
+        *bytes = serde_json::to_vec(&bandito_core::tombstones::Tombstones::parse(bytes)?)?;
     }
     Ok(raw
         .into_iter()
@@ -344,14 +372,31 @@ pub(crate) fn read_workspace_files(root: &Path) -> Result<BTreeMap<String, Strin
         .collect())
 }
 
+// Only the encrypted transport can request key material. Ordinary workspace
+// exports, including the GitHub folder map export, never see master.key.
+pub(super) fn private_files(root: &Path) -> Result<BTreeMap<String, String>> {
+    let mut files = read_workspace_files(root)?;
+    if files.contains_key(SECRETS_DB) || files.contains_key(CREDENTIALS_DB) {
+        let bytes = fs::read(safe_path(root, Path::new(SECRETS_MASTER_KEY))?)?;
+        ensure!(bytes.len() == 32, "invalid master key");
+        files.insert(SECRETS_MASTER_KEY.into(), STANDARD.encode(bytes));
+    }
+    Ok(files)
+}
+
 pub(super) fn validate_workspace_files(
     files: &BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, Vec<u8>>> {
+    ensure!(
+        files.contains_key(SECRETS_MASTER_KEY)
+            == (files.contains_key(CREDENTIALS_DB) || files.contains_key(SECRETS_DB)),
+        "incomplete credential vault"
+    );
     let mut decoded = BTreeMap::new();
     for (rel, encoded) in files {
         let is_map = is_linked_map_path(rel);
         ensure!(
-            SYNCED_WORKSPACE_FILES.contains(&rel.as_str()) || is_map,
+            SYNCED_WORKSPACE_FILES.contains(&rel.as_str()) || is_map || rel == SECRETS_MASTER_KEY,
             "unexpected workspace file: {rel}"
         );
         let bytes = STANDARD
@@ -359,6 +404,9 @@ pub(super) fn validate_workspace_files(
             .with_context(|| format!("invalid base64 for {rel}"))?;
         if rel == SECRETS_MASTER_KEY {
             ensure!(bytes.len() == 32, "invalid master.key size");
+        }
+        if rel == bandito_core::tombstones::PATH {
+            bandito_core::tombstones::Tombstones::parse(&bytes)?;
         }
         if is_map {
             ensure!(
@@ -371,109 +419,24 @@ pub(super) fn validate_workspace_files(
     Ok(decoded)
 }
 
-pub(super) fn apply_workspace_files(
+pub(super) fn apply_checked(
     root: &Path,
-    files: &BTreeMap<String, String>,
+    expected: &VaultSnapshot,
+    incoming: VaultSnapshot,
+    files: BTreeMap<String, String>,
+    baseline: &BTreeMap<String, String>,
 ) -> Result<()> {
-    let decoded = validate_workspace_files(files)?;
-    bandito_core::prepare_metadata(root)?;
-    let _guard = VaultFileGuard::acquire(root)?;
-
-    let needs_secrets_dir = decoded
-        .keys()
-        .any(|rel| rel.starts_with(".bandito/secrets/"));
-    if needs_secrets_dir {
-        let secrets_dir = safe_path(root, Path::new(".bandito/secrets"))?;
-        if !secrets_dir.try_exists()? {
-            let mut builder = fs::DirBuilder::new();
-            builder.recursive(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
-            }
-            builder.create(&secrets_dir)?;
-            sync_dir(&safe_path(root, Path::new(".bandito"))?)?;
-        }
-    }
-
-    let needs_linked_maps_dir = decoded.keys().any(|rel| is_linked_map_path(rel));
-    let linked_maps_dir = safe_path(root, Path::new(LINKED_MAPS_DIR))?;
-    if needs_linked_maps_dir && !linked_maps_dir.try_exists()? {
-        let mut builder = fs::DirBuilder::new();
-        builder.recursive(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
-        builder.create(&linked_maps_dir)?;
-        sync_dir(&safe_path(root, Path::new(".bandito"))?)?;
-    }
-
-    for &rel in SYNCED_WORKSPACE_FILES {
-        if let Some(bytes) = decoded.get(rel) {
-            replace(root, Path::new(rel), bytes)?;
-        } else {
-            let path = safe_path(root, Path::new(rel))?;
-            match fs::remove_file(&path) {
-                Ok(()) => {
-                    if let Some(parent) = path.parent() {
-                        let _ = sync_dir(parent);
-                    }
-                }
-                Err(err) if err.kind() == ErrorKind::NotFound => (),
-                Err(err) => return Err(err.into()),
-            }
-        }
-    }
-
-    // Write incoming linked map files and remove stale synced maps not in the payload.
-    for (rel, bytes) in &decoded {
-        if is_linked_map_path(rel) {
-            replace(root, Path::new(rel), bytes)?;
-        }
-    }
-    if linked_maps_dir.try_exists()? {
-        for entry in fs::read_dir(&linked_maps_dir)? {
-            let entry = entry?;
-            let kind = entry.file_type()?;
-            if kind.is_symlink() || !kind.is_file() {
-                continue;
-            }
-            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
-            let rel = format!("{LINKED_MAPS_PREFIX}{name}");
-            if is_linked_map_path(&rel) && !decoded.contains_key(&rel) {
-                match fs::remove_file(entry.path()) {
-                    Ok(()) => {
-                        let _ = sync_dir(&linked_maps_dir);
-                    }
-                    Err(err) if err.kind() == ErrorKind::NotFound => (),
-                    Err(err) => return Err(err.into()),
-                }
-            }
-        }
-    }
-
-    // Invalidate the linked-repo folder index generation so in-memory caches reload
-    // the updated linked-repos.json and linked-maps/*.json immediately.
-    let gen_path = safe_path(root, Path::new(LINKED_GENERATION))?;
-    let _ = fs::remove_file(gen_path);
-    Ok(())
+    commit(root, expected, incoming, Some(files), Some(baseline))
 }
 
+#[cfg(test)]
 pub(crate) fn apply_payload(
     root: &Path,
     expected: &VaultSnapshot,
     incoming: VaultSnapshot,
     workspace_files: BTreeMap<String, String>,
 ) -> Result<()> {
-    // Validate workspace files before mutating any vault documents.
-    validate_workspace_files(&workspace_files)?;
-    apply(root, expected, incoming)?;
-    apply_workspace_files(root, &workspace_files)
+    commit(root, expected, incoming, Some(workspace_files), None)
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-use super::{authenticate, with_services, Result, Services, Shared};
+use super::{protected, with_services, Result, Services, Shared};
 use bandito_secrets::{
     PasswordBulkAction, PasswordDetails, PasswordSummary, SavePasswordInput, SecretVault, TotpCodes,
 };
@@ -13,21 +13,12 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 
 mod brain;
 mod import;
-
-fn authorize(s: &Services, verify: fn() -> Result<()>) -> Result<()> {
-    if s.vault
-        .load_settings()
-        .map_err(|_| "Не удалось прочитать настройки Touch ID.")?
-        .touch_id_secrets
-    {
-        verify()?;
-    }
-    Ok(())
-}
+pub(crate) mod lock;
 
 #[tauri::command]
 pub(super) async fn list_passwords(state: State<'_, Shared>) -> Result<Vec<PasswordSummary>> {
     with_services(state, |s| {
+        lock::check(s)?;
         s.secrets()?
             .list_passwords()
             .map_err(|_| "Не удалось прочитать список паролей.".into())
@@ -40,8 +31,7 @@ pub(super) async fn save_password(
     state: State<'_, Shared>,
     input: SavePasswordInput,
 ) -> Result<PasswordSummary> {
-    with_services(state, move |s| {
-        authorize(s, authenticate)?;
+    protected(state, None, move |s| {
         s.secrets()?
             .save_password(input)
             .map_err(|_| "Не удалось сохранить запись. Проверьте название, сайт и пароль.".into())
@@ -49,8 +39,7 @@ pub(super) async fn save_password(
     .await
 }
 
-fn reveal(s: &Services, id: &str, verify: fn() -> Result<()>) -> Result<PasswordDetails> {
-    authorize(s, verify)?;
+fn reveal(s: &Services, id: &str) -> Result<PasswordDetails> {
     s.secrets()?
         .reveal_password(id)
         .map_err(|_| "Не удалось открыть запись.".into())
@@ -61,7 +50,7 @@ pub(super) async fn reveal_password(
     state: State<'_, Shared>,
     id: String,
 ) -> Result<PasswordDetails> {
-    with_services(state, move |s| reveal(s, &id, authenticate)).await
+    protected(state, None, move |s| reveal(s, &id)).await
 }
 
 #[tauri::command]
@@ -70,9 +59,9 @@ pub(super) async fn copy_password(
     state: State<'_, Shared>,
     id: String,
 ) -> Result<()> {
-    with_services(state, move |s| {
+    protected(state, None, move |s| {
         app.clipboard()
-            .write_text(reveal(s, &id, authenticate)?.password)
+            .write_text(reveal(s, &id)?.password)
             .map_err(|_| "Не удалось скопировать пароль.".into())
     })
     .await
@@ -80,8 +69,7 @@ pub(super) async fn copy_password(
 
 #[tauri::command]
 pub(super) async fn delete_password(state: State<'_, Shared>, id: String) -> Result<()> {
-    with_services(state, move |s| {
-        authorize(s, authenticate)?;
+    protected(state, None, move |s| {
         s.secrets()?
             .delete_password(&id)
             .map_err(|_| "Не удалось удалить запись.".into())
@@ -95,10 +83,7 @@ pub(super) async fn set_password_agent_access(
     id: String,
     allow_agents: bool,
 ) -> Result<()> {
-    with_services(state, move |s| {
-        if allow_agents {
-            authorize(s, authenticate)?;
-        }
+    protected(state, None, move |s| {
         s.secrets()?
             .set_password_agent_access(&id, allow_agents)
             .map_err(|_| "Не удалось изменить доступ.".into())
@@ -106,8 +91,7 @@ pub(super) async fn set_password_agent_access(
     .await
 }
 
-fn totp(s: &Services, id: &str, verify: fn() -> Result<()>) -> Result<Option<TotpCodes>> {
-    authorize(s, verify)?;
+fn totp(s: &Services, id: &str) -> Result<Option<TotpCodes>> {
     s.secrets()?
         .password_totp(id)
         .map_err(|_| "Не удалось получить код 2FA.".into())
@@ -118,7 +102,7 @@ pub(super) async fn get_password_totp(
     state: State<'_, Shared>,
     id: String,
 ) -> Result<Option<TotpCodes>> {
-    with_services(state, move |s| totp(s, &id, authenticate)).await
+    protected(state, None, move |s| totp(s, &id)).await
 }
 
 #[tauri::command]
@@ -127,10 +111,7 @@ pub(super) async fn bulk_update_passwords(
     ids: Vec<String>,
     action: PasswordBulkAction,
 ) -> Result<()> {
-    with_services(state, move |s| {
-        if !ids.is_empty() && action != PasswordBulkAction::DenyAgents {
-            authorize(s, authenticate)?;
-        }
+    protected(state, None, move |s| {
         s.secrets()?
             .bulk_update_passwords(&ids, action)
             .map_err(|_| "Не удалось обновить выбранные записи.".into())
@@ -311,8 +292,7 @@ pub(super) async fn pick_and_import_passwords(
         let Some(folder) = dialog.pick_folder().await else {
             return Ok(None);
         };
-        return with_services(state, move |s| {
-            authorize(s, authenticate)?;
+        return protected(state, None, move |s| {
             import_folder(&s.secrets()?, folder.path(), source_hint == "env-folder").map(Some)
         })
         .await;
@@ -332,8 +312,7 @@ pub(super) async fn pick_and_import_passwords(
     let Some(file) = file else { return Ok(None) };
     if matches!(source_hint.as_str(), "env" | "brain") && brain::is_key_file(file.path()) {
         let path = file.path().to_owned();
-        return with_services(state, move |s| {
-            authorize(s, authenticate)?;
+        return protected(state, None, move |s| {
             let home = dirs::home_dir().ok_or("Не удалось определить домашнюю папку.")?;
             import_parsed(&s.secrets()?, brain::read_selected(&home, &path)?, false).map(Some)
         })
@@ -353,10 +332,7 @@ async fn process_export(
     let parsed = tauri::async_runtime::spawn_blocking(move || read_export(&path, &hint))
         .await
         .map_err(|_| "Не удалось обработать файл экспорта.")??;
-    with_services(state, move |s| {
-        if !preview {
-            authorize(s, authenticate)?;
-        }
+    protected(state, None, move |s| {
         import_parsed(&s.secrets()?, parsed, preview)
     })
     .await
@@ -400,6 +376,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vault = bandito_core::Vault::open(dir.path()).unwrap();
         let s = Services {
+            unlocked: None,
             default_root: dir.path().to_path_buf(),
             vault,
             sync: bandito_sync::SyncEngine::new(dir.path()),
@@ -412,25 +389,52 @@ mod tests {
         let mut settings = s.vault.load_settings().unwrap();
         settings.touch_id_secrets = true;
         s.vault.save_settings(&settings).unwrap();
+        let services = std::sync::Mutex::new(s);
+        let deny = || {
+            assert!(services.try_lock().is_ok());
+            Err("denied".into())
+        };
         assert_eq!(
-            reveal(&s, &id, || Err("denied".into())).err().unwrap(),
+            crate::run_protected(&services, None, deny, |s| reveal(s, &id))
+                .err()
+                .unwrap(),
             "denied"
         );
         assert_eq!(
-            totp(&s, &id, || Err("denied".into())).err().unwrap(),
+            crate::run_protected(&services, None, deny, |s| totp(s, &id))
+                .err()
+                .unwrap(),
             "denied"
         );
-        let codes = serde_json::to_value(totp(&s, &id, || Ok(())).unwrap()).unwrap();
+        let codes = serde_json::to_value(
+            crate::run_protected(&services, None, || Ok(()), |s| totp(s, &id)).unwrap(),
+        )
+        .unwrap();
         assert_eq!(codes["code"].as_str().unwrap().len(), 6);
         assert_eq!(codes["nextCode"].as_str().unwrap().len(), 6);
         assert!(!codes.to_string().contains("JBSWY3DPEHPK3PXP"));
-        assert_eq!(reveal(&s, &id, || Ok(())).unwrap().password, "example");
-        settings.touch_id_secrets = false;
-        s.vault.save_settings(&settings).unwrap();
         assert_eq!(
-            reveal(&s, &id, || panic!("unexpected prompt"))
+            crate::run_protected(&services, None, || Ok(()), |s| reveal(s, &id))
                 .unwrap()
                 .password,
+            "example"
+        );
+        settings.touch_id_secrets = false;
+        services
+            .lock()
+            .unwrap()
+            .vault
+            .save_settings(&settings)
+            .unwrap();
+        assert_eq!(
+            crate::run_protected(
+                &services,
+                None,
+                || panic!("unexpected prompt"),
+                |s| reveal(s, &id)
+            )
+            .unwrap()
+            .password,
             "example"
         );
     }
