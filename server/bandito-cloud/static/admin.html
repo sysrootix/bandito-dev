@@ -10,14 +10,14 @@
     <style>
       :root {
         color-scheme: dark;
-        --bg: #0d0d10;
-        --panel: #16161a;
-        --panel-hi: #1f1f24;
+        --bg: #131314;
+        --panel: #1b1b1c;
+        --panel-hi: #242425;
         --panel-hover: #25252b;
         --text: #f6f3ee;
-        --muted: #9e9b99;
-        --subtle: #706d6b;
-        --accent: #eb8728;
+        --muted: #b2afaa;
+        --subtle: #94918e;
+        --accent: #ffad69;
         --accent-hover: #f39a4e;
         --accent-dim: rgba(235, 135, 40, 0.14);
         --green: #34d399;
@@ -28,7 +28,7 @@
         --amber-dim: rgba(251, 191, 36, 0.14);
         --red: #f87171;
         --red-dim: rgba(248, 113, 113, 0.14);
-        --line: #2a2a30;
+        --line: #323233;
         --line-soft: rgba(255, 255, 255, 0.07);
         --radius: 14px;
         --radius-sm: 10px;
@@ -96,12 +96,7 @@
         justify-content: center;
         padding: 24px;
         background:
-          radial-gradient(
-            620px 340px at 50% 0%,
-            rgba(235, 135, 40, 0.12),
-            transparent 70%
-          ),
-          var(--bg);
+          radial-gradient(620px 340px at 50% 0%, rgba(235, 135, 40, 0.12), transparent 70%), var(--bg);
       }
 
       .login-card {
@@ -384,89 +379,6 @@
         font-weight: 600;
       }
 
-      /* Conversion Funnel */
-      .funnel-panel {
-        background: var(--panel);
-        border: 1px solid var(--line);
-        border-radius: var(--radius);
-        padding: 18px 20px;
-      }
-
-      .funnel-head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        margin-bottom: 14px;
-        flex-wrap: wrap;
-      }
-
-      .funnel-strip {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) 24px minmax(0, 1fr) 24px minmax(0, 1fr) 24px minmax(0, 1fr);
-        align-items: center;
-        gap: 8px;
-      }
-
-      .funnel-step {
-        background: var(--panel-hi);
-        border: 1px solid var(--line);
-        border-radius: 11px;
-        padding: 13px 14px;
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-      }
-
-      .funnel-step-top {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-      }
-
-      .funnel-step-label {
-        font-size: 12px;
-        color: var(--muted);
-        font-weight: 560;
-      }
-
-      .funnel-step-pct {
-        font-size: 11px;
-        font-weight: 650;
-        padding: 2px 7px;
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.06);
-        color: var(--text);
-      }
-
-      .funnel-step-val {
-        font-size: 22px;
-        font-weight: 680;
-        letter-spacing: -0.02em;
-        line-height: 1.15;
-      }
-
-      .funnel-bar-track {
-        height: 5px;
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.06);
-        overflow: hidden;
-      }
-
-      .funnel-bar-fill {
-        height: 100%;
-        border-radius: 999px;
-        min-width: 3px;
-      }
-
-      .funnel-arrow {
-        text-align: center;
-        color: var(--subtle);
-        font-size: 16px;
-        user-select: none;
-      }
-
       /* Breakdown Grid */
       .breakdown-grid {
         display: grid;
@@ -534,27 +446,6 @@
       }
 
       /* Activity Chart */
-      .chart-legend {
-        display: flex;
-        align-items: center;
-        gap: 14px;
-        font-size: 12px;
-        color: var(--muted);
-      }
-
-      .legend-item {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-      }
-
-      .legend-dot {
-        width: 9px;
-        height: 9px;
-        border-radius: 3px;
-        display: inline-block;
-      }
-
       .chart-wrap {
         position: relative;
         width: 100%;
@@ -868,41 +759,609 @@
         box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
       }
 
-      @media (max-width: 980px) {
-        .kpi-grid,
-        .kpi-grid-secondary {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-        .two-col,
-        .breakdown-grid {
-          grid-template-columns: 1fr;
-        }
-        .funnel-strip {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-        .funnel-arrow {
-          display: none;
+      [hidden] {
+        display: none !important;
+      }
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      .btn-primary {
+        color: #221608;
+      }
+      .topbar {
+        background: #151516ef;
+      }
+      .topbar-inner {
+        height: 70px;
+      }
+      .brand img {
+        width: 34px;
+        height: 34px;
+        border-radius: 11px;
+      }
+      .brand span {
+        letter-spacing: -0.04em;
+        font-size: 19px;
+      }
+      .nav {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .nav a {
+        display: flex;
+        gap: 8px;
+        padding: 10px 15px;
+        border-radius: 11px;
+        color: var(--muted);
+        text-decoration: none;
+        font-size: 14px;
+        align-items: center;
+        font-weight: 500;
+        transition:
+          background 0.2s,
+          color 0.2s;
+      }
+      .nav a:hover {
+        background: var(--panel-hi);
+        color: white;
+      }
+      .nav a[aria-current] {
+        background: #ffac6019;
+        color: var(--accent);
+      }
+      .nav small {
+        color: #201506;
+        background: var(--accent);
+        padding: 0 6px;
+        border-radius: 8px;
+        font-weight: 650;
+      }
+      .nav svg,
+      .btn svg {
+        width: 17px;
+        height: 17px;
+        flex: none;
+        stroke: currentColor;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        stroke-width: 1.7;
+        fill: none;
+      }
+      .updated-at {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .updated-at:not(:empty)::before {
+        content: "";
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--green);
+      }
+      #refresh-btn,
+      #logout-btn {
+        width: 36px;
+        padding: 0;
+      }
+      #refresh-btn:disabled svg {
+        animation: spin 1s linear infinite;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
         }
       }
-
-      @media (max-width: 620px) {
-        .topbar-inner {
-          padding: 0 14px;
+      .container {
+        padding-top: 32px;
+        gap: 18px;
+      }
+      .page-heading,
+      .tools,
+      .filters {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px;
+      }
+      .page-heading {
+        margin-bottom: 4px;
+      }
+      .page-heading h1 {
+        font-size: clamp(26px, 3.1vw, 36px);
+        line-height: 1.2;
+        letter-spacing: -0.045em;
+        margin: 0 0 6px;
+        font-weight: 600;
+      }
+      .panel-sub,
+      #caption {
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .tools {
+        justify-content: start;
+        gap: 10px;
+      }
+      .pills {
+        gap: 3px;
+      }
+      .pill-btn {
+        border: 0;
+        background: transparent;
+        padding: 0 10px;
+        border-radius: 8px;
+      }
+      .pill-btn.active {
+        color: var(--text);
+        background: #383838;
+        box-shadow: 0 1px 3px #0002;
+      }
+      #periods,
+      #source-tabs,
+      #os-tabs {
+        background: #111112;
+        padding: 3px;
+        border-radius: 11px;
+        border: 1px solid var(--line);
+      }
+      #periods button {
+        font-size: 13px;
+        padding: 0 14px;
+      }
+      #export {
+        height: 38px;
+        background: #f2efea;
+        color: #161619;
+      }
+      #export:hover {
+        background: white;
+      }
+      .metric {
+        position: relative;
+        overflow: hidden;
+        text-align: left;
+        padding: 18px 20px;
+        gap: 10px;
+        isolation: isolate;
+        transition:
+          background 0.22s,
+          border-color 0.22s,
+          transform 0.22s;
+      }
+      .metric:hover {
+        transform: translateY(-2px);
+        border-color: var(--muted);
+      }
+      .metric[aria-pressed="true"] {
+        background:
+          linear-gradient(135deg, color-mix(in srgb, var(--ink) 10%, transparent), transparent 110%),
+          var(--panel);
+        border-color: color-mix(in srgb, var(--ink) 65%, #202020);
+      }
+      .metric .kpi-label {
+        font-size: 14px;
+        color: #c8c6c3;
+      }
+      .metric .kpi-value {
+        font-size: clamp(27px, 3vw, 36px);
+        font-weight: 550;
+        letter-spacing: -0.045em;
+      }
+      .metric .kpi-sub {
+        font-size: 12px;
+        min-height: 20px;
+        gap: 6px;
+      }
+      .metric svg {
+        position: absolute;
+        right: 14px;
+        bottom: 16px;
+        width: 34%;
+        height: 36px;
+        z-index: -1;
+      }
+      .positive {
+        color: var(--green);
+      }
+      .negative {
+        color: #f2998b;
+      }
+      .panel {
+        min-width: 0;
+        padding: 22px;
+      }
+      .panel-title {
+        font-size: 17px;
+        letter-spacing: -0.025em;
+        margin-bottom: 3px;
+      }
+      .chart-wrap {
+        height: 252px;
+        touch-action: pan-y;
+        cursor: crosshair;
+      }
+      .chart-svg {
+        height: 100%;
+      }
+      .chart-wrap:focus-visible {
+        outline: 1px solid var(--accent);
+        border-radius: 6px;
+      }
+      .chart-tooltip {
+        background: #292928f7;
+        box-shadow: 0 10px 28px #0005;
+        max-width: 100%;
+      }
+      .chart-tooltip-row {
+        gap: 14px;
+      }
+      #compare {
+        display: inline-flex;
+        gap: 7px;
+        align-items: center;
+        font-size: 12px;
+        color: #c2c0bc;
+        cursor: pointer;
+      }
+      #compare input {
+        accent-color: var(--accent);
+        width: 15px;
+        height: 15px;
+      }
+      .key {
+        width: 19px;
+        border-top: 2px dashed #9a9895;
+      }
+      .ref-list {
+        gap: 15px;
+      }
+      .ref-list:not(:empty) {
+        max-height: 256px;
+        overflow: auto;
+        scrollbar-width: thin;
+        scrollbar-color: #565451 transparent;
+      }
+      .ref-item {
+        gap: 7px;
+      }
+      .ref-track {
+        height: 4px;
+      }
+      .ref-track .ref-fill {
+        background: var(--accent);
+      }
+      #os-list .ref-fill {
+        background: #8cb9ec;
+      }
+      #lang-list .ref-fill {
+        background: var(--green);
+      }
+      #bots-list .ref-fill {
+        background: #c4acec;
+      }
+      .ref-fill {
+        animation: grow 0.45s ease-out;
+        transform-origin: left;
+      }
+      @keyframes grow {
+        from {
+          transform: scaleX(0);
+        }
+      }
+      .reading {
+        margin: 0 0 2px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .filters {
+        margin: 12px 0 18px;
+        justify-content: start;
+      }
+      .filters input,
+      .filters select {
+        height: 40px;
+        border-radius: 10px;
+        background: #141415;
+        padding: 0 12px;
+        border: 1px solid var(--line);
+        min-width: 0;
+        max-width: 100%;
+        font-size: 14px;
+      }
+      .filters input {
+        flex: 1 1 280px;
+      }
+      .filters select {
+        cursor: pointer;
+      }
+      .fb-card {
+        background: #1c1c1e;
+        overflow-wrap: anywhere;
+      }
+      .fb-controls {
+        flex-wrap: wrap;
+        max-width: 100%;
+      }
+      .fb-meta {
+        overflow-wrap: anywhere;
+      }
+      .fb-body {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .status-select {
+        max-width: 100%;
+      }
+      .table-wrap {
+        max-width: 100%;
+      }
+      td {
+        overflow-wrap: anywhere;
+      }
+      .kpi-grid-secondary {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .daily {
+        padding-block: 15px;
+      }
+      .daily summary {
+        font-weight: 550;
+        cursor: pointer;
+      }
+      .daily summary::marker {
+        color: var(--accent);
+      }
+      .daily summary span {
+        color: var(--muted);
+        float: right;
+        font-size: 12px;
+        line-height: 22px;
+      }
+      .daily .table-wrap {
+        max-height: 345px;
+        margin-top: 12px;
+      }
+      .daily th {
+        background: var(--panel-hi);
+        position: sticky;
+        top: 0;
+      }
+      .chart-tooltip-row strong {
+        flex: none;
+      }
+      .chart-tooltip-row {
+        line-height: 1.35;
+      }
+      .chart-tooltip-date {
+        margin-bottom: 6px;
+      }
+      .summary {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 14px;
+      }
+      .summary strong {
+        font-size: 24px;
+        font-weight: 550;
+        display: block;
+        margin-top: 6px;
+      }
+      @media (max-width: 980px) {
+        .two-col,
+        .breakdown-grid {
+          grid-template-columns: minmax(0, 1fr);
         }
         .updated-at {
           display: none;
         }
+        .nav a {
+          padding: 10px;
+        }
+        .panel {
+          padding: 16px;
+        }
+        .metric svg {
+          width: 31%;
+        }
+      }
+      @media (max-width: 760px) {
+        .topbar-inner {
+          height: auto;
+          flex-wrap: wrap;
+          padding: 10px 14px;
+          gap: 10px;
+        }
+        .updated-at {
+          display: flex;
+          font-size: 11px;
+        }
+        .nav {
+          order: 3;
+          width: 100%;
+          justify-content: space-between;
+          gap: 2px;
+        }
+        .nav a {
+          font-size: 13px;
+          padding: 8px;
+          gap: 4px;
+          justify-content: center;
+          flex: 1;
+        }
+        .nav svg {
+          display: none;
+        }
+        .topbar-actions {
+          gap: 6px;
+        }
+        .summary {
+          grid-template-columns: 1fr;
+          gap: 8px;
+        }
         .container {
-          padding: 16px 14px 48px;
+          gap: 12px;
+          padding: 20px 14px 42px;
+        }
+        .two-col,
+        .breakdown-grid,
+        .kpi-grid,
+        .kpi-grid-secondary {
+          gap: 10px;
         }
         .kpi-grid,
-        .kpi-grid-secondary,
-        .funnel-strip {
-          grid-template-columns: 1fr;
+        .kpi-grid-secondary {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
         }
-        .panel,
-        .funnel-panel {
-          padding: 16px;
+        .kpi-card {
+          padding: 14px;
+          gap: 6px;
+        }
+        .metric .kpi-label {
+          font-size: 12px;
+        }
+        .metric svg {
+          height: 19px;
+          width: 25%;
+          right: 11px;
+          bottom: 14px;
+        }
+        .metric .kpi-sub {
+          font-size: 11px;
+        }
+        .chart-wrap {
+          height: 212px;
+        }
+        .page-heading {
+          gap: 14px;
+        }
+        #caption {
+          font-size: 12px;
+        }
+        .tools {
+          width: 100%;
+          justify-content: space-between;
+          gap: 4px;
+        }
+        #periods button {
+          font-size: 12px;
+          padding: 0 10px;
+        }
+        #export {
+          padding: 0 12px;
+        }
+        .filters {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr);
+          gap: 8px;
+        }
+        .filters input,
+        .filters select {
+          width: 100%;
+          min-width: 0;
+          appearance: none;
+          -webkit-appearance: none;
+        }
+        .filters select {
+          padding-right: 28px;
+          background:
+            linear-gradient(45deg, transparent 50%, #aaa 50%) calc(100% - 16px) center / 5px 5px no-repeat,
+            linear-gradient(-45deg, transparent 50%, #aaa 50%) calc(100% - 11px) center / 5px 5px no-repeat,
+            #141415;
+        }
+        #user-count {
+          justify-self: start;
+        }
+        .filters input,
+        .filters select {
+          font-size: 16px;
+        }
+        table,
+        tbody,
+        tr,
+        td {
+          display: block;
+          width: 100%;
+          min-width: 0;
+        }
+        thead {
+          display: none;
+        }
+        tr {
+          padding: 12px 0;
+          border-bottom: 1px solid var(--line);
+        }
+        td {
+          border: 0;
+          padding: 4px 0;
+          font-size: 13px;
+          display: flex;
+          justify-content: space-between;
+          gap: 8px;
+          text-align: right;
+        }
+        td[data-label]::before {
+          content: attr(data-label);
+          color: var(--muted);
+          font: 12px/1.6 system-ui;
+          flex: none;
+        }
+        .user-name {
+          font-size: 16px;
+          text-align: left;
+        }
+      }
+      @media (max-width: 440px) {
+        .daily summary span {
+          display: none;
+        }
+        .metric .kpi-label {
+          min-height: 32px;
+          align-items: start;
+          line-height: 1.25;
+        }
+        .nav a {
+          font-size: 12px;
+          padding: 9px 5px;
+        }
+        .metric svg {
+          display: none;
+        }
+        .kpi-value {
+          font-size: 22px;
+        }
+        .updated-at {
+          display: none;
+        }
+        #periods button {
+          padding: 0 7px;
+        }
+        .pill-btn {
+          padding: 0 8px;
+        }
+        .metric .kpi-value {
+          font-size: 26px;
+        }
+        .kpi-card {
+          padding: 12px;
+        }
+        .nav small {
+          padding: 0 4px;
+        }
+        .panel {
+          padding: 14px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          animation: none !important;
+          transition: none !important;
         }
       }
     </style>
@@ -914,11 +1373,11 @@
         <div class="login-brand">
           <img src="/bandito-avatar.png" alt="Bandito" />
           <h1>Панель владельца Bandito</h1>
-          <p>Закрытая аналитика, пользователи и фидбек</p>
+          <p>Статистика сайта, пользователи и обращения</p>
         </div>
         <form id="login-form" autocomplete="off">
           <div class="field">
-            <label for="token-input">Admin Token</label>
+            <label for="token-input">Токен администратора</label>
             <input
               id="token-input"
               type="password"
@@ -927,9 +1386,7 @@
               autocomplete="current-password"
             />
           </div>
-          <button id="login-btn" class="btn btn-primary" type="submit">
-            Войти
-          </button>
+          <button id="login-btn" class="btn btn-primary" type="submit">Войти</button>
           <div id="login-error" class="login-error hidden" role="alert"></div>
         </form>
       </div>
@@ -941,33 +1398,192 @@
         <div class="topbar-inner">
           <div class="brand">
             <img src="/bandito-avatar.png" alt="Bandito" />
-            <span>Bandito Admin</span>
-            <span class="brand-badge">Founder</span>
+            <span>Bandito</span>
           </div>
+          <nav class="nav" aria-label="Разделы">
+            <a href="#/site"
+              ><svg aria-hidden="true" viewBox="0 0 24 24">
+                <path
+                  d="M3 18V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM7 15l4-5 3 3 4-5"
+                /></svg
+              >Сайт</a
+            >
+            <a href="#/users"
+              ><svg aria-hidden="true" viewBox="0 0 24 24">
+                <path
+                  d="M3 20v-2a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v2M13 6a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0M17 4q5 3 0 6M18 14q4 1 3 6"
+                /></svg
+              >Люди</a
+            >
+            <a href="#/feedback"
+              ><svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-6 4V5a1 1 0 0 1 1-1ZM8 9h8M8 12h5" /></svg
+              >Отзывы<small id="new-count" hidden></small
+            ></a>
+            <a href="#/cloud"
+              ><svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M6 18a5 5 0 0 1 0-10 6.5 6.5 0 0 1 12 2 4 4 0 0 1 0 8Z" /></svg
+              >Обзор</a
+            >
+          </nav>
           <div class="topbar-actions">
             <span id="updated-at" class="updated-at"></span>
-            <button id="refresh-btn" class="btn btn-ghost" type="button">
-              Обновить
+            <button id="refresh-btn" class="btn btn-ghost" title="Обновить" aria-label="Обновить">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg>
             </button>
-            <button id="logout-btn" class="btn btn-ghost" type="button">
-              Выйти
+            <button id="logout-btn" class="btn btn-ghost" title="Выйти" aria-label="Выйти">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 4H4v16h6M9 12h12m-5-5 5 5-5 5" /></svg>
             </button>
           </div>
         </div>
       </header>
 
       <main class="container">
-        <!-- Core Growth KPIs -->
-        <section class="kpi-grid" aria-label="Ключевые метрики роста">
+        <div class="page-heading">
+          <div>
+            <h1 id="heading">Аналитика сайта</h1>
+            <div id="caption"></div>
+          </div>
+          <div class="tools" data-screen="site">
+            <div id="periods" class="pills" role="group" aria-label="Период">
+              <button class="pill-btn" data-days="7">7 дней</button>
+              <button class="pill-btn" data-days="14">14 дней</button>
+              <button class="pill-btn" data-days="30">30 дней</button>
+            </div>
+            <button class="btn" id="export" title="Скачать дневную статистику">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
+              </svg>
+              CSV
+            </button>
+          </div>
+        </div>
+        <div id="load-error" role="alert" hidden></div>
+        <section
+          class="kpi-grid"
+          id="metrics"
+          data-screen="site"
+          aria-label="Выберите показатель для графика"
+        ></section>
+        <section class="two-col" data-screen="site">
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title" id="chart-name">Просмотры</h2>
+                <div class="panel-sub" id="compare-note"></div>
+              </div>
+              <label id="compare"
+                ><input type="checkbox" id="compare-check" checked /><i class="key"></i
+                ><span id="compare-label"></span
+              ></label>
+            </div>
+            <div
+              id="chart-wrap"
+              class="chart-wrap"
+              tabindex="0"
+              aria-label="Статистика по дням, переключение стрелками"
+            >
+              <svg id="activity-chart" class="chart-svg" role="img"></svg>
+              <div id="chart-tooltip" class="chart-tooltip hidden" aria-live="polite"></div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title">Источники трафика</h2>
+                <div class="panel-sub">По меткам и адресам переходов</div>
+              </div>
+              <div id="source-tabs" class="pills" role="group">
+                <button class="pill-btn active" type="button" data-source-tab="visits">Просмотры</button>
+                <button class="pill-btn" type="button" data-source-tab="downloads">Скачивания</button>
+              </div>
+            </div>
+            <div id="referrers-list" class="ref-list"></div>
+          </div>
+        </section>
+
+        <details class="panel daily" data-screen="site">
+          <summary>Статистика по дням <span id="daily-label"></span></summary>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Дата UTC</th>
+                  <th>Просмотры</th>
+                  <th>Уникальные за день</th>
+                  <th>Скачивания</th>
+                  <th>Регистрации</th>
+                  <th>Скачивания / просмотры</th>
+                </tr>
+              </thead>
+              <tbody id="daily-list"></tbody>
+            </table>
+          </div>
+        </details>
+
+        <!-- Audience & Crawler Breakdowns -->
+        <section class="breakdown-grid" data-screen="site" aria-label="Аудитория и краулеры">
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title">ОС и платформы</h2>
+                <div class="panel-sub">Устройства посетителей и загрузки</div>
+              </div>
+              <div id="os-tabs" class="pills" role="group">
+                <button class="pill-btn active" type="button" data-os-tab="visits">Просмотры</button>
+                <button class="pill-btn" type="button" data-os-tab="downloads">Скачивания</button>
+              </div>
+            </div>
+            <div id="os-list" class="ref-list"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title">Языки аудитории</h2>
+                <div class="panel-sub">Основной язык браузера</div>
+              </div>
+            </div>
+            <div id="lang-list" class="ref-list"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title">Популярные страницы</h2>
+                <div class="panel-sub">Просмотры без ботов</div>
+              </div>
+            </div>
+            <div id="pages-list" class="ref-list"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title">AI-боты и краулеры</h2>
+                <div class="panel-sub">Отдельно от просмотров людей</div>
+              </div>
+              <span id="bots-7d-badge" class="badge-soft num">0</span>
+            </div>
+            <div id="bots-list" class="ref-list"></div>
+          </div>
+        </section>
+
+        <p data-screen="site" class="reading">
+          Скачивания считаются по переходам к файлам для всех ОС. Процент показывает отношение скачиваний к
+          просмотрам, без привязки к конкретному человеку.
+        </p>
+        <section class="summary" data-screen="cloud">
+          <div class="panel">Просмотры<strong id="total-views"></strong></div>
+          <div class="panel">Скачивания<strong id="total-dl"></strong></div>
+          <div class="panel">Регистрации / скачивания<strong id="total-reg"></strong></div>
+        </section>
+        <section class="kpi-grid-secondary" data-screen="cloud">
           <article class="kpi-card">
-            <div class="kpi-label">Визиты на сайт</div>
-            <div id="kpi-visits" class="kpi-value num">0</div>
-            <div id="kpi-visits-sub" class="kpi-sub"></div>
-          </article>
-          <article class="kpi-card">
-            <div class="kpi-label">Скачиваний .dmg</div>
-            <div id="kpi-downloads" class="kpi-value num">0</div>
-            <div id="kpi-downloads-sub" class="kpi-sub"></div>
+            <div class="kpi-label">Скачивания / просмотры</div>
+            <div id="all-ratio" class="kpi-value num"></div>
+            <div id="today-views" class="kpi-sub"></div>
           </article>
           <article class="kpi-card">
             <div class="kpi-label">Всего пользователей</div>
@@ -975,29 +1591,14 @@
             <div id="kpi-users-sub" class="kpi-sub"></div>
           </article>
           <article class="kpi-card">
-            <div class="kpi-label">Активные синхронизации</div>
+            <div class="kpi-label">С синхронизацией за 24 часа</div>
             <div id="kpi-sync" class="kpi-value num">0</div>
             <div id="kpi-sync-sub" class="kpi-sub"></div>
           </article>
-        </section>
-
-        <!-- Conversion Funnel Strip -->
-        <section class="funnel-panel" aria-label="Воронка конверсии">
-          <div class="funnel-head">
-            <div>
-              <h2 class="panel-title">Воронка конверсии</h2>
-              <div class="panel-sub">Только живые посетители (без ботов и AI-краулеров)</div>
-            </div>
-          </div>
-          <div id="funnel-strip" class="funnel-strip"></div>
-        </section>
-
-        <!-- Operational KPIs -->
-        <section class="kpi-grid-secondary" aria-label="Операционные метрики">
           <article class="kpi-card">
-            <div class="kpi-label">Устройства</div>
+            <div class="kpi-label">Сессии</div>
             <div id="kpi-devices" class="kpi-value num">0</div>
-            <div class="kpi-sub">Активных сессий в облаке</div>
+            <div class="kpi-sub">Активные сессии в облаке</div>
           </article>
           <article class="kpi-card">
             <div class="kpi-label">Облачное хранилище</div>
@@ -1011,122 +1612,53 @@
           </article>
         </section>
 
-        <!-- Activity Chart + Traffic Sources -->
-        <section class="two-col">
-          <div class="panel">
-            <div class="panel-head">
-              <div>
-                <h2 class="panel-title">Активность за 14 дней</h2>
-                <div class="panel-sub">Визиты (люди), скачивания .dmg и регистрации по дням (UTC)</div>
-              </div>
-              <div class="chart-legend">
-                <span class="legend-item">
-                  <span class="legend-dot" style="background: var(--blue)"></span>
-                  Визиты
-                </span>
-                <span class="legend-item">
-                  <span class="legend-dot" style="background: var(--accent)"></span>
-                  Скачивания
-                </span>
-                <span class="legend-item">
-                  <span class="legend-dot" style="background: var(--green)"></span>
-                  Регистрации
-                </span>
-              </div>
-            </div>
-            <div id="chart-wrap" class="chart-wrap">
-              <svg id="activity-chart" class="chart-svg" viewBox="0 0 680 230" role="img" aria-label="График активности за 14 дней"></svg>
-              <div id="chart-tooltip" class="chart-tooltip hidden"></div>
-            </div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-head">
-              <div>
-                <h2 class="panel-title">Источники трафика</h2>
-                <div class="panel-sub">Визиты (UTM + Referer) и скачивания</div>
-              </div>
-              <div id="source-tabs" class="pills" role="tablist">
-                <button class="pill-btn active" type="button" data-source-tab="visits">Визиты</button>
-                <button class="pill-btn" type="button" data-source-tab="downloads">Скачивания</button>
-              </div>
-            </div>
-            <div id="referrers-list" class="ref-list"></div>
-          </div>
-        </section>
-
-        <!-- Audience & Crawler Breakdowns -->
-        <section class="breakdown-grid" aria-label="Аудитория и краулеры">
-          <div class="panel">
-            <div class="panel-head">
-              <div>
-                <h2 class="panel-title">ОС и платформы</h2>
-                <div class="panel-sub">macOS vs Windows / Linux / iOS / Android</div>
-              </div>
-              <div id="os-tabs" class="pills" role="tablist">
-                <button class="pill-btn active" type="button" data-os-tab="visits">Визиты</button>
-                <button class="pill-btn" type="button" data-os-tab="downloads">Скачивания</button>
-              </div>
-            </div>
-            <div id="os-list" class="ref-list"></div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-head">
-              <div>
-                <h2 class="panel-title">Языки аудитории</h2>
-                <div class="panel-sub">По заголовку Accept-Language</div>
-              </div>
-            </div>
-            <div id="lang-list" class="ref-list"></div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-head">
-              <div>
-                <h2 class="panel-title">Популярные страницы</h2>
-                <div class="panel-sub">Просмотры людьми (включая /llms.txt)</div>
-              </div>
-            </div>
-            <div id="pages-list" class="ref-list"></div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-head">
-              <div>
-                <h2 class="panel-title">AI-боты и краулеры</h2>
-                <div class="panel-sub">GPTBot, ClaudeBot, PerplexityBot, Twitterbot и др.</div>
-              </div>
-              <span id="bots-7d-badge" class="badge-soft num">0 за 7д</span>
-            </div>
-            <div id="bots-list" class="ref-list"></div>
-          </div>
-        </section>
-
-        <!-- Feedback -->
-        <section class="panel">
+        <section class="panel" data-screen="feedback">
           <div class="panel-head">
-            <div>
-              <h2 class="panel-title">Фидбек (Баги и Идеи)</h2>
-              <div class="panel-sub">Последние 100 обращений из приложения</div>
-            </div>
-            <div id="feedback-filters" class="pills" role="tablist">
+            <div id="feedback-filters" class="pills" role="group" aria-label="Категории отзывов">
               <button class="pill-btn active" type="button" data-filter="all">Все</button>
               <button class="pill-btn" type="button" data-filter="new">Новые</button>
               <button class="pill-btn" type="button" data-filter="bug">Ошибки</button>
               <button class="pill-btn" type="button" data-filter="idea">Идеи</button>
             </div>
           </div>
+          <div class="filters">
+            <input
+              type="search"
+              id="feedback-search"
+              placeholder="Найти по тексту, почте, ОС или версии"
+              aria-label="Поиск по отзывам"
+            />
+            <select id="feedback-status" aria-label="Статус">
+              <option value="">Все статусы</option>
+              <option value="new">Новые</option>
+              <option value="in_progress">В работе</option>
+              <option value="done">Готовые</option>
+              <option value="dismissed">Отклонённые</option>
+            </select>
+          </div>
           <div id="feedback-list" class="feedback-list"></div>
         </section>
 
-        <!-- Recent Users -->
-        <section class="panel">
-          <div class="panel-head">
-            <div>
-              <h2 class="panel-title">Последние пользователи</h2>
-              <div class="panel-sub">50 последних регистраций (без паролей и содержимого заметок)</div>
-            </div>
+        <section class="panel" data-screen="users">
+          <div class="filters">
+            <input
+              type="search"
+              id="user-search"
+              placeholder="Имя или почта"
+              aria-label="Поиск пользователей"
+            />
+            <select id="sync-filter" aria-label="Синхронизация">
+              <option value="">Все пользователи</option>
+              <option value="yes">Есть синхронизация</option>
+              <option value="no">Без синхронизации</option>
+            </select>
+            <select id="user-sort" aria-label="Сортировка">
+              <option value="created_at">Сначала новые</option>
+              <option value="updated_at">Последняя синхронизация</option>
+              <option value="payload_bytes">Больше данных</option>
+              <option value="device_count">Больше устройств</option>
+            </select>
+            <span id="user-count" class="badge-soft" aria-live="polite"></span>
           </div>
           <div class="table-wrap">
             <table>
@@ -1153,6 +1685,9 @@
       (function () {
         const state = {
           data: null,
+          days: 14,
+          screen: "site",
+          metric: "visits",
           feedbackFilter: "all",
           sourceTab: "visits",
           osTab: "visits",
@@ -1168,19 +1703,14 @@
           refreshBtn: document.getElementById("refresh-btn"),
           logoutBtn: document.getElementById("logout-btn"),
           updatedAt: document.getElementById("updated-at"),
-          kpiVisits: document.getElementById("kpi-visits"),
-          kpiVisitsSub: document.getElementById("kpi-visits-sub"),
           kpiUsers: document.getElementById("kpi-users"),
           kpiUsersSub: document.getElementById("kpi-users-sub"),
-          kpiDownloads: document.getElementById("kpi-downloads"),
-          kpiDownloadsSub: document.getElementById("kpi-downloads-sub"),
           kpiSync: document.getElementById("kpi-sync"),
           kpiSyncSub: document.getElementById("kpi-sync-sub"),
           kpiDevices: document.getElementById("kpi-devices"),
           kpiStorage: document.getElementById("kpi-storage"),
           kpiFeedback: document.getElementById("kpi-feedback"),
           kpiFeedbackSub: document.getElementById("kpi-feedback-sub"),
-          funnelStrip: document.getElementById("funnel-strip"),
           chartWrap: document.getElementById("chart-wrap"),
           chartSvg: document.getElementById("activity-chart"),
           chartTooltip: document.getElementById("chart-tooltip"),
@@ -1209,8 +1739,13 @@
         }
 
         function showLogin(errorText) {
+          state.data = null;
           els.appView.classList.add("hidden");
           els.loginView.classList.remove("hidden");
+          els.usersTbody.replaceChildren();
+          els.feedbackList.replaceChildren();
+          byId("user-search").value = "";
+          byId("feedback-search").value = "";
           if (errorText) {
             els.loginError.textContent = errorText;
             els.loginError.classList.remove("hidden");
@@ -1264,236 +1799,347 @@
           return node;
         }
 
+        const byId = (id) => document.getElementById(id);
+        const screens = {
+          site: ["Аналитика сайта", ""],
+          users: ["Пользователи", "Последние 50 регистраций"],
+          feedback: ["Обращения", "Последние 100 отзывов из приложения"],
+          cloud: ["Обзор проекта", "Общие показатели за всё время и состояние облака"],
+        };
+        const metrics = {
+          visits: ["Просмотры", "#ffad69"],
+          downloads: ["Скачивания", "#8abfff"],
+          registrations: ["Регистрации", "#75dcb3"],
+          ratio: ["Скачивания / просмотры", "#c2a3fa"],
+        };
+        const number = (n) => (n == null ? "—" : n.toLocaleString("ru-RU", { maximumFractionDigits: 1 }));
+        const percent = (n) => (n == null ? "—" : number(n) + "%");
+        const ratio = (n, d) => (d ? (100 * n) / d : null);
+        const total = (days, key) => days.reduce((sum, day) => sum + day[key], 0);
+        function value(days, key) {
+          return key === "ratio" ? ratio(total(days, "downloads"), total(days, "visits")) : total(days, key);
+        }
+        const format = (n, k) => (k === "ratio" ? percent(n) : number(n));
+        const dates = (days) => fmtShortDay(days[0].date) + " – " + fmtShortDay(days.at(-1).date);
+        function route() {
+          const key = location.hash.slice(2);
+          state.screen = Object.hasOwn(screens, key) ? key : "site";
+          document
+            .querySelectorAll("[data-screen]")
+            .forEach((section) => (section.hidden = section.dataset.screen !== state.screen));
+          document.querySelectorAll(".nav a").forEach((link) => {
+            if (link.hash === "#/" + state.screen) link.setAttribute("aria-current", "page");
+            else link.removeAttribute("aria-current");
+          });
+          const [name, caption] = screens[state.screen];
+          byId("heading").textContent = name;
+          document.title = name + " · Bandito";
+          byId("caption").textContent =
+            state.screen === "site" && state.data
+              ? dates(state.data.period.current) + " · UTC · Сегодняшний день ещё идёт"
+              : caption;
+          if (state.screen === "site" && state.data) renderChart();
+        }
+        window.addEventListener("hashchange", () => {
+          route();
+          window.scrollTo(0, 0);
+        });
         function renderKpis(o) {
-          els.kpiVisits.textContent = fmtInt(o.total_visits);
-          els.kpiVisitsSub.replaceChildren(
-            el("span", "pill-blue", fmtInt(o.unique_visitors_today) + " уник. сегодня"),
-            el("span", "", "·"),
-            el("span", "", fmtInt(o.unique_visitors_7d) + " уник. за 7д"),
-          );
-
           els.kpiUsers.textContent = fmtInt(o.total_users);
-          els.kpiUsersSub.replaceChildren(
-            el("span", "pill-green", "+" + fmtInt(o.users_today) + " сегодня"),
-            el("span", "", "·"),
-            el("span", "", "+" + fmtInt(o.users_7d) + " за 7д"),
-          );
-
-          els.kpiDownloads.textContent = fmtInt(o.total_downloads);
-          const conv = Number(o.download_to_reg_pct || 0).toFixed(1);
-          els.kpiDownloadsSub.replaceChildren(
-            el("span", "pill-accent", conv + "% в рег."),
-            el("span", "", "·"),
-            el("span", "", "+" + fmtInt(o.downloads_today) + " сегодня / " + fmtInt(o.downloads_7d) + " за 7д"),
-          );
-
+          els.kpiUsersSub.textContent =
+            "+" + fmtInt(o.users_today) + " сегодня · +" + fmtInt(o.users_7d) + " за 7 дней";
           els.kpiSync.textContent = fmtInt(o.active_sync_24h);
-          els.kpiSyncSub.replaceChildren(
-            el("span", "pill-green", "за 24ч"),
-            el("span", "", "·"),
-            el("span", "", fmtInt(o.active_sync_7d) + " за 7д"),
-          );
-
+          els.kpiSyncSub.textContent = fmtInt(o.active_sync_7d) + " за 7 дней";
           els.kpiDevices.textContent = fmtInt(o.total_devices);
-          els.kpiStorage.textContent = (Number(o.total_storage_bytes || 0) / (1024 * 1024)).toFixed(2) + " МБ";
-
+          els.kpiStorage.textContent = fmtBytes(o.total_storage_bytes);
           els.kpiFeedback.textContent = fmtInt(o.new_feedback);
-          els.kpiFeedbackSub.replaceChildren(
-            el("span", o.new_feedback > 0 ? "pill-accent" : "", "требуют внимания"),
-            el("span", "", "·"),
-            el("span", "", "всего " + fmtInt(o.total_feedback)),
-          );
+          els.kpiFeedbackSub.textContent = "Всего обращений " + fmtInt(o.total_feedback);
+          byId("new-count").textContent = o.new_feedback || "";
+          byId("new-count").hidden = !o.new_feedback;
+          byId("all-ratio").textContent = percent(ratio(o.total_downloads, o.total_visits));
+          byId("today-views").textContent =
+            "Сегодня · " +
+            fmtInt(o.unique_visitors_today) +
+            " уникальных, " +
+            fmtInt(o.downloads_today) +
+            " скачиваний";
+          byId("total-views").textContent = fmtInt(o.total_visits);
+          byId("total-dl").textContent = fmtInt(o.total_downloads);
+          byId("total-reg").textContent = percent(ratio(o.total_users, o.total_downloads));
         }
-
-        function renderFunnel(o) {
-          const visits = Number(o.total_visits || 0);
-          const downloads = Number(o.total_downloads || 0);
-          const users = Number(o.total_users || 0);
-          const active = Number(o.active_sync_7d || 0);
-
-          const v2d = Number(o.visit_to_download_pct || 0);
-          const d2r = Number(o.download_to_reg_pct || 0);
-          const r2a = users > 0 ? Math.round((active / users) * 1000) / 10 : 0;
-
-          const steps = [
-            {
-              label: "Визиты",
-              value: visits,
-              pct: visits > 0 ? "100%" : "0%",
-              bar: visits > 0 ? 100 : 0,
-              color: "#60a5fa",
-            },
-            {
-              label: "Скачивания .dmg",
-              value: downloads,
-              pct: v2d.toFixed(1) + "%",
-              bar: Math.min(100, v2d),
-              color: "#eb8728",
-            },
-            {
-              label: "Регистрации",
-              value: users,
-              pct: d2r.toFixed(1) + "%",
-              bar: Math.min(100, d2r),
-              color: "#34d399",
-            },
-            {
-              label: "Активные (7д)",
-              value: active,
-              pct: r2a.toFixed(1) + "%",
-              bar: Math.min(100, r2a),
-              color: "#fbbf24",
-            },
-          ];
-
-          els.funnelStrip.replaceChildren();
-          steps.forEach((step, idx) => {
-            if (idx > 0) {
-              els.funnelStrip.appendChild(el("div", "funnel-arrow", "→"));
-            }
-            const card = el("div", "funnel-step");
-            const top = el("div", "funnel-step-top");
-            top.appendChild(el("span", "funnel-step-label", step.label));
-            top.appendChild(el("span", "funnel-step-pct num", step.pct));
-            const val = el("div", "funnel-step-val num", fmtInt(step.value));
-            const track = el("div", "funnel-bar-track");
-            const fill = el("div", "funnel-bar-fill");
-            fill.style.width = step.bar + "%";
-            fill.style.background = step.color;
-            track.appendChild(fill);
-            card.appendChild(top);
-            card.appendChild(val);
-            card.appendChild(track);
-            els.funnelStrip.appendChild(card);
-          });
+        const svgNode = (tag, attrs, text) => {
+          const obj = document.createElementNS("http://www.w3.org/2000/svg", tag);
+          for (const [key, val] of Object.entries(attrs)) obj.setAttribute(key, val);
+          if (text != null) obj.textContent = text;
+          return obj;
+        };
+        // Leave gaps in ratios on days with no page views.
+        function pathFor(values, x, y) {
+          return values
+            .map((v, i) => (v == null ? "" : (values[i - 1] == null ? "M" : "L") + x(i) + "," + y(v)))
+            .join(" ");
         }
-
-        function renderChart(days) {
-          const svg = els.chartSvg;
-          const ns = "http://www.w3.org/2000/svg";
-          while (svg.firstChild) svg.removeChild(svg.firstChild);
-
-          const W = 680;
-          const H = 230;
-          const padL = 34;
-          const padR = 10;
-          const padT = 14;
-          const padB = 30;
-          const plotW = W - padL - padR;
-          const plotH = H - padT - padB;
-
-          const list = Array.isArray(days) ? days : [];
-          const maxVal = Math.max(
-            4,
-            ...list.map((d) =>
-              Math.max(d.visits || 0, d.downloads || 0, d.registrations || 0),
-            ),
-          );
-
-          // Grid lines
-          const ticks = 4;
-          for (let i = 0; i <= ticks; i++) {
-            const val = Math.round((maxVal / ticks) * i);
-            const y = padT + plotH - (plotH * i) / ticks;
-            const line = document.createElementNS(ns, "line");
-            line.setAttribute("x1", padL);
-            line.setAttribute("x2", W - padR);
-            line.setAttribute("y1", y);
-            line.setAttribute("y2", y);
-            line.setAttribute("stroke", "rgba(255,255,255,0.07)");
-            line.setAttribute("stroke-width", "1");
-            svg.appendChild(line);
-
-            const label = document.createElementNS(ns, "text");
-            label.setAttribute("x", padL - 8);
-            label.setAttribute("y", y + 4);
-            label.setAttribute("text-anchor", "end");
-            label.setAttribute("fill", "#7c7977");
-            label.setAttribute("font-size", "11");
-            label.textContent = String(val);
-            svg.appendChild(label);
+        function renderMetrics() {
+          const { current, previous } = state.data.period;
+          const cards = byId("metrics");
+          cards.replaceChildren();
+          for (const [key, [name, color]] of Object.entries(metrics)) {
+            const now = value(current, key),
+              before = value(previous, key);
+            const card = el("button", "kpi-card metric");
+            card.dataset.metric = key;
+            card.style.setProperty("--ink", color);
+            card.setAttribute("aria-pressed", String(key === state.metric));
+            const delta =
+              before == null || now == null
+                ? null
+                : key === "ratio"
+                  ? now - before
+                  : ratio(now - before, before);
+            const change =
+              delta == null
+                ? "Было " + format(before, key)
+                : (delta > 0 ? "+" : "") + number(delta) + (key === "ratio" ? " п. п." : "%");
+            card.append(
+              el("span", "kpi-label", name),
+              el("strong", "kpi-value", format(now, key)),
+              el("span", "kpi-sub " + (delta > 0 ? "positive" : delta < 0 ? "negative" : ""), change),
+            );
+            card.title = dates(previous) + " · " + format(before, key);
+            const line = svgNode("svg", {
+              viewBox: "0 0 100 36",
+              preserveAspectRatio: "none",
+              "aria-hidden": "true",
+            });
+            const v = current.map((day) => value([day], key));
+            const max = Math.max(...v, 1);
+            line.append(
+              svgNode("path", {
+                d: pathFor(
+                  v,
+                  (i) => (i * 100) / (v.length - 1),
+                  (n) => 34 - (n * 31) / max,
+                ),
+                stroke: color,
+                fill: "none",
+                "stroke-width": 1.8,
+                "stroke-linejoin": "round",
+              }),
+            );
+            card.append(line);
+            cards.append(card);
           }
-
-          if (!list.length) return;
-
-          const groupW = plotW / list.length;
-          const barW = Math.min(10, Math.max(4, (groupW - 12) / 3));
-          const gap = 2;
-          const totalBarsW = barW * 3 + gap * 2;
-
-          list.forEach((d, idx) => {
-            const cx = padL + idx * groupW + groupW / 2;
-            const startX = cx - totalBarsW / 2;
-            const visH = ((d.visits || 0) / maxVal) * plotH;
-            const dlH = ((d.downloads || 0) / maxVal) * plotH;
-            const regH = ((d.registrations || 0) / maxVal) * plotH;
-
-            // Hover highlight zone
-            const hit = document.createElementNS(ns, "rect");
-            hit.setAttribute("x", padL + idx * groupW);
-            hit.setAttribute("y", padT);
-            hit.setAttribute("width", groupW);
-            hit.setAttribute("height", plotH);
-            hit.setAttribute("fill", "transparent");
-            hit.style.cursor = "pointer";
-
-            const makeBar = (x, h, count, color) => {
-              const bh = Math.max(h, count > 0 ? 3 : 0);
-              const rect = document.createElementNS(ns, "rect");
-              rect.setAttribute("x", x);
-              rect.setAttribute("y", padT + plotH - bh);
-              rect.setAttribute("width", barW);
-              rect.setAttribute("height", bh);
-              rect.setAttribute("rx", "2.5");
-              rect.setAttribute("fill", color);
-              return rect;
-            };
-
-            svg.appendChild(makeBar(startX, visH, d.visits || 0, "#60a5fa"));
-            svg.appendChild(makeBar(startX + barW + gap, dlH, d.downloads || 0, "#eb8728"));
-            svg.appendChild(makeBar(startX + (barW + gap) * 2, regH, d.registrations || 0, "#34d399"));
-            svg.appendChild(hit);
-
-            // Show every other label to keep axis clean
-            if (idx % 2 === 0 || idx === list.length - 1) {
-              const xLabel = document.createElementNS(ns, "text");
-              xLabel.setAttribute("x", cx);
-              xLabel.setAttribute("y", H - 8);
-              xLabel.setAttribute("text-anchor", "middle");
-              xLabel.setAttribute("fill", "#8c8986");
-              xLabel.setAttribute("font-size", "11");
-              xLabel.textContent = fmtShortDay(d.date);
-              svg.appendChild(xLabel);
-            }
-
-            hit.addEventListener("mouseenter", () => {
-              hit.setAttribute("fill", "rgba(255,255,255,0.04)");
-              const tip = els.chartTooltip;
-              tip.replaceChildren(
-                el("div", "chart-tooltip-date", d.date),
-                makeTipRow("Визиты", fmtInt(d.visits)),
-                makeTipRow("Уникальные", fmtInt(d.unique_visitors)),
-                makeTipRow("Скачивания", fmtInt(d.downloads)),
-                makeTipRow("Регистрации", fmtInt(d.registrations)),
-                makeTipRow("Синхронизации", fmtInt(d.active_syncs)),
-              );
-              tip.classList.remove("hidden");
-              const rect = els.chartWrap.getBoundingClientRect();
-              const xPx = (cx / W) * rect.width;
-              const left = Math.min(
-                Math.max(8, xPx - 84),
-                Math.max(8, rect.width - 184),
-              );
-              tip.style.left = left + "px";
-              tip.style.top = "8px";
-            });
-
-            hit.addEventListener("mouseleave", () => {
-              hit.setAttribute("fill", "transparent");
-              els.chartTooltip.classList.add("hidden");
-            });
-          });
+          byId("daily-label").textContent = dates(current);
+          const headings = [...document.querySelectorAll(".daily th")];
+          byId("daily-list").replaceChildren(
+            ...current
+              .slice()
+              .reverse()
+              .map((day) => {
+                const row = el("tr");
+                const values = [
+                  fmtShortDay(day.date),
+                  fmtInt(day.visits),
+                  fmtInt(day.unique_visitors),
+                  fmtInt(day.downloads),
+                  fmtInt(day.registrations),
+                  percent(ratio(day.downloads, day.visits)),
+                ];
+                values.forEach((v, i) => {
+                  const cell = el("td", "", v);
+                  cell.dataset.label = headings[i].textContent;
+                  row.append(cell);
+                });
+                return row;
+              }),
+          );
+          byId("compare-label").textContent = "Сравнить с " + dates(previous);
+          byId("compare-note").textContent = "Изменения к " + dates(previous) + " · Без ботов в просмотрах";
         }
+        byId("metrics").addEventListener("click", (event) => {
+          const button = event.target.closest("[data-metric]");
+          if (!button) return;
+          state.metric = button.dataset.metric;
+          byId("metrics")
+            .querySelectorAll("button")
+            .forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+          renderChart();
+        });
+
+        function renderChart() {
+          const svg = els.chartSvg,
+            wrap = els.chartWrap;
+          if (!wrap.clientWidth || !state.data) return;
+          const { current, previous } = state.data.period;
+          const key = state.metric,
+            [name, color] = metrics[key];
+          const compare = byId("compare-check").checked;
+          const series = current.map((day) => value([day], key));
+          const prior = previous.map((day) => value([day], key));
+          const width = wrap.clientWidth,
+            height = wrap.clientHeight;
+          const max = Math.max(4, ...series, ...(compare ? prior : []));
+          const unit = Math.max(1, 10 ** Math.floor(Math.log10(max / 4)) / 5);
+          const step = Math.ceil(max / 4 / unit) * unit;
+          const tick = (n) =>
+            n.toLocaleString("ru-RU", { notation: "compact", maximumFractionDigits: 1 }) +
+            (key === "ratio" ? "%" : "");
+          const left = Math.max(36, tick(step * 4).length * 7 + 10),
+            right = width - 20,
+            bottom = height - 26;
+          const x = (i) => left + (i * (right - left)) / (current.length - 1);
+          const y = (n) => bottom - (n * (bottom - 12)) / (step * 4);
+          byId("chart-name").textContent = name;
+          svg.setAttribute("viewBox", "0 0 " + width + " " + height);
+          svg.setAttribute("aria-label", name + " за " + dates(current));
+          els.chartTooltip.classList.add("hidden");
+          svg.replaceChildren();
+          const grad = svgNode("linearGradient", { id: "wash", x1: "0%", x2: "0%", y1: "0%", y2: "100%" });
+          for (const [offset, opacity] of [
+            [0, 0.24],
+            [1, 0],
+          ])
+            grad.append(svgNode("stop", { offset, "stop-color": color, "stop-opacity": opacity }));
+          svg.append(grad);
+          for (let n = 0; n <= 4; n++) {
+            const yy = y(n * step);
+            svg.append(
+              svgNode("path", {
+                d: "M" + left + " " + yy + " H" + right,
+                stroke: "#393938",
+                "stroke-dasharray": "3 5",
+              }),
+              svgNode(
+                "text",
+                { x: left - 9, y: yy + 4, fill: "#aaa8a4", "text-anchor": "end", "font-size": 11 },
+                tick(n * step),
+              ),
+            );
+          }
+          const ticks = Math.min(current.length, Math.max(2, Math.floor((right - left) / 63) + 1));
+          for (let i = 0; i < ticks; i++) {
+            const j = Math.round(((current.length - 1) * i) / (ticks - 1));
+            svg.append(
+              svgNode(
+                "text",
+                { x: x(j), y: height - 4, fill: "#aaa8a4", "text-anchor": "middle", "font-size": 11 },
+                fmtShortDay(current[j].date),
+              ),
+            );
+          }
+          const line = pathFor(series, x, y);
+          if (!series.includes(null))
+            svg.append(
+              svgNode("path", {
+                d: line + " L" + right + "," + bottom + " H" + left + " Z",
+                fill: "url(#wash)",
+              }),
+            );
+          if (compare)
+            svg.append(
+              svgNode("path", {
+                d: pathFor(prior, x, y),
+                fill: "none",
+                stroke: "#929292",
+                "stroke-width": 1.5,
+                "stroke-dasharray": "5 5",
+              }),
+            );
+          svg.append(
+            svgNode("path", {
+              d: line,
+              fill: "none",
+              stroke: color,
+              "stroke-width": 2.5,
+              "stroke-linejoin": "round",
+              "stroke-linecap": "round",
+            }),
+          );
+          series.forEach((v, i) => {
+            if (v != null && (series.length <= 14 || i === series.length - 1 || series[i - 1] == null))
+              svg.append(
+                svgNode("circle", {
+                  cx: x(i),
+                  cy: y(v),
+                  r: 3.5,
+                  fill: color,
+                  stroke: "#1a1918",
+                  "stroke-width": 1.5,
+                }),
+              );
+          });
+          const cursor = svgNode("line", { y1: 8, y2: bottom, stroke: color, opacity: 0 });
+          svg.append(cursor);
+          const tip = els.chartTooltip;
+          let index = current.length - 1;
+          function inspect(i) {
+            index = Math.max(0, Math.min(current.length - 1, i));
+            const day = current[index];
+            cursor.setAttribute("x1", x(index));
+            cursor.setAttribute("x2", x(index));
+            cursor.setAttribute("opacity", ".6");
+            tip.replaceChildren(el("div", "chart-tooltip-date", fmtShortDay(day.date) + " · UTC"));
+            for (const [k, [label]] of Object.entries(metrics)) {
+              tip.append(makeTipRow(label, format(value([day], k), k)));
+              if (k === "visits") tip.append(makeTipRow("Уникальные за день", fmtInt(day.unique_visitors)));
+            }
+            if (compare)
+              tip.append(
+                makeTipRow(fmtShortDay(previous[index].date) + " · " + name, format(prior[index], key)),
+              );
+            tip.classList.remove("hidden");
+            tip.style.top = "4px";
+            tip.style.left =
+              Math.max(
+                0,
+                Math.min(
+                  width - tip.offsetWidth,
+                  x(index) > width / 2 ? x(index) - tip.offsetWidth - 10 : x(index) + 10,
+                ),
+              ) + "px";
+          }
+          const hide = () => {
+            tip.classList.add("hidden");
+            cursor.setAttribute("opacity", 0);
+          };
+          wrap.onpointermove = wrap.onpointerdown = (e) =>
+            inspect(
+              Math.round(
+                ((e.clientX - wrap.getBoundingClientRect().left - left) / (right - left)) *
+                  (current.length - 1),
+              ),
+            );
+          wrap.onpointerleave = (e) => {
+            if (e.pointerType === "mouse") hide();
+          };
+          wrap.onblur = hide;
+          wrap.onkeydown = (e) => {
+            if (e.key === "Escape") hide();
+            if (["ArrowLeft", "ArrowRight"].includes(e.key)) {
+              e.preventDefault();
+              inspect(index + (e.key === "ArrowLeft" ? -1 : 1));
+            }
+          };
+        }
+        byId("compare-check").addEventListener("change", renderChart);
+        new ResizeObserver(renderChart).observe(els.chartWrap);
+        byId("periods").addEventListener("click", (e) => {
+          const target = e.target.closest("[data-days]");
+          if (target) loadStats(Number(target.dataset.days));
+        });
+        byId("export").addEventListener("click", () => {
+          const days = state.data.period.current;
+          const lines = [
+            "Дата UTC;Просмотры;Уникальные за день;Переходы к файлам;Регистрации",
+            ...days.map((d) => [d.date, d.visits, d.unique_visitors, d.downloads, d.registrations].join(";")),
+          ];
+          const file = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+          const link = el("a");
+          link.href = URL.createObjectURL(file);
+          link.download = "bandito-" + days[0].date + "-" + days.at(-1).date + ".csv";
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        });
 
         function makeTipRow(label, value) {
           const row = el("div", "chart-tooltip-row");
@@ -1508,26 +2154,28 @@
             container.appendChild(el("div", "empty-state", opts.emptyText));
             return;
           }
-          const total = items.reduce((sum, item) => sum + (item.count || 0), 0) || 1;
+          const period = state.data.period;
+          const download =
+            (container === els.referrersList && state.sourceTab === "downloads") ||
+            (container === els.osList && state.osTab === "downloads");
+          const base =
+            container === els.botsList
+              ? period.bots
+              : total(period.current, download ? "downloads" : "visits");
           const max = Math.max(...items.map((item) => item.count || 0), 1);
 
           items.forEach((item) => {
             const label = opts.formatLabel ? opts.formatLabel(item[opts.labelKey]) : item[opts.labelKey];
-            const pct = ((item.count / total) * 100).toFixed(1);
+            const pct = percent(ratio(item.count, base));
             const width = Math.max(3, (item.count / max) * 100);
+            const display = label === "direct" ? "Прямые переходы" : label;
             const wrap = el("div", "ref-item");
             const row = el("div", "ref-row");
-            row.appendChild(
-              el("span", "ref-source" + (opts.monoLabel ? " mono" : ""), label),
-            );
-            row.appendChild(
-              el("span", "ref-meta num", fmtInt(item.count) + " (" + pct + "%)"),
-            );
+            row.title = display;
+            row.appendChild(el("span", "ref-source" + (opts.monoLabel ? " mono" : ""), display));
+            row.appendChild(el("span", "ref-meta num", fmtInt(item.count) + " (" + pct + ")"));
             const track = el("div", "ref-track");
-            const fill = el(
-              "div",
-              "ref-fill" + (opts.fillClass ? " " + opts.fillClass : ""),
-            );
+            const fill = el("div", "ref-fill" + (opts.fillClass ? " " + opts.fillClass : ""));
             fill.style.width = width + "%";
             track.appendChild(fill);
             wrap.appendChild(row);
@@ -1590,7 +2238,7 @@
             emptyText: "Пока нет просмотров страниц",
             fillClass: "fill-blue",
           });
-          els.bots7dBadge.textContent = fmtInt(data.overview.bot_visits_7d) + " за 7д";
+          els.bots7dBadge.textContent = fmtInt(data.period.bots) + " всего";
           renderBarList(els.botsList, data.ai_bots, {
             labelKey: "bot",
             emptyText: "Визитов AI-ботов пока не зафиксировано",
@@ -1599,7 +2247,16 @@
         }
 
         function renderFeedback() {
-          const items = (state.data && state.data.feedback) || [];
+          const query = byId("feedback-search").value.trim().toLowerCase();
+          const status = byId("feedback-status").value;
+          const items = (state.data?.feedback || []).filter(
+            (f) =>
+              (!status || f.status === status) &&
+              [f.title, f.body, f.user_email, f.app_version, f.os_info]
+                .join(" ")
+                .toLowerCase()
+                .includes(query),
+          );
           const counts = {
             all: items.length,
             new: items.filter((i) => i.status === "new").length,
@@ -1627,9 +2284,7 @@
 
           els.feedbackList.replaceChildren();
           if (!filtered.length) {
-            els.feedbackList.appendChild(
-              el("div", "empty-state", "Нет обращений в этой категории"),
-            );
+            els.feedbackList.appendChild(el("div", "empty-state", "Нет обращений в этой категории"));
             return;
           }
 
@@ -1664,9 +2319,7 @@
               if (val === (item.status || "new")) opt.selected = true;
               select.appendChild(opt);
             });
-            select.addEventListener("change", () =>
-              updateFeedbackStatus(item.id, select.value, select),
-            );
+            select.addEventListener("change", () => updateFeedbackStatus(item.id, select.value, select));
 
             const delBtn = el("button", "btn btn-danger", "Удалить");
             delBtn.type = "button";
@@ -1692,11 +2345,24 @@
           });
         }
 
-        function renderUsers(users) {
+        function renderUsers() {
+          const query = byId("user-search").value.trim().toLowerCase();
+          const sync = byId("sync-filter").value;
+          const key = byId("user-sort").value;
+          const all = state.data?.users || [];
+          const users = all.filter(
+            (u) =>
+              [u.email, u.display_name].join(" ").toLowerCase().includes(query) &&
+              (!sync || (sync === "yes") === u.sync_version > 0),
+          );
+          users.sort((a, b) =>
+            key.endsWith("_at") ? (Date.parse(b[key]) || 0) - (Date.parse(a[key]) || 0) : b[key] - a[key],
+          );
+          byId("user-count").textContent = users.length + " из " + all.length;
           els.usersTbody.replaceChildren();
           if (!users || !users.length) {
             const tr = document.createElement("tr");
-            const td = el("td", "empty-state", "Пользователей пока нет");
+            const td = el("td", "empty-state", "Пользователи не найдены");
             td.colSpan = 6;
             tr.appendChild(td);
             els.usersTbody.appendChild(tr);
@@ -1710,19 +2376,35 @@
             tr.appendChild(el("td", "num", fmtDate(u.created_at)));
             tr.appendChild(el("td", "num", fmtInt(u.device_count)));
             const syncText =
-              u.sync_version > 0
-                ? "v" + u.sync_version + " · " + fmtDate(u.updated_at)
-                : "Не синхр.";
+              u.sync_version > 0 ? "v" + u.sync_version + " · " + fmtDate(u.updated_at) : "Не синхр.";
             tr.appendChild(el("td", "num", syncText));
             tr.appendChild(el("td", "mono", fmtBytes(u.payload_bytes)));
+            const labels = ["", "", "Регистрация", "Устройства", "Синхронизация", "Хранилище"];
+            [...tr.cells].forEach((cell, i) => {
+              if (labels[i]) cell.dataset.label = labels[i];
+            });
             els.usersTbody.appendChild(tr);
           });
         }
 
-        async function loadStats() {
+        for (const id of ["user-sort", "user-search", "sync-filter"])
+          byId(id).addEventListener("input", renderUsers);
+        byId("feedback-search").addEventListener("input", renderFeedback);
+        byId("feedback-status").addEventListener("change", () => {
+          if (state.feedbackFilter === "new") state.feedbackFilter = "all";
+          renderFeedback();
+        });
+        let request;
+        async function loadStats(days = state.days) {
+          request?.abort();
+          const controller = new AbortController();
+          request = controller;
+          byId("load-error").hidden = true;
           els.refreshBtn.disabled = true;
           try {
-            const resp = await fetch("/api/v1/admin/stats", {
+            const resp = await fetch("/api/v1/admin/stats?days=" + days, {
+              signal: controller.signal,
+              cache: "no-store",
               credentials: "same-origin",
             });
             if (resp.status === 401) {
@@ -1737,15 +2419,25 @@
               throw new Error("HTTP " + resp.status);
             }
             const data = await resp.json();
+            if (controller.signal.aborted) return;
+            if (!data.period) throw new Error("Нет данных за период");
             state.data = data;
+            state.days = days;
+            byId("periods")
+              .querySelectorAll("button")
+              .forEach((btn) => {
+                const active = Number(btn.dataset.days) === days;
+                btn.classList.toggle("active", active);
+                btn.setAttribute("aria-pressed", String(active));
+              });
             showApp();
             renderKpis(data.overview);
-            renderFunnel(data.overview);
-            renderChart(data.daily_14d);
+            renderMetrics();
             renderSources();
             renderBreakdowns(data);
             renderFeedback();
-            renderUsers(data.users);
+            renderUsers();
+            route();
             els.updatedAt.textContent =
               "Обновлено " +
               new Date().toLocaleTimeString("ru-RU", {
@@ -1754,31 +2446,33 @@
                 second: "2-digit",
               });
           } catch (err) {
-            showToast("Ошибка загрузки: " + err.message);
+            if (controller.signal.aborted) return;
+            if (!state.data) showLogin("Не удалось получить данные. Повторите вход.");
+            else {
+              byId("load-error").hidden = false;
+              byId("load-error").textContent = "Обновление не удалось. Показаны предыдущие данные.";
+            }
           } finally {
-            els.refreshBtn.disabled = false;
+            if (!controller.signal.aborted) els.refreshBtn.disabled = false;
           }
         }
 
         async function updateFeedbackStatus(id, status, selectEl) {
           selectEl.disabled = true;
           try {
-            const resp = await fetch(
-              "/api/v1/admin/feedback/" + encodeURIComponent(id) + "/status",
-              {
-                method: "POST",
-                credentials: "same-origin",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ status }),
-              },
-            );
+            const resp = await fetch("/api/v1/admin/feedback/" + encodeURIComponent(id) + "/status", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ status }),
+            });
             if (!resp.ok) throw new Error("HTTP " + resp.status);
-            const item = state.data.feedback.find((f) => f.id === id);
-            if (item) item.status = status;
+            const item = state.data?.feedback.find((f) => f.id === id);
+            if (!item) return;
+            const delta = Number(status === "new") - Number(item.status === "new");
+            item.status = status;
             selectEl.dataset.status = status;
-            state.data.overview.new_feedback = state.data.feedback.filter(
-              (f) => f.status === "new",
-            ).length;
+            state.data.overview.new_feedback = Math.max(0, state.data.overview.new_feedback + delta);
             renderKpis(state.data.overview);
             renderFeedback();
             showToast("Статус обновлён");
@@ -1794,22 +2488,16 @@
           if (!window.confirm("Удалить это обращение?")) return;
           btnEl.disabled = true;
           try {
-            const resp = await fetch(
-              "/api/v1/admin/feedback/" + encodeURIComponent(id),
-              {
-                method: "DELETE",
-                credentials: "same-origin",
-              },
-            );
+            const resp = await fetch("/api/v1/admin/feedback/" + encodeURIComponent(id), {
+              method: "DELETE",
+              credentials: "same-origin",
+            });
             if (!resp.ok) throw new Error("HTTP " + resp.status);
+            if (!state.data) return;
+            const delta = -Number(state.data.feedback.some((f) => f.id === id && f.status === "new"));
             state.data.feedback = state.data.feedback.filter((f) => f.id !== id);
-            state.data.overview.total_feedback = Math.max(
-              0,
-              (state.data.overview.total_feedback || 1) - 1,
-            );
-            state.data.overview.new_feedback = state.data.feedback.filter(
-              (f) => f.status === "new",
-            ).length;
+            state.data.overview.total_feedback = Math.max(0, (state.data.overview.total_feedback || 1) - 1);
+            state.data.overview.new_feedback = Math.max(0, state.data.overview.new_feedback + delta);
             renderKpis(state.data.overview);
             renderFeedback();
             showToast("Обращение удалено");
@@ -1849,18 +2537,21 @@
           }
         });
 
-        els.refreshBtn.addEventListener("click", loadStats);
+        els.refreshBtn.addEventListener("click", () => loadStats());
 
         els.logoutBtn.addEventListener("click", async () => {
+          request?.abort();
           try {
-            await fetch("/api/v1/admin/logout", {
+            const response = await fetch("/api/v1/admin/logout", {
               method: "POST",
               credentials: "same-origin",
             });
-          } finally {
-            state.data = null;
-            showLogin("");
+            if (!response.ok) throw new Error();
+          } catch {
+            showLogin("Соединение прервано. Проверьте выход после восстановления сети.");
+            return;
           }
+          showLogin("");
         });
 
         els.sourceTabs.addEventListener("click", (e) => {
@@ -1881,6 +2572,7 @@
           const btn = e.target.closest(".pill-btn");
           if (!btn) return;
           state.feedbackFilter = btn.dataset.filter;
+          if (state.feedbackFilter === "new") byId("feedback-status").value = "";
           renderFeedback();
         });
 

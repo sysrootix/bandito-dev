@@ -1346,3 +1346,44 @@ mod vault {
         assert_eq!(latest, "event: vault_updated\ndata: {\"version\":2}\n\n");
     }
 }
+
+#[tokio::test]
+async fn admin_period_filters_breakdowns_and_preserves_default_history() {
+    let token = "test-period-admin-123456";
+    let s = Server::open_with_admin(TempDir::new().unwrap(), Some(token.into())).await;
+    let db = Connection::open(s.dir.path().join("bandito-cloud.sqlite3")).unwrap();
+    for (path, offset, bot) in [("/ru/", 0, 0), ("/old", 8, 0), ("/bot", 1, 1)] {
+        db.execute(
+            "INSERT INTO page_views(path, visitor_hash, is_bot, created_at)
+             VALUES (?1, 'test', ?2, strftime('%Y-%m-%dT12:00:00.000Z', 'now', ?3))",
+            rusqlite::params![path, bot, format!("-{offset} days")],
+        )
+        .unwrap();
+    }
+    let get = |path| s.api(Method::GET, path).bearer_auth(token);
+    let original = check(get("admin/stats"), StatusCode::OK).await;
+    assert_eq!(original["top_pages"].as_array().unwrap().len(), 2);
+    assert!(original.get("period").is_none());
+    for days in [7, 14, 30] {
+        let path = format!("admin/stats?days={days}");
+        let data = check(s.api(Method::GET, &path).bearer_auth(token), StatusCode::OK).await;
+        assert_eq!(data["daily_14d"], original["daily_14d"]);
+        assert_eq!(data["period"]["bots"], 1);
+        for key in ["current", "previous"] {
+            assert_eq!(data["period"][key].as_array().unwrap().len(), days);
+        }
+        if days == 7 {
+            assert_eq!(data["period"]["previous"][5]["visits"], 1);
+            assert_eq!(data["top_pages"], json!([{"path":"/ru/", "count":1}]));
+            assert_eq!(data["traffic_sources"][0]["count"], 1);
+        } else {
+            assert_eq!(data["top_pages"].as_array().unwrap().len(), 2);
+        }
+    }
+    check(get("admin/stats?days=9999"), StatusCode::BAD_REQUEST).await;
+    check(
+        s.api(Method::GET, "admin/stats?days=7"),
+        StatusCode::UNAUTHORIZED,
+    )
+    .await;
+}

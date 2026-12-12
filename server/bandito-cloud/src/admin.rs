@@ -1,7 +1,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use axum::{
-    extract::{FromRequestParts, Path, State},
+    extract::{FromRequestParts, Path, Query, State},
     http::{header, request::Parts, HeaderMap, HeaderValue, StatusCode},
     response::{Html, IntoResponse},
     Json,
@@ -525,7 +525,7 @@ pub(crate) struct OverviewStats {
     download_to_reg_pct: f64,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub(crate) struct DailyPoint {
     date: String,
     visits: i64,
@@ -600,6 +600,8 @@ pub(crate) struct AdminFeedbackRow {
 pub(crate) struct AdminStatsResponse {
     overview: OverviewStats,
     daily_14d: Vec<DailyPoint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    period: Option<SitePeriod>,
     referrers: Vec<ReferrerStat>,
     traffic_sources: Vec<ReferrerStat>,
     top_pages: Vec<PageStat>,
@@ -611,10 +613,26 @@ pub(crate) struct AdminStatsResponse {
     feedback: Vec<AdminFeedbackRow>,
 }
 
+#[derive(Deserialize)]
+pub(crate) struct StatsQuery {
+    days: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct SitePeriod {
+    current: Vec<DailyPoint>,
+    previous: Vec<DailyPoint>,
+    bots: i64,
+}
+
 pub(crate) async fn stats(
     _auth: AdminAuth,
     State(app): State<App>,
+    Query(query): Query<StatsQuery>,
 ) -> Result<Json<AdminStatsResponse>> {
+    if !matches!(query.days, None | Some(7 | 14 | 30)) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_period"));
+    }
     let now_utc = Utc::now();
     let today_date = now_utc.date_naive();
     let today_start = format!("{}T00:00:00.000Z", today_date.format("%Y-%m-%d"));
@@ -622,17 +640,14 @@ pub(crate) async fn stats(
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let cutoff_7d = (now_utc - Duration::days(7))
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let start_14d_date = today_date
-        .checked_sub_days(Days::new(13))
-        .unwrap_or(today_date);
-    let cutoff_14d = format!("{}T00:00:00.000Z", start_14d_date.format("%Y-%m-%d"));
-
-    let mut day_keys = Vec::with_capacity(14);
-    for offset in 0..14u64 {
-        if let Some(d) = start_14d_date.checked_add_days(Days::new(offset)) {
-            day_keys.push(d.format("%Y-%m-%d").to_string());
-        }
-    }
+    // Keep the legacy all-time breakdowns for clients without a period.
+    let days = query.days.unwrap_or(7);
+    let start = today_date - Days::new(2 * days - 1);
+    let history_cutoff = format!("{start}T00:00:00.000Z");
+    let since = query.days.map_or_else(String::new, |n| {
+        format!("{}T00:00:00.000Z", today_date - Days::new(n - 1))
+    });
+    let day_keys = (0..2 * days).map(move |i| (start + Days::new(i)).to_string());
 
     let response = app
         .db
@@ -728,7 +743,7 @@ pub(crate) async fn stats(
                     "SELECT substr(created_at, 1, 10) AS day, COUNT(*), COUNT(DISTINCT visitor_hash) \
                      FROM page_views WHERE is_bot = 0 AND created_at >= ?1 GROUP BY day",
                 )?;
-                for row in stmt.query_map([&cutoff_14d], |r| {
+                for row in stmt.query_map([&history_cutoff], |r| {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, i64>(1)?,
@@ -746,7 +761,7 @@ pub(crate) async fn stats(
                     "SELECT substr(created_at, 1, 10) AS day, COUNT(*) \
                      FROM downloads WHERE created_at >= ?1 GROUP BY day",
                 )?;
-                for row in stmt.query_map([&cutoff_14d], |r| {
+                for row in stmt.query_map([&history_cutoff], |r| {
                     Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
                 })? {
                     let (day, count) = row?;
@@ -760,7 +775,7 @@ pub(crate) async fn stats(
                     "SELECT substr(created_at, 1, 10) AS day, COUNT(*) \
                      FROM users WHERE created_at >= ?1 GROUP BY day",
                 )?;
-                for row in stmt.query_map([&cutoff_14d], |r| {
+                for row in stmt.query_map([&history_cutoff], |r| {
                     Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
                 })? {
                     let (day, count) = row?;
@@ -774,7 +789,7 @@ pub(crate) async fn stats(
                     "SELECT substr(updated_at, 1, 10) AS day, COUNT(*) \
                      FROM vault_snapshots WHERE updated_at >= ?1 GROUP BY day",
                 )?;
-                for row in stmt.query_map([&cutoff_14d], |r| {
+                for row in stmt.query_map([&history_cutoff], |r| {
                     Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
                 })? {
                     let (day, count) = row?;
@@ -782,8 +797,7 @@ pub(crate) async fn stats(
                 }
             }
 
-            let daily_14d = day_keys
-                .into_iter()
+            let history: Vec<DailyPoint> = day_keys
                 .map(|date| {
                     let (visits, unique_visitors) =
                         visits_by_day.get(&date).copied().unwrap_or((0, 0));
@@ -798,13 +812,30 @@ pub(crate) async fn stats(
                 })
                 .collect();
 
+            let daily_14d = history[history.len() - 14..].to_vec();
+            let period = if query.days.is_some() {
+                let (previous, current) = history.split_at(days as usize);
+                let bots = conn.query_row(
+                    "SELECT COUNT(*) FROM page_views WHERE is_bot = 1 AND created_at >= ?1",
+                    [&since],
+                    |r| r.get(0),
+                )?;
+                Some(SitePeriod {
+                    current: current.to_vec(),
+                    previous: previous.to_vec(),
+                    bots,
+                })
+            } else {
+                None
+            };
+
             let referrers = {
                 let mut stmt = conn.prepare(
                     "SELECT COALESCE(NULLIF(referer, ''), 'direct') AS source, COUNT(*) AS cnt \
-                     FROM downloads GROUP BY source ORDER BY cnt DESC, source ASC LIMIT 12",
+                     FROM downloads WHERE created_at >= ?1 GROUP BY source ORDER BY cnt DESC, source ASC LIMIT 12",
                 )?;
                 let rows = stmt
-                    .query_map([], |r| {
+                    .query_map([&since], |r| {
                         Ok(ReferrerStat {
                             source: r.get(0)?,
                             count: r.get(1)?,
@@ -817,11 +848,11 @@ pub(crate) async fn stats(
             let traffic_sources = {
                 let mut stmt = conn.prepare(
                     "SELECT COALESCE(NULLIF(utm_source, ''), NULLIF(referer, ''), 'direct') AS source, COUNT(*) AS cnt \
-                     FROM page_views WHERE is_bot = 0 \
+                     FROM page_views WHERE is_bot = 0 AND created_at >= ?1 \
                      GROUP BY source ORDER BY cnt DESC, source ASC LIMIT 12",
                 )?;
                 let rows = stmt
-                    .query_map([], |r| {
+                    .query_map([&since], |r| {
                         Ok(ReferrerStat {
                             source: r.get(0)?,
                             count: r.get(1)?,
@@ -834,11 +865,11 @@ pub(crate) async fn stats(
             let top_pages = {
                 let mut stmt = conn.prepare(
                     "SELECT path, COUNT(*) AS cnt \
-                     FROM page_views WHERE is_bot = 0 \
+                     FROM page_views WHERE is_bot = 0 AND created_at >= ?1 \
                      GROUP BY path ORDER BY cnt DESC, path ASC LIMIT 12",
                 )?;
                 let rows = stmt
-                    .query_map([], |r| {
+                    .query_map([&since], |r| {
                         Ok(PageStat {
                             path: r.get(0)?,
                             count: r.get(1)?,
@@ -851,11 +882,11 @@ pub(crate) async fn stats(
             let os_breakdown = {
                 let mut stmt = conn.prepare(
                     "SELECT os, COUNT(*) AS cnt \
-                     FROM page_views WHERE is_bot = 0 \
+                     FROM page_views WHERE is_bot = 0 AND created_at >= ?1 \
                      GROUP BY os ORDER BY cnt DESC, os ASC LIMIT 10",
                 )?;
                 let rows = stmt
-                    .query_map([], |r| {
+                    .query_map([&since], |r| {
                         Ok(OsStat {
                             os: r.get(0)?,
                             count: r.get(1)?,
@@ -868,11 +899,11 @@ pub(crate) async fn stats(
             let download_platforms = {
                 let mut stmt = conn.prepare(
                     "SELECT COALESCE(NULLIF(platform, ''), 'unknown') AS platform, COUNT(*) AS cnt \
-                     FROM downloads \
+                     FROM downloads WHERE created_at >= ?1 \
                      GROUP BY platform ORDER BY cnt DESC, platform ASC LIMIT 10",
                 )?;
                 let rows = stmt
-                    .query_map([], |r| {
+                    .query_map([&since], |r| {
                         Ok(PlatformStat {
                             platform: r.get(0)?,
                             count: r.get(1)?,
@@ -885,11 +916,11 @@ pub(crate) async fn stats(
             let lang_breakdown = {
                 let mut stmt = conn.prepare(
                     "SELECT lang, COUNT(*) AS cnt \
-                     FROM page_views WHERE is_bot = 0 \
+                     FROM page_views WHERE is_bot = 0 AND created_at >= ?1 \
                      GROUP BY lang ORDER BY cnt DESC, lang ASC LIMIT 12",
                 )?;
                 let rows = stmt
-                    .query_map([], |r| {
+                    .query_map([&since], |r| {
                         Ok(LangStat {
                             lang: r.get(0)?,
                             count: r.get(1)?,
@@ -902,11 +933,11 @@ pub(crate) async fn stats(
             let ai_bots = {
                 let mut stmt = conn.prepare(
                     "SELECT COALESCE(NULLIF(bot_name, ''), 'Other Bot') AS bot, COUNT(*) AS cnt \
-                     FROM page_views WHERE is_bot = 1 \
+                     FROM page_views WHERE is_bot = 1 AND created_at >= ?1 \
                      GROUP BY bot ORDER BY cnt DESC, bot ASC LIMIT 12",
                 )?;
                 let rows = stmt
-                    .query_map([], |r| {
+                    .query_map([&since], |r| {
                         Ok(BotStat {
                             bot: r.get(0)?,
                             count: r.get(1)?,
@@ -994,6 +1025,7 @@ pub(crate) async fn stats(
                     download_to_reg_pct,
                 },
                 daily_14d,
+                period,
                 referrers,
                 traffic_sources,
                 top_pages,
