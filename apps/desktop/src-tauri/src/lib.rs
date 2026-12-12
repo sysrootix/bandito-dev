@@ -12,6 +12,7 @@ mod harvest;
 mod mail;
 mod passwords;
 mod speech;
+mod tray;
 mod updater;
 mod usage;
 
@@ -788,10 +789,13 @@ pub fn run() {
         .setup(|app| {
             cloud::events::start(app.handle());
             usage::setup(app);
+            tray::setup(app);
             calendar::start_observer(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            tray::update_tray_quota_summary,
+            tray::quick_capture,
             usage::get_usage_report,
             usage::get_quota_dock,
             get_snapshot,
