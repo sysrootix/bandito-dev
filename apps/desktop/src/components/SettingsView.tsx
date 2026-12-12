@@ -1,3 +1,7 @@
+import { backend, isDesktop } from "../lib/backend";
+import { whatsNew } from "../lib/changelog";
+import { ChangelogModal } from "./ChangelogModal";
+import { McpTest } from "./Connections";
 import { getTheme, setTheme, type Theme } from "../lib/theme";
 import { AutoHarvestSettings } from "./AutoHarvestSettings";
 import { LanguageSelector } from "./LanguageSelector";
@@ -190,6 +194,21 @@ export function SettingsView({
     ),
   ];
   const active = tabs.find((item) => item.id === tab)!;
+  const [showNews, setShowNews] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportStatus, setExportStatus] = useState("");
+  async function exportZip() {
+    setExporting(true);
+    setExportStatus("");
+    try {
+      if (await backend.exportVaultObsidianZip())
+        setExportStatus(tr("Архив сохранён", "Archive saved"));
+    } catch (e) {
+      setExportStatus(String(e));
+    } finally {
+      setExporting(false);
+    }
+  }
   const updater = useUpdater(APP_VERSION);
   const [manualCheckDone, setManualCheckDone] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -237,10 +256,18 @@ export function SettingsView({
             </button>
           ))}
           <div className="settings-nav-footer">
-            <div className="settings-version-row">
+            <div className="settings-version-row" style={{ flexWrap: "wrap" }}>
               <span className="settings-version">
                 {APP_NAME} · v{APP_VERSION}
               </span>
+              <button
+                type="button"
+                style={{ color: "var(--accent)", fontSize: 12 }}
+                onClick={() => setShowNews(true)}
+              >
+                {whatsNew[locale]}
+              </button>
+              {showNews && <ChangelogModal close={() => setShowNews(false)} />}
             </div>
             <div className="settings-footer-actions">
               <button
@@ -347,7 +374,38 @@ export function SettingsView({
               </div>
             </>
           )}
-          {tab === "storage" && storage}
+          {tab === "storage" && (
+            <>
+              <div
+                className="settings-card"
+                style={{
+                  display: "flex",
+                  gap: 12,
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  padding: 16,
+                }}
+              >
+                <button
+                  type="button"
+                  className="primary"
+                  style={{ color: "#ffffff" }}
+                  disabled={exporting || !isDesktop}
+                  onClick={exportZip}
+                >
+                  {exporting
+                    ? "…"
+                    : tr(
+                        "Экспорт в Obsidian (.zip)",
+                        "Export to Obsidian (.zip)",
+                      )}
+                </button>
+                {exportStatus && <small role="status">{exportStatus}</small>}
+                <McpTest />
+              </div>
+              {storage}
+            </>
+          )}
           {tab === "models" && <AutoHarvestSettings />}
           {tab === "models" && (
             <div className="settings-card settings-models">

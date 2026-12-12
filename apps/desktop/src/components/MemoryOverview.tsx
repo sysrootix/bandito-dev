@@ -1,3 +1,4 @@
+import { BriefingCard } from "./BriefingCard";
 import {
   useEffect,
   useMemo,
@@ -274,6 +275,15 @@ export function MemoryOverview({
           </div>
         </div>
       </header>
+      <BriefingCard
+        events={events}
+        now={now}
+        entries={entries}
+        tasks={tasks.length}
+        prepare={prepare}
+        canPrepare={canPrepare}
+        select={select}
+      />
       {composer}
       <div className="mh-bento">
         <section className="mh-panel mh-recent">

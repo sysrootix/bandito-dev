@@ -671,6 +671,7 @@ export function Connections({
             "Connect AI assistants and choose where to populate your memory from.",
           )}
         </p>
+        <McpTest />
       </header>
       <section data-tour="discovered-tools" aria-labelledby="links-providers">
         <div className="links-heading">
@@ -1114,6 +1115,56 @@ export function Connections({
           report={report}
           close={() => setHarvestOpen(false)}
         />
+      )}
+    </div>
+  );
+}
+
+export function McpTest() {
+  const { tr } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<{ ok: boolean; text: string }>();
+  async function test() {
+    setBusy(true);
+    setStatus(undefined);
+    try {
+      const r = await backend.pingMcpServer();
+      setStatus({
+        ok: r.ok,
+        text: r.ok
+          ? `OK · ${r.latency_ms} ${tr("мс", "ms")} · ${r.tools_count} ${tr("инстр.", "tools")}`
+          : r.error || "MCP error",
+      });
+    } catch (e) {
+      setStatus({ ok: false, text: String(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 10,
+        flexWrap: "wrap",
+      }}
+    >
+      <button type="button" className="pill" onClick={test} disabled={busy}>
+        {busy ? "…" : tr("Проверить связь", "Test MCP")}
+      </button>
+      {status && (
+        <small
+          role="status"
+          style={{
+            color: status.ok ? "var(--green)" : "var(--text)",
+            background: "var(--hover)",
+            borderRadius: 12,
+            padding: "4px 10px",
+          }}
+        >
+          {status.text}
+        </small>
       )}
     </div>
   );
