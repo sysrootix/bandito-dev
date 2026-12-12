@@ -14,7 +14,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     device_name TEXT NOT NULL,
     platform TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    last_seen_at TEXT NOT NULL
+    last_seen_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    device_id TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
 CREATE TABLE IF NOT EXISTS vault_snapshots (
@@ -59,4 +61,19 @@ CREATE TABLE IF NOT EXISTS page_views (
 );
 CREATE INDEX IF NOT EXISTS page_views_created ON page_views(created_at);
 CREATE INDEX IF NOT EXISTS page_views_bot_created ON page_views(is_bot, created_at);
+
+CREATE TABLE IF NOT EXISTS vault_revisions (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL CHECK(version > 0),
+    payload_json TEXT NOT NULL,
+    updated_by_device TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(user_id, version)
+);
+-- Include the current snapshot when upgrading an existing installation.
+INSERT INTO vault_revisions(user_id,version,payload_json,updated_by_device,updated_at)
+SELECT s.user_id,s.version,s.payload_json,s.updated_by_device,s.updated_at
+FROM vault_snapshots s WHERE NOT EXISTS (
+    SELECT 1 FROM vault_revisions r WHERE r.user_id=s.user_id AND r.version=s.version
+);
 COMMIT;

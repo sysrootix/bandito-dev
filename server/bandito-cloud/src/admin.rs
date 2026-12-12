@@ -671,7 +671,7 @@ pub(crate) async fn stats(
             )?;
 
             let total_devices: i64 =
-                conn.query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0))?;
+                conn.query_row("SELECT COUNT(*) FROM active_sessions", [], |r| r.get(0))?;
             let total_storage_bytes: i64 = conn.query_row(
                 "SELECT COALESCE(SUM(LENGTH(CAST(payload_json AS BLOB))), 0) FROM vault_snapshots",
                 [],
@@ -915,7 +915,7 @@ pub(crate) async fn stats(
             let users = {
                 let mut stmt = conn.prepare(
                     "SELECT u.id, u.email, u.display_name, u.created_at, \
-                            (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id) AS device_count, \
+                            (SELECT COUNT(*) FROM active_sessions s WHERE s.user_id = u.id) AS device_count, \
                             COALESCE(v.version, 0) AS sync_version, \
                             v.updated_at, \
                             COALESCE(LENGTH(CAST(v.payload_json AS BLOB)), 0) AS payload_bytes \

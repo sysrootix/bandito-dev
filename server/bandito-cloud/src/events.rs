@@ -33,7 +33,7 @@ impl Subscription {
             .run(move |conn| {
                 Ok(conn
                     .query_row(
-                        "SELECT COALESCE(v.version, 0) FROM sessions s
+                        "SELECT COALESCE(v.version, 0) FROM active_sessions s
                  LEFT JOIN vault_snapshots v ON s.user_id=v.user_id WHERE s.token_hash=?",
                         [hash],
                         |row| row.get(0),

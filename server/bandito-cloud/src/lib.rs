@@ -5,6 +5,7 @@ mod events;
 mod feedback;
 pub mod model;
 pub mod oauth;
+mod rate_limit;
 mod sync;
 
 #[cfg(feature = "client")]
@@ -101,6 +102,7 @@ struct DownloadQuery {
 
 #[derive(Clone)]
 struct App {
+    limits: rate_limit::Limits,
     db: db::Db,
     changes: broadcast::Sender<events::VaultChanged>,
     google: Option<oauth::GoogleOAuth>,
@@ -215,6 +217,7 @@ fn router_with_options(
     let state = App {
         google,
         admin_token,
+        limits: Default::default(),
         db: db::Db::new(data_dir)?,
         changes: broadcast::channel(256).0,
         passwords: Arc::new(Semaphore::new(2)),
@@ -234,12 +237,16 @@ fn router_with_options(
     let api = Router::new()
         .route("/auth/register", post(auth::register))
         .route("/auth/login", post(auth::login))
+        .route("/feedback", post(feedback::submit))
+        .route_layer(from_fn_with_state(state.limits.clone(), rate_limit::guard))
+        .route("/devices/{id}", delete(auth::revoke))
+        .route("/sync/revisions", get(sync::revisions))
+        .route("/sync/restore/{version}", post(sync::restore))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me))
         .route("/oauth/google/config", get(oauth::routes::config))
         .route("/oauth/google/exchange", post(oauth::routes::exchange))
         .route("/oauth/google/refresh", post(oauth::routes::refresh))
-        .route("/feedback", post(feedback::submit))
         .route("/latest-release", get(latest_release))
         .route("/admin/login", post(admin::login))
         .route("/admin/logout", post(admin::logout))

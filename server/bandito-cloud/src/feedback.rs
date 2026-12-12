@@ -133,7 +133,7 @@ fn format_telegram_message(item: &TelegramFeedback) -> String {
     }
 }
 
-fn read_telegram_config() -> Option<(String, String)> {
+pub(crate) fn read_telegram_config() -> Option<(String, String)> {
     let token = std::env::var("TELEGRAM_BOT_TOKEN").ok()?;
     let chat_id = std::env::var("TELEGRAM_CHAT_ID").ok()?;
     let token = token.trim();
@@ -149,13 +149,21 @@ fn maybe_forward_to_telegram(item: TelegramFeedback) {
         return;
     };
     let text = format_telegram_message(&item);
-    let feedback_id = item.id;
+    send_telegram((bot_token, chat_id), text, item.id);
+}
+
+pub(crate) fn send_telegram(
+    (bot_token, chat_id): (String, String),
+    text: String,
+    notification_id: String,
+) {
     tokio::spawn(async move {
         let Ok(client) = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(10))
             .build()
         else {
-            tracing::warn!(feedback_id = %feedback_id, "telegram feedback client init failed");
+            tracing::warn!(notification_id = %notification_id, "telegram client init failed");
             return;
         };
         let url = format!("https://api.telegram.org/bot{bot_token}/sendMessage");
@@ -170,20 +178,20 @@ fn maybe_forward_to_telegram(item: TelegramFeedback) {
             .await;
         match response {
             Ok(resp) if resp.status().is_success() => {
-                tracing::info!(feedback_id = %feedback_id, "forwarded feedback to telegram");
+                tracing::info!(notification_id = %notification_id, "sent telegram notification");
             }
             Ok(resp) => {
                 tracing::warn!(
-                    feedback_id = %feedback_id,
+                    notification_id = %notification_id,
                     status = %resp.status(),
-                    "telegram feedback notification rejected"
+                    "telegram notification rejected"
                 );
             }
             Err(_) => {
                 // Intentionally omit reqwest::Error details so the bot token in the URL is never logged.
                 tracing::warn!(
-                    feedback_id = %feedback_id,
-                    "telegram feedback notification failed"
+                    notification_id = %notification_id,
+                    "telegram notification failed"
                 );
             }
         }

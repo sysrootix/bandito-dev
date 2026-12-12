@@ -9,9 +9,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let router = bandito_cloud::router(&data)?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:4410").await?;
     tracing::info!(address = %listener.local_addr()?, "Bandito Cloud listening");
-    axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown())
-        .await?;
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown())
+    .await?;
     Ok(())
 }
 

@@ -26,6 +26,8 @@ pub struct User {
 
 #[derive(Serialize, Deserialize)]
 pub struct Device {
+    #[serde(default)]
+    pub id: String,
     pub device_name: String,
     pub platform: String,
     pub created_at: String,
