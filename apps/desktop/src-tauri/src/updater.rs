@@ -449,6 +449,35 @@ fn spawn_relaunch_appimage(appimage_path: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn build_windows_silent_update_script(installer_path: &Path, exe_path: &Path) -> String {
+    let installer_str = installer_path.to_string_lossy().replace('"', "");
+    let exe_str = exe_path.to_string_lossy().replace('"', "");
+    let exe_name = exe_str
+        .rsplit(['\\', '/'])
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or("Bandito.exe");
+    format!(
+        "@echo off\r\n\
+         setlocal\r\n\
+         set /a WAIT=0\r\n\
+         :wait_exit\r\n\
+         tasklist /FI \"IMAGENAME eq {exe_name}\" 2>nul | find /I \"{exe_name}\" >nul\r\n\
+         if errorlevel 1 goto run_installer\r\n\
+         if %WAIT% GEQ 15 goto run_installer\r\n\
+         set /a WAIT+=1\r\n\
+         ping -n 2 127.0.0.1 >nul\r\n\
+         goto wait_exit\r\n\
+         :run_installer\r\n\
+         \"{installer_str}\" /S\r\n\
+         ping -n 2 127.0.0.1 >nul\r\n\
+         start \"\" \"{exe_str}\"\r\n\
+         del /f /q \"{installer_str}\" >nul 2>&1\r\n\
+         del /f /q \"%~f0\" >nul 2>&1\r\n"
+    )
+}
+
 #[tauri::command]
 pub async fn install_app_update(app: tauri::AppHandle, download_url: String) -> Result<()> {
     let url = validate_update_url(&download_url)?;
@@ -518,17 +547,7 @@ pub async fn install_app_update(app: tauri::AppHandle, download_url: String) -> 
         } else if let Some(exe_path) = current_exe {
             // Silent NSIS upgrade (/S) + automatic relaunch without showing any wizard or console window.
             let script_path = std::env::temp_dir().join("bandito-silent-update.cmd");
-            let installer_str = installer_path.to_string_lossy().replace('"', "");
-            let exe_str = exe_path.to_string_lossy().replace('"', "");
-            let script = format!(
-                "@echo off\r\n\
-                 ping -n 3 127.0.0.1 >nul\r\n\
-                 \"{installer_str}\" /S\r\n\
-                 ping -n 2 127.0.0.1 >nul\r\n\
-                 start \"\" \"{exe_str}\"\r\n\
-                 del /f /q \"{installer_str}\" >nul 2>&1\r\n\
-                 del /f /q \"%~f0\" >nul 2>&1\r\n"
-            );
+            let script = build_windows_silent_update_script(&installer_path, &exe_path);
             std::fs::write(&script_path, script)
                 .map_err(|_| "Не удалось подготовить тихое обновление.".to_owned())?;
             std::process::Command::new("cmd.exe")
@@ -770,5 +789,19 @@ mod tests {
             )),
             None
         );
+    }
+
+    #[test]
+    fn windows_silent_update_script_waits_for_process_exit() {
+        let script = super::build_windows_silent_update_script(
+            Path::new("C:\\Temp\\bandito-update-Bandito_1.2.6_x64-setup.exe"),
+            Path::new("C:\\Program Files\\Bandito\\Bandito.exe"),
+        );
+        assert!(script.contains(
+            "tasklist /FI \"IMAGENAME eq Bandito.exe\" 2>nul | find /I \"Bandito.exe\" >nul"
+        ));
+        assert!(script.contains("if %WAIT% GEQ 15 goto run_installer"));
+        assert!(script.contains("\"C:\\Temp\\bandito-update-Bandito_1.2.6_x64-setup.exe\" /S"));
+        assert!(script.contains("start \"\" \"C:\\Program Files\\Bandito\\Bandito.exe\""));
     }
 }

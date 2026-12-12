@@ -400,6 +400,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vault = bandito_core::Vault::open(dir.path()).unwrap();
         let s = Services {
+            default_root: dir.path().to_path_buf(),
             vault,
             sync: bandito_sync::SyncEngine::new(dir.path()),
         };

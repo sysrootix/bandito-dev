@@ -53,6 +53,17 @@ export function cacheScopePending() {
   return pending;
 }
 
+export function setCacheScope(vaultPath: string | null) {
+  if (!native) return;
+  const next = vaultPath ? encodeURIComponent(vaultPath) : null;
+  if (next === scope && !pending) return;
+  scope = next;
+  pending = false;
+  state = undefined;
+  version++;
+  for (const notify of listeners) notify();
+}
+
 export function cacheStorageKey(key: string) {
   if (scope === null) return null;
   return scope ? key + ".vault." + scope : key;

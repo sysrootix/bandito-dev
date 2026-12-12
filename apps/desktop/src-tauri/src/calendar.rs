@@ -707,7 +707,8 @@ pub(super) async fn open_external_url(url: String) -> Result<()> {
 
 #[cfg(not(target_os = "macos"))]
 fn apple_events(_: Range) -> Result<Vec<CalendarEventItem>> {
-    Err("Apple Calendar доступен только в macOS.".into())
+    // Synced vaults from macOS may contain an Apple Calendar entry; skip silently on other OSes.
+    Ok(Vec::new())
 }
 
 #[derive(Serialize)]
