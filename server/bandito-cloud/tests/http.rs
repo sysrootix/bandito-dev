@@ -279,7 +279,9 @@ async fn website_pages_are_public_html() {
                 "href=\"/download?os=linux",
                 "macOS 13+, Windows 10/11, Linux",
                 "/api/v1/latest-release",
-                "bandito.web.lang",
+                r#"<html lang="en">"#,
+                r#"href="/ru/" hreflang="ru""#,
+                r#"rel="canonical" href="https://bandito.dev/""#,
                 "Windsurf",
                 "Antigravity",
                 "github.com/sysrootix/bandito-dev/releases",
@@ -318,6 +320,52 @@ async fn website_pages_are_public_html() {
     assert_eq!(css.status(), StatusCode::OK);
     assert_eq!(css.headers()["content-type"], "text/css; charset=utf-8");
     assert!(!css.bytes().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn landing_languages_are_indexable_without_javascript() {
+    let s = Server::new().await;
+    for (path, lang, heading) in [
+        ("/", "en", "Inside Bandito"),
+        ("/ru/", "ru", "Что внутри Bandito"),
+    ] {
+        let page = s
+            .http
+            .get(format!("{}{path}", s.origin))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(page.status(), StatusCode::OK);
+        let html = page.text().await.unwrap();
+        let url = format!("https://bandito.dev{path}");
+        let (head, body) = html.split_once("<body>").unwrap();
+        assert!(head.contains(&format!(r#"<html lang="{lang}">"#)));
+        assert!(head.contains(&format!(r#"rel="canonical" href="{url}""#)));
+        assert!(head.contains(&format!(r#"property="og:url" content="{url}""#)));
+        assert!(head.contains(r#"hreflang="ru" href="https://bandito.dev/ru/""#));
+        assert!(head.contains(r#"hreflang="en" href="https://bandito.dev/""#));
+        let visible = body.split("<script").next().unwrap();
+        assert!(visible.contains(&format!(">{heading}</h2>")));
+        let raw = head
+            .split_once(r#"<script type="application/ld+json">"#)
+            .unwrap()
+            .1;
+        let data: Value = serde_json::from_str(raw.split("</script>").next().unwrap()).unwrap();
+        let graph = data["@graph"].as_array().unwrap();
+        let app = graph
+            .iter()
+            .find(|v| v["@type"] == "SoftwareApplication")
+            .unwrap();
+        assert_eq!(app["inLanguage"], lang);
+        assert_eq!(app["url"], url);
+        let faq = graph.iter().find(|v| v["@type"] == "FAQPage").unwrap();
+        let entries = faq["mainEntity"].as_array().unwrap();
+        assert_eq!(entries.len(), visible.matches("class=\"faq-q\"").count());
+        assert!(entries.len() >= 6);
+        for question in entries {
+            assert!(visible.contains(question["name"].as_str().unwrap()));
+        }
+    }
 }
 
 #[tokio::test]
@@ -906,6 +954,7 @@ async fn seo_assets_og_image_sitemap_robots_and_structured_data() {
     let sitemap_body = sitemap.text().await.unwrap();
     for loc in [
         "https://bandito.dev/",
+        "https://bandito.dev/ru/",
         "https://bandito.dev/llms.txt",
         "https://bandito.dev/llms-full.txt",
         "https://bandito.dev/policy",

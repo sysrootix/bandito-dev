@@ -270,9 +270,18 @@ fn router_with_options(
             "/",
             get(|State(app): State<App>, headers: HeaderMap, RawQuery(query): RawQuery| async move {
                 admin::record_page_view(&app, "/", &headers, query.as_deref()).await;
-                Html(include_str!("../static/index.html"))
+                Html(include_str!(concat!(env!("OUT_DIR"), "/en.html")))
             }),
         )
+        .route("/ru", get(|| async { axum::response::Redirect::permanent("/ru/") }))
+        .route(
+            "/ru/",
+            get(|State(app): State<App>, headers: HeaderMap, RawQuery(query): RawQuery| async move {
+                admin::record_page_view(&app, "/ru/", &headers, query.as_deref()).await;
+                Html(include_str!(concat!(env!("OUT_DIR"), "/ru.html")))
+            }),
+        )
+        .route_layer(CompressionLayer::new())
         .route("/admin", get(admin::page))
         .route("/download", get(download_latest))
         .route(
