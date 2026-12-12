@@ -300,6 +300,7 @@ export function UsageDock({
   refreshing = false,
   refresh,
   connected = [],
+  antigravityConnected = false,
 }: {
   onOpen: (agentId: string) => void;
   agents: AgentUsageSummary[];
@@ -307,6 +308,7 @@ export function UsageDock({
   refreshing?: boolean;
   refresh?: () => void | Promise<void>;
   connected?: UsageAgent[];
+  antigravityConnected?: boolean;
 }) {
   const { tr, locale } = useI18n();
   const [hoveredAgentId, setHoveredAgentId] = useState<string | null>(null);
@@ -320,11 +322,14 @@ export function UsageDock({
   const rows = usageAgents.flatMap(({ id, name, brand }) => {
     const agent = agents.find((item) => item.id === id);
     if (!agent && !connected.includes(id)) return [];
+    const showAntigravity = id === "gemini" && antigravityConnected;
     return [
       {
         id,
-        name: agent?.name || name,
-        brand: agent?.brand || brand,
+        name: showAntigravity
+          ? "Antigravity (Gemini)"
+          : agent?.name || name,
+        brand: showAntigravity ? ("antigravity" as const) : agent?.brand || brand,
         ...reading(agent, loading, refreshing, now, locale, tr),
       },
     ];

@@ -373,7 +373,7 @@ impl DiscoveryEnv {
         let relative = match tool_id {
             "claude-code" => ".claude/CLAUDE.md",
             "codex" => ".codex/AGENTS.md",
-            "gemini" => ".gemini/GEMINI.md",
+            "gemini" | "antigravity" => ".gemini/GEMINI.md",
             _ => anyhow::bail!("Unsupported instruction file for {tool_id}"),
         };
         anyhow::Context::context(self.home_path(relative), "Home directory unavailable")

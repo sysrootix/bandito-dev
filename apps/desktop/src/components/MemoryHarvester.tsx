@@ -43,7 +43,7 @@ function SourceIcon({ source, size }: { source: string; size: number }) {
 }
 
 type ReviewItem = HarvestCandidate & { topicId: string };
-type Phase = "sources" | "analyzing" | "review";
+type Phase = "sources" | "analyzing" | "review" | "done";
 type HarvestProps = {
   topics: Topic[];
   reload: () => Promise<void>;
@@ -191,10 +191,16 @@ export function MemoryHarvester({
   reload,
   report,
   close,
+  onOpenChat,
 }: HarvestProps) {
   const { tr, locale } = useI18n();
   const { isMac } = usePlatform();
   const [phase, setPhase] = useState<Phase>("sources");
+  const [savedSummary, setSavedSummary] = useState<{
+    addedNotes: number;
+    createdTopics: number;
+    skippedDuplicates: number;
+  } | null>(null);
   const [sources, setSources] = useState<HarvestSourceInfo[] | null>(null);
   const [sourceIds, setSourceIds] = useState<string[]>([]);
   const selection = useHarvestFilters(sourceIds, phase === "sources");
@@ -341,11 +347,16 @@ export function MemoryHarvester({
           tr(". Не удалось обновить список: ", ". Failed to refresh list: ") +
           errorMessage(cause);
       }
-      if (saved.addedNotes > 0) {
-        markJourneyHarvested(saved.addedNotes);
-      }
-      close();
+      markJourneyHarvested(saved.addedNotes);
       report(message);
+      setSavedSummary({
+        addedNotes: saved.addedNotes,
+        createdTopics: saved.createdTopics,
+        skippedDuplicates: saved.skippedDuplicates,
+      });
+      setSaving(false);
+      applying.current = false;
+      setPhase("done");
     } catch (cause) {
       applying.current = false;
       setSaving(false);
@@ -569,6 +580,26 @@ export function MemoryHarvester({
             {error}
           </div>
         )}
+        {phase === "done" && savedSummary && (
+          <div className="harvest-empty" style={{ padding: "28px 16px" }}>
+            <Sparkles size={28} style={{ color: "var(--accent)" }} />
+            <h3 style={{ margin: "12px 0 6px", fontSize: 18 }}>
+              {tr("Память пополнена!", "Memory updated!")}
+            </h3>
+            <p style={{ margin: "0 0 14px", color: "var(--muted)" }}>
+              {tr(
+                `Добавлено записей: ${savedSummary.addedNotes}${savedSummary.createdTopics ? ` · новых тем: ${savedSummary.createdTopics}` : ""}`,
+                `Added notes: ${savedSummary.addedNotes}${savedSummary.createdTopics ? ` · new topics: ${savedSummary.createdTopics}` : ""}`,
+              )}
+            </p>
+            <p style={{ margin: 0, maxWidth: 420, fontSize: 13.5, lineHeight: 1.5 }}>
+              {tr(
+                "Следующий шаг гида: откройте Диалог и задайте первый вопрос памяти, чтобы проверить, как нейросеть отвечает с вашим контекстом.",
+                "Next guide step: open Dialog and ask your memory a question to see your AI answer with full context.",
+              )}
+            </p>
+          </div>
+        )}
         {incomplete && (
           <div className="harvest-notice" role="status">
             {tr(
@@ -579,9 +610,31 @@ export function MemoryHarvester({
         )}
       </div>
       <footer className="harvest-footer">
-        <button className="harvest-cancel" disabled={saving} onClick={close}>
-          {tr("Отмена", "Cancel")}
-        </button>
+        {phase === "done" ? (
+          <>
+            <button className="harvest-cancel" onClick={close}>
+              {tr("К обзору и гиду", "Back to overview")}
+            </button>
+            <button
+              className="primary"
+              onClick={() => {
+                close();
+                if (onOpenChat) {
+                  onOpenChat();
+                } else if (typeof window !== "undefined") {
+                  window.dispatchEvent(new Event("bandito:open-chat"));
+                }
+              }}
+            >
+              {tr("Дальше: спросить у памяти", "Next: ask your memory")}{" "}
+              <ArrowRight size={15} />
+            </button>
+          </>
+        ) : (
+          <button className="harvest-cancel" disabled={saving} onClick={close}>
+            {tr("Отмена", "Cancel")}
+          </button>
+        )}
         {phase === "sources" &&
           (sources === null && error ? (
             <button

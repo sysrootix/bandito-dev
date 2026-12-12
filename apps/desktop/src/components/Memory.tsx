@@ -849,6 +849,7 @@ export function Memory({
           reload={reload}
           report={report}
           close={() => setHarvestOpen(false)}
+          onOpenChat={() => onTabChange("chat")}
         />
       )}
     </div>

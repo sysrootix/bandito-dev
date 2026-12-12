@@ -716,6 +716,9 @@ function Workspace({
         <div className="rail-end">
           <UsageDock
             {...dock}
+            antigravityConnected={providers.some(
+              (p) => p.id === "antigravity" && p.connected,
+            )}
             connected={Array.from(
               new Set(
                 providers.flatMap((p) => {
