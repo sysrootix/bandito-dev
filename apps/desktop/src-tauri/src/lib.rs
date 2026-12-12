@@ -210,8 +210,12 @@ async fn delete_note(
 }
 
 #[tauri::command]
-async fn delete_topic(state: State<'_, Shared>, topic_id: String) -> Result<()> {
-    github_repo::remove_topic(state, topic_id).await
+async fn delete_topic(
+    app: tauri::AppHandle,
+    state: State<'_, Shared>,
+    topic_id: String,
+) -> Result<()> {
+    github_repo::remove_topic(app, state, topic_id).await
 }
 
 #[tauri::command]
@@ -732,7 +736,9 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(Arc::new(Mutex::new(services)))
+        .manage(cloud::events::CloudEvents::default())
         .setup(|app| {
+            cloud::events::start(app.handle());
             usage::setup(app);
             calendar::start_observer(app.handle().clone());
             Ok(())
@@ -799,6 +805,7 @@ pub fn run() {
             discovery::disconnect_discovered_tool,
             discovery::import_granola_now,
             discovery::github_create_repo_and_attach,
+            cloud::events::cloud_events_connected,
             cloud::cloud_status,
             cloud::cloud_register,
             cloud::cloud_login,

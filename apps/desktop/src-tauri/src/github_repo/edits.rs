@@ -1,5 +1,6 @@
 use super::*;
 use std::{
+    collections::{BTreeMap, HashSet},
     io::Write,
     sync::{LazyLock, Mutex},
 };
@@ -12,7 +13,17 @@ enum Change {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-pub(super) struct QueuedEdit {
+#[serde(untagged)]
+pub(super) enum QueuedEdit {
+    // Preserve the original note edit wire format.
+    Note(Box<NoteChange>),
+    RemoveFolder {
+        remove_files: BTreeMap<String, String>,
+    },
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub(super) struct NoteChange {
     change: Change,
     note: Note,
     prepared: Option<Prepared>,
@@ -124,6 +135,7 @@ pub(crate) fn create_folder(
             parent,
             |topic| {
                 map.folder_map.insert(rel.clone(), topic.into());
+                map.removed_folders.remove(&rel);
                 map.draft_folders.insert(rel);
                 Ok(Some((id.clone(), serde_json::to_string(&map)?)))
             },
@@ -138,34 +150,118 @@ pub(crate) fn create_folder(
     Ok(topic)
 }
 
-pub(super) fn linked_topic(vault: &Vault, id: &str) -> Result<bool> {
-    Ok(folder(vault, id)?.is_some())
+pub(super) fn remove_folder(vault: &Vault, topic: &str) -> Result<Option<String>> {
+    let _local = acquire_lock(vault, EDIT_LOCK)?;
+    let repos = list(vault)?;
+    if repos.iter().any(|repo| repo.root_topic_id == topic) {
+        return Err(
+            "Чтобы удалить связанную папку, сначала отключите репозиторий в «Связях».".into(),
+        );
+    }
+    let Some((id, rel)) = folder(vault, topic)? else {
+        vault
+            .delete_topic(topic)
+            .map_err(|_| "Не удалось удалить тему")?;
+        return Ok(None);
+    };
+    let mut map = load_map(vault, &id)?;
+    let mut repo = lookup(vault, &id)?;
+    if rel.is_empty() || map.folder_map.get(&rel).is_none_or(|t| t != topic) {
+        return Err(META_ERROR.into());
+    }
+    let inside = |path: &str| Path::new(path).starts_with(&rel);
+    let mut remove_files = BTreeMap::new();
+    for (path, file) in &map.file_map {
+        if inside(path) {
+            let parent = Path::new(path)
+                .parent()
+                .and_then(Path::to_str)
+                .ok_or(META_ERROR)?;
+            if !import::allowed_file(Path::new(path))
+                || map.folder_map.get(parent) != Some(&file.topic_id)
+            {
+                return Err(META_ERROR.into());
+            }
+            remove_files.insert(path.clone(), file.content_sha256.clone());
+        }
+    }
+    invalidate(vault)?;
+    vault
+        .edit_linked_repo(&id, |edit| {
+            let removed = edit.remove_subtree(topic)?;
+            anyhow::ensure!(
+                !repos
+                    .iter()
+                    .any(|repo| removed.contains(&repo.root_topic_id))
+                    && map
+                        .folder_map
+                        .iter()
+                        .all(|(path, id)| inside(path) == removed.contains(id)),
+                META_ERROR
+            );
+            // Unsent changes disappear with the subtree. A prepared operation
+            // may already be staged or committed; finish it before deleting.
+            map.outbox.retain(|item| {
+                let QueuedEdit::Note(change) = item else {
+                    return true;
+                };
+                if !removed.contains(&change.note.topic_id) {
+                    return true;
+                }
+                let Some(prepared) = &change.prepared else {
+                    return false;
+                };
+                if let Some(content) = &prepared.content {
+                    remove_files.insert(prepared.path.clone(), digest(content.as_bytes()));
+                } else {
+                    remove_files.remove(&prepared.path);
+                }
+                true
+            });
+            if !remove_files.is_empty() {
+                map.outbox.push(QueuedEdit::RemoveFolder { remove_files });
+            }
+            map.removed_folders.extend(
+                map.folder_map
+                    .keys()
+                    .filter(|path| inside(path) && !map.draft_folders.contains(*path))
+                    .cloned(),
+            );
+            map.folder_map.retain(|path, _| !inside(path));
+            map.draft_folders.retain(|path| !inside(path));
+            map.file_map.retain(|path, _| !inside(path));
+            Ok(serde_json::to_string(&map)?)
+        })
+        .map_err(|_| "Не удалось удалить папку и сохранить изменения для GitHub.")?;
+    repo.topic_count = map.folder_map.len();
+    repo.note_count = map.file_map.len();
+    repo.status = "pending".into();
+    repo.last_error = None;
+    update_registry(vault, &repo)?;
+    Ok(Some(id))
 }
 
 fn enqueue(map: &mut RepoMap, change: Change, note: &Note) {
-    if let Some(i) = map
-        .outbox
-        .iter()
-        .rposition(|item| item.note.id == note.id && item.note.topic_id == note.topic_id)
-    {
-        let prior = &mut map.outbox[i];
-        if prior.prepared.is_none() {
-            if matches!((prior.change, change), (Change::Add, Change::Remove)) {
-                map.outbox.remove(i);
+    let prior = map.outbox.iter().rposition(|item| {
+        matches!(item, QueuedEdit::Note(e) if e.note.id == note.id && e.note.topic_id == note.topic_id)
+    });
+    if let Some(i) = prior {
+        if let QueuedEdit::Note(previous) = &mut map.outbox[i] {
+            if previous.prepared.is_none() {
+                if matches!((previous.change, change), (Change::Add, Change::Remove)) {
+                    map.outbox.remove(i);
+                    return;
+                }
+                if !matches!(previous.change, Change::Add) {
+                    previous.change = change;
+                }
+                previous.note = note.clone();
                 return;
             }
-            if !matches!(prior.change, Change::Add) {
-                prior.change = change;
-            }
-            prior.note = note.clone();
-            return;
         }
     }
     if matches!(change, Change::Remove)
-        && !map
-            .outbox
-            .iter()
-            .any(|e| e.note.id == note.id && e.note.topic_id == note.topic_id)
+        && prior.is_none()
         && !map
             .file_map
             .values()
@@ -174,11 +270,11 @@ fn enqueue(map: &mut RepoMap, change: Change, note: &Note) {
         // A CLI/plugin-created local note has no repository file to remove.
         return;
     }
-    map.outbox.push(QueuedEdit {
+    map.outbox.push(QueuedEdit::Note(Box::new(NoteChange {
         change,
         note: note.clone(),
         prepared: None,
-    });
+    })));
 }
 
 #[cfg(test)]
@@ -350,7 +446,7 @@ fn new_path(dir: &Path, folder: &str, note: &Note, map: &RepoMap) -> Result<Stri
     Err("Не удалось подобрать свободное имя файла.".into())
 }
 
-fn prepare(dir: &Path, map: &RepoMap, edit: &QueuedEdit) -> Result<Prepared> {
+fn prepare(dir: &Path, map: &RepoMap, edit: &NoteChange) -> Result<Prepared> {
     let note = &edit.note;
     let folder = map
         .folder_map
@@ -481,28 +577,79 @@ fn apply(dir: &Path, change: Change, p: &Prepared) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn flush(vault: &Vault, dir: &Path, id: &str, map: &mut RepoMap) -> Result<()> {
-    while let Some(edit) = map.outbox.first() {
-        if edit.prepared.is_none() {
-            map.outbox[0].prepared = Some(prepare(dir, map, edit)?);
-            save_map(vault, id, map)?;
+// Only mapped Markdown may be removed. Never recursively remove a directory:
+// it may contain untracked work or sparse, non-Markdown files. A retry after
+// interruption can encounter already staged or committed deletions.
+fn remove_mapped_files(dir: &Path, files: &BTreeMap<String, String>) -> Result<()> {
+    let index = git(dir, &["ls-files", "-z"])?;
+    let tracked: HashSet<_> = index.split_terminator('\0').collect();
+    let changes = git(
+        dir,
+        &["diff", "--cached", "--no-renames", "--name-only", "-z"],
+    )?;
+    let staged: HashSet<_> = changes.split_terminator('\0').collect();
+    let mut paths = Vec::new();
+    for (path, expected) in files {
+        let dest = destination(dir, path)?;
+        let current = read_markdown(&dest)?;
+        let path = path.as_str();
+        if tracked.contains(path) {
+            if staged.contains(path) || current.is_none_or(|s| digest(s.as_bytes()) != *expected) {
+                return Err(CONFLICT.into());
+            }
+            paths.push(path);
+        } else if current.is_some() {
+            return Err(CONFLICT.into());
+        } else if staged.contains(path) {
+            paths.push(path);
         }
-        let edit = &map.outbox[0];
-        let prepared = edit.prepared.as_ref().ok_or(META_ERROR)?;
-        apply(dir, edit.change, prepared)?;
-        if let Some(content) = &prepared.content {
-            map.file_map.insert(
-                prepared.path.clone(),
-                FileEntry {
-                    topic_id: edit.note.topic_id.clone(),
-                    note_id: edit.note.id.clone(),
-                    content_sha256: digest(content.as_bytes()),
-                    note_sha256: import::note_digest(&edit.note),
-                    dates: None,
-                },
-            );
-        } else {
-            map.file_map.remove(&prepared.path);
+    }
+    for chunk in paths.chunks(64) {
+        let mut rm = vec!["rm", "--ignore-unmatch", "--"];
+        rm.extend_from_slice(chunk);
+        git(dir, &rm)?;
+        let mut commit = vec!["commit", "--only", "-m", "bandito: remove folder", "--"];
+        commit.extend_from_slice(chunk);
+        git(dir, &commit)?;
+    }
+    Ok(())
+}
+
+pub(super) fn flush(vault: &Vault, dir: &Path, id: &str, map: &mut RepoMap) -> Result<()> {
+    while let Some(item) = map.outbox.first() {
+        match item {
+            QueuedEdit::RemoveFolder { remove_files } => {
+                remove_mapped_files(dir, remove_files)?;
+                for path in remove_files.keys() {
+                    map.file_map.remove(path);
+                }
+            }
+            QueuedEdit::Note(edit) => {
+                if edit.prepared.is_none() {
+                    let prepared = prepare(dir, map, edit)?;
+                    if let QueuedEdit::Note(first) = &mut map.outbox[0] {
+                        first.prepared = Some(prepared);
+                    }
+                    save_map(vault, id, map)?;
+                    continue;
+                }
+                let prepared = edit.prepared.as_ref().ok_or(META_ERROR)?;
+                apply(dir, edit.change, prepared)?;
+                if let Some(content) = &prepared.content {
+                    map.file_map.insert(
+                        prepared.path.clone(),
+                        FileEntry {
+                            topic_id: edit.note.topic_id.clone(),
+                            note_id: edit.note.id.clone(),
+                            content_sha256: digest(content.as_bytes()),
+                            note_sha256: import::note_digest(&edit.note),
+                            dates: None,
+                        },
+                    );
+                } else {
+                    map.file_map.remove(&prepared.path);
+                }
+            }
         }
         map.outbox.remove(0);
         save_map(vault, id, map)?;

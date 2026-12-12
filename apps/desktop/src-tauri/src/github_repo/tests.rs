@@ -1007,7 +1007,10 @@ fn second_device_creates_topic_and_note_in_synced_github_folder_without_local_ch
         Some(&repo.root_topic_id),
     )
     .unwrap();
-    assert_eq!(child.parent_id.as_deref(), Some(repo.root_topic_id.as_str()));
+    assert_eq!(
+        child.parent_id.as_deref(),
+        Some(repo.root_topic_id.as_str())
+    );
 
     // Creating a note inside that new folder must also succeed and queue cleanly in outbox!
     let (created_note, queued_repo) = super::save_note(
@@ -1040,7 +1043,191 @@ fn second_device_creates_topic_and_note_in_synced_github_folder_without_local_ch
     // Even if a map file is missing (legacy synced vault), creating a regular topic must not fail with META_ERROR.
     fs::remove_file(vault2.root().join(&map_key)).unwrap();
     super::edits::invalidate(&vault2).unwrap();
-    let regular = super::create_folder(&vault2, "Standalone", "Мои темы", "📝", false, None)
-        .unwrap();
+    let regular =
+        super::create_folder(&vault2, "Standalone", "Мои темы", "📝", false, None).unwrap();
     assert_eq!(regular.title, "Standalone");
+}
+
+#[test]
+fn deleting_repo_root_requires_disconnect_even_without_map() {
+    let f = Fixture::new();
+    let (id, _) = f.connect();
+    let root = super::lookup(&f.vault, &id).unwrap().root_topic_id;
+    let check = || {
+        assert_eq!(
+            super::edits::remove_folder(&f.vault, &root).unwrap_err(),
+            "Чтобы удалить связанную папку, сначала отключите репозиторий в «Связях»."
+        );
+        assert!(f.vault.get_topic(&root).unwrap().is_some());
+    };
+    check();
+    fs::remove_file(f.vault.root().join(super::map_rel(&id).unwrap())).unwrap();
+    check();
+}
+
+#[test]
+fn deleting_linked_subtree_only_publishes_mapped_deletions() {
+    let f = Fixture::new();
+    let vault = &f.vault;
+    write(&f.peer, "20-projects/Тест.md", "DeleteThisMarker");
+    write(&f.peer, "20-projects-other/keep.md", "KeepThisMarker");
+    git(&f.peer, &["add", "."]);
+    git(&f.peer, &["commit", "-m", "More folders"]);
+    git(&f.peer, &["push"]);
+    let (id, checkout) = f.connect();
+    let initial = super::load_map(vault, &id).unwrap();
+    let parent = &initial.folder_map["20-projects"];
+    let child =
+        super::create_folder(vault, "Черновики", "GitHub", "", false, Some(parent)).unwrap();
+    super::save_note_deferred(
+        vault,
+        &child.id,
+        NoteEdit::Create {
+            title: "Draft",
+            body: "DraftToDelete",
+            source: "Test",
+        },
+    )
+    .unwrap();
+    let file = &initial.file_map[README];
+    super::save_note_deferred(
+        vault,
+        &file.topic_id,
+        NoteEdit::Update {
+            id: &file.note_id,
+            body: "EditedBeforeRemoval",
+        },
+    )
+    .unwrap();
+
+    assert_eq!(
+        super::edits::remove_folder(vault, parent).unwrap(),
+        Some(id.clone())
+    );
+    let map = super::load_map(vault, &id).unwrap();
+    assert_eq!(map.outbox.len(), 1);
+    assert!(map.draft_folders.is_empty());
+    assert!(vault.get_topic(&child.id).unwrap().is_none());
+    for path in ["20-projects", "20-projects/own", "20-projects/own/app"] {
+        assert!(!map.folder_map.contains_key(path));
+        assert!(vault
+            .get_topic(&initial.folder_map[path])
+            .unwrap()
+            .is_none());
+    }
+    assert!(!map.file_map.contains_key(README));
+    assert!(map.file_map.contains_key("20-projects-other/keep.md"));
+    for text in ["DraftToDelete", "EditedBeforeRemoval", "DeleteThisMarker"] {
+        assert!(vault.search(text, None).unwrap().is_empty());
+    }
+    let result = sync(vault, &id).unwrap();
+    assert_eq!(result.pushed_commits, 1);
+    assert_eq!(result.created_topics, 0);
+    assert!(!checkout.join("20-projects").exists());
+    assert_eq!(
+        git(&f.remote(), &["ls-tree", "HEAD", "--", "20-projects"]),
+        ""
+    );
+    assert_eq!(
+        git(&f.remote(), &["show", "HEAD:20-projects-other/keep.md"]),
+        "KeepThisMarker"
+    );
+    assert!(super::load_map(vault, &id).unwrap().outbox.is_empty());
+}
+
+#[test]
+fn second_device_deletion_roundtrips_through_cloud_and_syncs_on_checkout_owner() {
+    let f = Fixture::new();
+    let (id, checkout) = f.connect();
+    let dir = tempfile::tempdir().unwrap();
+    let second = Vault::open(dir.path()).unwrap();
+    let transfer = |from: &Vault, to: &Vault| {
+        crate::cloud::storage::apply_payload(
+            to.root(),
+            &to.snapshot().unwrap(),
+            from.snapshot().unwrap(),
+            crate::cloud::storage::read_workspace_files(from.root()).unwrap(),
+        )
+        .unwrap();
+    };
+    transfer(&f.vault, &second);
+    let map = super::load_map(&second, &id).unwrap();
+    let parent = &map.folder_map["20-projects"];
+    super::edits::remove_folder(&second, parent).unwrap();
+    assert!(second.get_topic(parent).unwrap().is_none());
+    assert!(second
+        .search("InitialProjectMarker", None)
+        .unwrap()
+        .is_empty());
+    let repo = super::lookup(&second, &id).unwrap();
+    assert_eq!(repo.status, "pending");
+    assert_eq!(repo.note_count, 2);
+    assert_eq!(repo.topic_count, 2);
+    assert!(!super::checkout_path(&second, &repo.slug).unwrap().exists());
+    assert!(checkout.join(README).exists());
+    let pending = super::load_map(&second, &id).unwrap();
+    assert!(!pending.file_map.contains_key(README));
+    assert_eq!(pending.outbox.len(), 1);
+    transfer(&second, &f.vault);
+    assert_eq!(sync(&f.vault, &id).unwrap().pushed_commits, 1);
+    assert!(!checkout.join(README).exists());
+    assert!(checkout.join(HELLO).exists());
+    assert_eq!(sync(&f.vault, &id).unwrap().pushed_commits, 0);
+    assert!(f.vault.get_topic(parent).unwrap().is_none());
+}
+
+#[test]
+fn linked_folder_deletion_preserves_dirty_checkout_and_pending_intent() {
+    let f = Fixture::new();
+    let (id, checkout) = f.connect();
+    let map = super::load_map(&f.vault, &id).unwrap();
+    write(&checkout, HELLO, "independent work");
+    super::edits::remove_folder(&f.vault, &map.folder_map["00-inbox"]).unwrap();
+    assert!(sync(&f.vault, &id).is_err());
+    assert_eq!(
+        fs::read_to_string(checkout.join(HELLO)).unwrap(),
+        "independent work"
+    );
+    assert_eq!(super::load_map(&f.vault, &id).unwrap().outbox.len(), 1);
+    git(&checkout, &["restore", "--", HELLO]);
+    assert_eq!(sync(&f.vault, &id).unwrap().pushed_commits, 1);
+}
+
+#[test]
+fn deleting_folder_with_placeholder_survives_retries_and_keeps_other_files() {
+    let f = Fixture::new();
+    let rel = "draft[1]/remove.md";
+    write(&f.peer, rel, "RemoveMarker");
+    write(&f.peer, "draft1/remove.md", "KeepMarker");
+    write(&f.peer, "draft[1]/empty/.gitkeep", "placeholder");
+    git(&f.peer, &["add", "."]);
+    git(&f.peer, &["commit", "-m", "Seed sparse directories"]);
+    git(&f.peer, &["push"]);
+    let (id, checkout) = f.connect();
+    let map = super::load_map(&f.vault, &id).unwrap();
+    let topic = &map.folder_map["draft[1]"];
+    super::edits::remove_folder(&f.vault, topic).unwrap();
+    // Simulate interruption between git rm and commit.
+    git(&checkout, &["--literal-pathspecs", "rm", "--", rel]);
+    assert_eq!(sync(&f.vault, &id).unwrap().pushed_commits, 1);
+    assert_eq!(sync(&f.vault, &id).unwrap().pushed_commits, 0);
+    assert!(f.vault.get_topic(topic).unwrap().is_none());
+    let map = super::load_map(&f.vault, &id).unwrap();
+    assert!(!map.folder_map.contains_key("draft[1]"));
+    assert!(!map.folder_map.contains_key("draft[1]/empty"));
+    assert_eq!(
+        git(&f.remote(), &["show", "HEAD:draft[1]/empty/.gitkeep"]),
+        "placeholder"
+    );
+    assert_eq!(
+        git(&f.remote(), &["show", "HEAD:draft1/remove.md"]),
+        "KeepMarker"
+    );
+    git(&f.peer, &["pull", "--ff-only"]);
+    write(&f.peer, "draft[1]/later.md", "NewRemoteMarker");
+    git(&f.peer, &["add", "."]);
+    git(&f.peer, &["commit", "-m", "New remote note"]);
+    git(&f.peer, &["push"]);
+    sync(&f.vault, &id).unwrap();
+    assert_eq!(note(&f.vault, "NewRemoteMarker").title, "later");
 }

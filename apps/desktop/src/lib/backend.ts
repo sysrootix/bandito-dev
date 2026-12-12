@@ -349,6 +349,9 @@ export const backend = {
       () => demoAuth(serverUrl, email, password, false),
     ),
   cloudLogout: () => call<CloudSessionStatus>("cloud_logout", {}, demoLogout),
+  cloudEventsConnected: () => invoke<boolean>("cloud_events_connected"),
+  onCloudVersionChanged: (changed: (version: number) => void) =>
+    listen<number>("bandito:cloud-version-changed", ({ payload }) => changed(payload)),
   cloudSyncNow: () =>
     call<CloudSyncResult>("cloud_sync_now", {}, () => demoCloudSync(demo!)),
   cloudSyncResolve: (direction: "push" | "pull") =>

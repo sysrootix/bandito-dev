@@ -73,6 +73,10 @@ struct RepoMap {
     // first note has been committed and the directory appears in a Git tree.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     draft_folders: std::collections::BTreeSet<String>,
+    // An explicitly deleted folder can still exist in Git because the
+    // sparse checkout excludes attachments and placeholders.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    removed_folders: std::collections::BTreeSet<String>,
 }
 
 struct RepoTarget {
@@ -332,17 +336,13 @@ async fn with_repo_vault<T: Send + 'static>(
         .map_err(|_| META_ERROR.to_string())?
 }
 
-pub(super) async fn remove_topic(state: State<'_, Shared>, topic_id: String) -> Result<()> {
-    with_repo_vault(state, move |vault| {
-        let _local = acquire_lock(vault, EDIT_LOCK)?;
-        if edits::linked_topic(vault, &topic_id)? {
-            return Err(
-                "Чтобы удалить связанную папку, сначала отключите репозиторий в «Связях».".into(),
-            );
-        }
-        vault
-            .delete_topic(&topic_id)
-            .map_err(|_| "Не удалось удалить тему".into())
+pub(super) async fn remove_topic(
+    app: AppHandle,
+    state: State<'_, Shared>,
+    topic_id: String,
+) -> Result<()> {
+    edit_repo(app, state, move |vault| {
+        Ok(((), edits::remove_folder(vault, &topic_id)?))
     })
     .await
 }
@@ -398,9 +398,17 @@ pub(super) async fn edit_note(
     state: State<'_, Shared>,
     edit: impl FnOnce(&Vault) -> Result<(Note, Option<String>)> + Send + 'static,
 ) -> Result<Note> {
-    let (note, repo) = with_repo_vault(state, move |v| {
-        let (note, repo) = edit(v)?;
-        Ok((note, repo.map(|id| (v.clone(), id))))
+    edit_repo(app, state, edit).await
+}
+
+async fn edit_repo<T: Send + 'static>(
+    app: AppHandle,
+    state: State<'_, Shared>,
+    edit: impl FnOnce(&Vault) -> Result<(T, Option<String>)> + Send + 'static,
+) -> Result<T> {
+    let (value, repo) = with_repo_vault(state, move |v| {
+        let (value, repo) = edit(v)?;
+        Ok((value, repo.map(|id| (v.clone(), id))))
     })
     .await?;
     if let Some((vault, id)) = repo {
@@ -408,8 +416,8 @@ pub(super) async fn edit_note(
         tauri::async_runtime::spawn_blocking(move || {
             if let Ok(_guard) = acquire_lock(&vault, CHECKOUT_LOCK) {
                 if let Ok(repo) = lookup(&vault, &id) {
-                    let has_checkout =
-                        checkout_path(&vault, &repo.slug).is_ok_and(|dir| dir.join(".git").is_dir());
+                    let has_checkout = checkout_path(&vault, &repo.slug)
+                        .is_ok_and(|dir| dir.join(".git").is_dir());
                     if repo.status == "pending" && has_checkout {
                         let _ = sync_locked(&vault, &id, &|_| {});
                     }
@@ -418,5 +426,5 @@ pub(super) async fn edit_note(
             let _ = app.emit("linked-repo-changed", ());
         });
     }
-    Ok(note)
+    Ok(value)
 }

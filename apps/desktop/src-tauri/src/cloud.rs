@@ -1,3 +1,4 @@
+pub(crate) mod events;
 #[path = "cloud_storage.rs"]
 pub(super) mod storage;
 
@@ -466,8 +467,15 @@ async fn status(access: &Access) -> Result<CloudSessionStatus> {
 }
 
 #[tauri::command]
-pub(super) async fn cloud_status(state: State<'_, Shared>) -> Result<CloudSessionStatus> {
-    status(&access(&state).await?).await
+pub(super) async fn cloud_status(
+    app: tauri::AppHandle,
+    state: State<'_, Shared>,
+) -> Result<CloudSessionStatus> {
+    let result = status(&access(&state).await?).await?;
+    if !result.signed_in {
+        events::stop(&app);
+    }
+    Ok(result)
 }
 
 enum Auth {
@@ -536,9 +544,11 @@ async fn sign_in_isolated(
     };
     let already_signed_in = {
         let root = current_root.clone();
-        tauri::async_runtime::spawn_blocking(move || Access::open(root)?.load().map(|s| s.is_some()))
-            .await
-            .map_err(|_| SESSION_ERROR.to_owned())??
+        tauri::async_runtime::spawn_blocking(move || {
+            Access::open(root)?.load().map(|s| s.is_some())
+        })
+        .await
+        .map_err(|_| SESSION_ERROR.to_owned())??
     };
     if already_signed_in {
         return Err("Сначала выйдите из текущего аккаунта.".into());
@@ -651,6 +661,7 @@ async fn sign_in_isolated(
 
 #[tauri::command]
 pub(super) async fn cloud_register(
+    app: tauri::AppHandle,
     state: State<'_, Shared>,
     server_url: String,
     email: String,
@@ -664,17 +675,20 @@ pub(super) async fn cloud_register(
         device_name: Some(device_name()),
         platform: Some(std::env::consts::OS.into()),
     };
-    sign_in_isolated(
+    let result = sign_in_isolated(
         Arc::clone(&state),
         active_account_pointer_path(),
         server_url,
         Auth::Register(request),
     )
-    .await
+    .await?;
+    events::start(&app);
+    Ok(result)
 }
 
 #[tauri::command]
 pub(super) async fn cloud_login(
+    app: tauri::AppHandle,
     state: State<'_, Shared>,
     server_url: String,
     email: String,
@@ -686,13 +700,15 @@ pub(super) async fn cloud_login(
         device_name: Some(device_name()),
         platform: Some(std::env::consts::OS.into()),
     };
-    sign_in_isolated(
+    let result = sign_in_isolated(
         Arc::clone(&state),
         active_account_pointer_path(),
         server_url,
         Auth::Login(request),
     )
-    .await
+    .await?;
+    events::start(&app);
+    Ok(result)
 }
 
 async fn logout_with_pointer(
@@ -718,9 +734,16 @@ async fn logout(access: &Access) -> Result<CloudSessionStatus> {
 }
 
 #[tauri::command]
-pub(super) async fn cloud_logout(state: State<'_, Shared>) -> Result<CloudSessionStatus> {
+pub(super) async fn cloud_logout(
+    app: tauri::AppHandle,
+    state: State<'_, Shared>,
+) -> Result<CloudSessionStatus> {
     let ptr = active_account_pointer_path();
-    logout_with_pointer(&access(&state).await?, ptr.as_deref()).await
+    let result = logout_with_pointer(&access(&state).await?, ptr.as_deref()).await?;
+    if !result.signed_in {
+        events::stop(&app);
+    }
+    Ok(result)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -894,8 +917,7 @@ async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncR
         (0, None) => (None, None),
         (1.., Some(json)) if json.len() <= bandito_cloud::MAX_PAYLOAD_BYTES => {
             let parsed: CloudPayload = serde_json::from_str(&json).map_err(|_| INVALID_COPY)?;
-            storage::validate_workspace_files(&parsed.workspace_files)
-                .map_err(|_| INVALID_COPY)?;
+            storage::validate_workspace_files(&parsed.workspace_files).map_err(|_| INVALID_COPY)?;
             let (_, digest) = contents(parsed.snapshot.clone(), parsed.workspace_files.clone())?;
             (Some(parsed), Some(digest))
         }
@@ -1047,8 +1069,7 @@ pub(super) async fn cloud_sync_resolve(
     direction: String,
 ) -> Result<CloudSyncResult> {
     let access = access(&state).await?;
-    let local =
-        with_services(state, |s| s.vault.snapshot().map_err(|_| READ_ERROR.into())).await?;
+    let local = with_services(state, |s| s.vault.snapshot().map_err(|_| READ_ERROR.into())).await?;
     let mut session = access
         .load()?
         .ok_or("Войдите в облако, чтобы синхронизировать память.")?;
@@ -1545,7 +1566,11 @@ mod tests {
                 })
                 .unwrap();
             secrets
-                .set("google_oauth:acc-a", r#"{"refresh_token":"tok-a"}"#, "Google OAuth")
+                .set(
+                    "google_oauth:acc-a",
+                    r#"{"refresh_token":"tok-a"}"#,
+                    "Google OAuth",
+                )
                 .unwrap();
         }
         let google_a = br##"[{"id":"acc-a","email":"alice@gmail.com","name":"Alice","picture":null,"color":"#E8A174","scopes":[],"connectedAt":"2026-01-01T00:00:00Z"}]"##;
@@ -1611,7 +1636,9 @@ mod tests {
         // Account A logs out on Device 1.
         {
             let access_a = Access::open(root_a.clone()).unwrap();
-            let out = logout_with_pointer(&access_a, Some(&pointer)).await.unwrap();
+            let out = logout_with_pointer(&access_a, Some(&pointer))
+                .await
+                .unwrap();
             assert!(!out.signed_in);
             assert!(!pointer.exists());
         }
@@ -1639,7 +1666,12 @@ mod tests {
         {
             let guard = services.lock().unwrap();
             assert!(guard.vault.search("Alice", None).unwrap().is_empty());
-            assert!(guard.secrets().unwrap().list_passwords().unwrap().is_empty());
+            assert!(guard
+                .secrets()
+                .unwrap()
+                .list_passwords()
+                .unwrap()
+                .is_empty());
         }
 
         // Opening the empty Passwords tab before sync creates master.key; pull must still succeed!
@@ -1665,7 +1697,11 @@ mod tests {
             assert_eq!(pwds.len(), 1);
             assert_eq!(pwds[0].title, "Bob AWS");
             assert_eq!(pwds[0].has_totp, Some(true));
-            let details = guard.secrets().unwrap().reveal_password(&pwds[0].id).unwrap();
+            let details = guard
+                .secrets()
+                .unwrap()
+                .reveal_password(&pwds[0].id)
+                .unwrap();
             assert_eq!(details.password, "bob-aws-secret");
             assert_eq!(fs::read(root_b.join(GOOGLE_ACCOUNTS)).unwrap(), google_b);
             assert_eq!(fs::read(root_b.join(CALENDARS)).unwrap(), calendars_b);
@@ -1680,7 +1716,9 @@ mod tests {
         // Log out Account B and log back into Account A -> restores Account A's original ~/BanditoVault intact!
         {
             let access_b = Access::open(root_b.clone()).unwrap();
-            logout_with_pointer(&access_b, Some(&pointer)).await.unwrap();
+            logout_with_pointer(&access_b, Some(&pointer))
+                .await
+                .unwrap();
         }
         sign_in_isolated(
             Arc::clone(&services),
@@ -1706,7 +1744,11 @@ mod tests {
             let pwds = guard.secrets().unwrap().list_passwords().unwrap();
             assert_eq!(pwds.len(), 1);
             assert_eq!(pwds[0].title, "Alice GitHub");
-            let details = guard.secrets().unwrap().reveal_password(&pwds[0].id).unwrap();
+            let details = guard
+                .secrets()
+                .unwrap()
+                .reveal_password(&pwds[0].id)
+                .unwrap();
             assert_eq!(details.password, "alice-gh-password");
             assert_eq!(fs::read(root_a.join(GOOGLE_ACCOUNTS)).unwrap(), google_a);
             assert_eq!(fs::read(root_a.join(CALENDARS)).unwrap(), calendars_a);

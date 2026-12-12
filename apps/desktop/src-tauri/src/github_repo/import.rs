@@ -297,6 +297,8 @@ fn folder(
     )? {
         *created += 1;
     }
+    // A new Markdown note can bring a previously removed directory back.
+    map.removed_folders.remove(key);
     map.folder_map.insert(key.into(), id.clone());
     Ok(id)
 }
@@ -389,10 +391,13 @@ fn import_with_limit(
     vault
         .edit_linked_repo(&repo_id, |edit| {
             root_topic_id = folder(edit, &mut next, &result.repo, &mut created, Path::new(""))?;
+            next.removed_folders
+                .retain(|path| entries.get(path) == Some(&TreeEntry::Folder));
             // Git can track directories whose only children are attachments or
             // placeholders. Keep those folders even in a sparse checkout.
             let folders = entries.iter().filter(|(raw, kind)| {
                 **kind == TreeEntry::Folder
+                    && !map.removed_folders.contains(*raw)
                     && allowed_dir(Path::new(raw))
                     && safe_path(dir, Path::new(raw)).is_ok()
             });

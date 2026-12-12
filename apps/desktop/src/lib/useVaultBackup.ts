@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { backend, isDesktop } from "./backend";
+import { CloudSyncQueue } from "./cloudSyncQueue";
 import type { CloudSyncResult, Topic } from "./model";
 
 const EDIT_DEBOUNCE_MS = 400;
@@ -19,7 +20,7 @@ export function useVaultBackup(
     [topics],
   );
   const ready = revision !== undefined;
-  const runningRef = useRef(false);
+  const queue = useRef(new CloudSyncQueue());
   const lastSeenCloudVersionRef = useRef<number | null>(null);
   const aliveRef = useRef(true);
 
@@ -31,6 +32,7 @@ export function useVaultBackup(
   }, []);
 
   const syncCloudNow = useCallback(async () => {
+    if (!aliveRef.current || !navigator.onLine) return;
     const cloudResult = await backend.cloudSyncNow();
     lastSeenCloudVersionRef.current = cloudResult.version;
     if (aliveRef.current && cloudResult.action === "pulled") {
@@ -43,35 +45,33 @@ export function useVaultBackup(
     }
   }, [reload]);
 
-  const backup = useCallback(async () => {
-    if (runningRef.current || !navigator.onLine) return;
-    runningRef.current = true;
-    try {
-      // 1. Automatic Bandito Cloud sync (push local edits & pull remote updates)
-      const cloud = await backend.cloudStatus().catch(() => null);
-      if (aliveRef.current && cloud?.signed_in) {
-        try {
-          await syncCloudNow();
-        } catch {
-          // Conflicts or offline errors stay non-blocking and can be resolved in Settings.
-        }
+  const fullBackup = useCallback(async () => {
+    if (!aliveRef.current || !navigator.onLine) return;
+    // 1. Automatic Bandito Cloud sync (push local edits & pull remote updates)
+    const cloud = await backend.cloudStatus().catch(() => null);
+    if (aliveRef.current && cloud?.signed_in) {
+      try {
+        await syncCloudNow();
+      } catch {
+        // Conflicts or offline errors stay non-blocking and can be resolved in Settings.
       }
-      // 2. Optional Git backup (GitHub / VPS)
-      const status = await backend.status();
-      if (!aliveRef.current || !status.remote_url || status.synced) return;
-      const result = await backend.sync();
-      if (aliveRef.current) {
-        window.dispatchEvent(
-          new CustomEvent("vault-backup-synced", { detail: result }),
-        );
-        await reload(); // A remote edit may have arrived during the push.
-      }
-    } catch {
-      // Keep local changes. Retry on the next edit, reconnect or return to the app.
-    } finally {
-      runningRef.current = false;
+    }
+    // 2. Optional Git backup (GitHub / VPS)
+    const status = await backend.status();
+    if (!aliveRef.current || !status.remote_url || status.synced) return;
+    const result = await backend.sync();
+    if (aliveRef.current) {
+      window.dispatchEvent(
+        new CustomEvent("vault-backup-synced", { detail: result }),
+      );
+      await reload(); // A remote edit may have arrived during the push.
     }
   }, [reload, syncCloudNow]);
+
+  const backup = useCallback(
+    () => queue.current.run("backup", fullBackup, syncCloudNow),
+    [fullBackup, syncCloudNow],
+  );
 
   // Push local edits to Bandito Cloud within <1s (400ms debounce).
   useEffect(() => {
@@ -84,7 +84,7 @@ export function useVaultBackup(
     };
   }, [revision, backup]);
 
-  // Lightweight 5s remote version poll when visible + 60s fallback full sync.
+  // Poll the server only when the event stream or its UI listener is unavailable.
   useEffect(() => {
     if (!isDesktop || !ready) return;
     let active = true;
@@ -97,31 +97,25 @@ export function useVaultBackup(
       }, EDIT_DEBOUNCE_MS);
     }
 
+    function refresh() {
+      if (active) void queue.current.run("remote", fullBackup, syncCloudNow);
+    }
+
+    let unsubscribe: (() => void) | undefined;
+    void backend.onCloudVersionChanged(() => refresh()).then((stop) => {
+      if (active) unsubscribe = stop;
+      else stop();
+    }).catch(() => {
+      // Older desktop builds can still poll.
+    });
+
     async function pollRemoteVersion() {
-      if (
-        !active ||
-        runningRef.current ||
-        !navigator.onLine ||
-        document.visibilityState !== "visible"
-      ) {
-        return;
-      }
+      if (!active || !navigator.onLine || document.visibilityState !== "visible") return;
+      if (unsubscribe && await backend.cloudEventsConnected().catch(() => false)) return;
+      if (!active) return;
       const cloud = await backend.cloudStatus().catch(() => null);
-      if (!active || !cloud?.signed_in) return;
-      if (lastSeenCloudVersionRef.current === null) {
-        lastSeenCloudVersionRef.current = cloud.sync_version;
-        return;
-      }
-      if (cloud.sync_version !== lastSeenCloudVersionRef.current) {
-        if (runningRef.current) return;
-        runningRef.current = true;
-        try {
-          await syncCloudNow();
-        } catch {
-          // Keep non-blocking; user can resolve conflicts in Settings.
-        } finally {
-          runningRef.current = false;
-        }
+      if (cloud?.signed_in && cloud.sync_version !== lastSeenCloudVersionRef.current) {
+        refresh();
       }
     }
 
@@ -152,6 +146,7 @@ export function useVaultBackup(
     window.addEventListener("bandito-cloud-synced", onExternalCloudSync);
     return () => {
       active = false;
+      unsubscribe?.();
       window.clearTimeout(triggerTimer);
       window.clearInterval(remotePoll);
       window.clearInterval(fallbackSync);
@@ -160,5 +155,5 @@ export function useVaultBackup(
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("bandito-cloud-synced", onExternalCloudSync);
     };
-  }, [ready, backup, syncCloudNow]);
+  }, [ready, backup, fullBackup, syncCloudNow]);
 }
