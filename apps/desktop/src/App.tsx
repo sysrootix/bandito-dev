@@ -304,6 +304,18 @@ function Workspace({
   }, []);
   useVaultBackup(snapshot?.topics, reload);
   const linked = useLinkedRepos(reload);
+  useEffect(() => {
+    const onCloudSynced = () => {
+      void reload().catch(() => {});
+      void linked.refresh().catch(() => {});
+      setCalendarRevision((n) => n + 1);
+      void refreshSession().catch(() => {});
+    };
+    window.addEventListener("bandito-cloud-synced", onCloudSynced);
+    return () => {
+      window.removeEventListener("bandito-cloud-synced", onCloudSynced);
+    };
+  }, [reload, linked, refreshSession]);
   const openGithub = (mode: "connect" | "manage") => {
     linked.clearError();
     setGithubModal(mode);

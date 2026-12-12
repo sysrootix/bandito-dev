@@ -16,6 +16,10 @@ const SETTINGS: &str = ".bandito/settings.json";
 const SECRETS_MASTER_KEY: &str = ".bandito/secrets/master.key";
 const SECRETS_DB: &str = ".bandito/secrets/secrets.enc.json";
 const CREDENTIALS_DB: &str = ".bandito/secrets/credentials.enc.json";
+const LINKED_MAPS_DIR: &str = ".bandito/linked-maps";
+const LINKED_MAPS_PREFIX: &str = ".bandito/linked-maps/";
+const LINKED_GENERATION: &str = ".bandito/index.db-linked-generation";
+const MAX_LINKED_MAP_BYTES: usize = 5 * 1024 * 1024;
 
 pub(super) const SYNCED_WORKSPACE_FILES: &[&str] = &[
     ".bandito/google-accounts.json",
@@ -25,6 +29,23 @@ pub(super) const SYNCED_WORKSPACE_FILES: &[&str] = &[
     SECRETS_DB,
     CREDENTIALS_DB,
 ];
+
+pub(super) fn is_linked_map_path(rel: &str) -> bool {
+    let Some(name) = rel.strip_prefix(LINKED_MAPS_PREFIX) else {
+        return false;
+    };
+    if name.contains(['/', '\\', '\0']) {
+        return false;
+    }
+    let Some(stem) = name.strip_suffix(".json") else {
+        return false;
+    };
+    !stem.is_empty()
+        && !stem.starts_with('.')
+        && stem
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
 
 type Documents = BTreeMap<PathBuf, String>;
 
@@ -277,7 +298,7 @@ pub(super) fn apply(root: &Path, expected: &VaultSnapshot, incoming: VaultSnapsh
     guard.apply_documents(changes, deleted_topics)
 }
 
-pub(super) fn read_workspace_files(root: &Path) -> Result<BTreeMap<String, String>> {
+pub(crate) fn read_workspace_files(root: &Path) -> Result<BTreeMap<String, String>> {
     let mut raw = BTreeMap::new();
     for &rel in SYNCED_WORKSPACE_FILES {
         let path = safe_path(root, Path::new(rel))?;
@@ -287,6 +308,29 @@ pub(super) fn read_workspace_files(root: &Path) -> Result<BTreeMap<String, Strin
             }
             Err(err) if err.kind() == ErrorKind::NotFound => (),
             Err(err) => return Err(err.into()),
+        }
+    }
+    // Also include small JSON map files under .bandito/linked-maps/*.json so
+    // GitHub-linked folder mappings sync alongside .bandito/linked-repos.json.
+    let linked_maps_dir = safe_path(root, Path::new(LINKED_MAPS_DIR))?;
+    if linked_maps_dir.try_exists()? {
+        for entry in fs::read_dir(&linked_maps_dir)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_symlink() || !kind.is_file() {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let rel = format!("{LINKED_MAPS_PREFIX}{name}");
+            if !is_linked_map_path(&rel) {
+                continue;
+            }
+            let bytes = fs::read(entry.path())?;
+            if bytes.len() <= MAX_LINKED_MAP_BYTES {
+                raw.insert(rel, bytes);
+            }
         }
     }
     // Opening an empty Passwords tab creates a random master.key before any secrets
@@ -305,8 +349,9 @@ pub(super) fn validate_workspace_files(
 ) -> Result<BTreeMap<String, Vec<u8>>> {
     let mut decoded = BTreeMap::new();
     for (rel, encoded) in files {
+        let is_map = is_linked_map_path(rel);
         ensure!(
-            SYNCED_WORKSPACE_FILES.contains(&rel.as_str()),
+            SYNCED_WORKSPACE_FILES.contains(&rel.as_str()) || is_map,
             "unexpected workspace file: {rel}"
         );
         let bytes = STANDARD
@@ -314,6 +359,12 @@ pub(super) fn validate_workspace_files(
             .with_context(|| format!("invalid base64 for {rel}"))?;
         if rel == SECRETS_MASTER_KEY {
             ensure!(bytes.len() == 32, "invalid master.key size");
+        }
+        if is_map {
+            ensure!(
+                bytes.len() <= MAX_LINKED_MAP_BYTES,
+                "linked map file too large: {rel}"
+            );
         }
         decoded.insert(rel.clone(), bytes);
     }
@@ -346,6 +397,20 @@ pub(super) fn apply_workspace_files(
         }
     }
 
+    let needs_linked_maps_dir = decoded.keys().any(|rel| is_linked_map_path(rel));
+    let linked_maps_dir = safe_path(root, Path::new(LINKED_MAPS_DIR))?;
+    if needs_linked_maps_dir && !linked_maps_dir.try_exists()? {
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&linked_maps_dir)?;
+        sync_dir(&safe_path(root, Path::new(".bandito"))?)?;
+    }
+
     for &rel in SYNCED_WORKSPACE_FILES {
         if let Some(bytes) = decoded.get(rel) {
             replace(root, Path::new(rel), bytes)?;
@@ -362,10 +427,44 @@ pub(super) fn apply_workspace_files(
             }
         }
     }
+
+    // Write incoming linked map files and remove stale synced maps not in the payload.
+    for (rel, bytes) in &decoded {
+        if is_linked_map_path(rel) {
+            replace(root, Path::new(rel), bytes)?;
+        }
+    }
+    if linked_maps_dir.try_exists()? {
+        for entry in fs::read_dir(&linked_maps_dir)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_symlink() || !kind.is_file() {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let rel = format!("{LINKED_MAPS_PREFIX}{name}");
+            if is_linked_map_path(&rel) && !decoded.contains_key(&rel) {
+                match fs::remove_file(entry.path()) {
+                    Ok(()) => {
+                        let _ = sync_dir(&linked_maps_dir);
+                    }
+                    Err(err) if err.kind() == ErrorKind::NotFound => (),
+                    Err(err) => return Err(err.into()),
+                }
+            }
+        }
+    }
+
+    // Invalidate the linked-repo folder index generation so in-memory caches reload
+    // the updated linked-repos.json and linked-maps/*.json immediately.
+    let gen_path = safe_path(root, Path::new(LINKED_GENERATION))?;
+    let _ = fs::remove_file(gen_path);
     Ok(())
 }
 
-pub(super) fn apply_payload(
+pub(crate) fn apply_payload(
     root: &Path,
     expected: &VaultSnapshot,
     incoming: VaultSnapshot,

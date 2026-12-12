@@ -132,8 +132,13 @@ fn update_registry(vault: &Vault, repo: &LinkedRepo) -> Result<()> {
     }
     store_json(vault, Path::new(REGISTRY), &all)
 }
+const MAP_MISSING_ERROR: &str =
+    "Карта связанного репозитория ещё не синхронизирована. Выполните синхронизацию с облаком или GitHub.";
+fn load_map_optional(vault: &Vault, id: &str) -> Result<Option<RepoMap>> {
+    load_json(vault, &map_rel(id)?)
+}
 fn load_map(vault: &Vault, id: &str) -> Result<RepoMap> {
-    load_json(vault, &map_rel(id)?)?.ok_or_else(|| META_ERROR.into())
+    load_map_optional(vault, id)?.ok_or_else(|| MAP_MISSING_ERROR.into())
 }
 fn save_map(vault: &Vault, id: &str, map: &RepoMap) -> Result<()> {
     store_json(vault, &map_rel(id)?, map)
@@ -402,8 +407,12 @@ pub(super) async fn edit_note(
         let _ = app.emit("linked-repo-changed", ());
         tauri::async_runtime::spawn_blocking(move || {
             if let Ok(_guard) = acquire_lock(&vault, CHECKOUT_LOCK) {
-                if lookup(&vault, &id).is_ok_and(|repo| repo.status == "pending") {
-                    let _ = sync_locked(&vault, &id, &|_| {});
+                if let Ok(repo) = lookup(&vault, &id) {
+                    let has_checkout =
+                        checkout_path(&vault, &repo.slug).is_ok_and(|dir| dir.join(".git").is_dir());
+                    if repo.status == "pending" && has_checkout {
+                        let _ = sync_locked(&vault, &id, &|_| {});
+                    }
                 }
             }
             let _ = app.emit("linked-repo-changed", ());
