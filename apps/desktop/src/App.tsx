@@ -504,6 +504,7 @@ function Workspace({
     [
       ["codex", "Codex (ChatGPT)", "codex", "chatgpt"],
       ["claude", "Claude", "claude-code", "claude"],
+      ["antigravity", "Antigravity (agy)", "antigravity", "antigravity"],
       ["gemini", "Gemini", "gemini", "gemini"],
       ["local", tr("Локальный поиск", "Local search"), "", "local"],
     ] as const
@@ -525,7 +526,15 @@ function Workspace({
         .sort(),
     };
   });
-  useAutoHarvest(!!snapshot, providers, reload);
+  const harvestProviders = providers.map((p) => ({
+    ...p,
+    id: (p.id === "antigravity" ? "gemini" : p.id) as
+      | "codex"
+      | "claude"
+      | "gemini"
+      | "local",
+  }));
+  useAutoHarvest(!!snapshot, harvestProviders, reload);
   const provider =
     providers.find((p) => p.id === providerId && p.available) ??
     providers.find((p) => p.connected) ??
@@ -707,8 +716,13 @@ function Workspace({
         <div className="rail-end">
           <UsageDock
             {...dock}
-            connected={providers.flatMap((p) =>
-              p.connected && p.id !== "local" ? [p.id] : [],
+            connected={Array.from(
+              new Set(
+                providers.flatMap((p) => {
+                  if (!p.connected || p.id === "local") return [];
+                  return [p.id === "antigravity" ? "gemini" : p.id];
+                }),
+              ),
             )}
             onOpen={(id) => go("usage", id)}
           />

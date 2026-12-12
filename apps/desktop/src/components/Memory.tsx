@@ -313,6 +313,7 @@ export function Memory({
       codex: t("memory.thinkingCodex"),
       claude: t("memory.thinkingClaude"),
       gemini: t("memory.thinkingGemini"),
+      antigravity: t("memory.thinkingGemini"),
       local: t("memory.thinkingLocal"),
     }[provider.id];
     const createdAt = new Date().toISOString();

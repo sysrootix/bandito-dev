@@ -16,6 +16,7 @@ const models = {
   codex: ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-5.4"],
   claude: ["sonnet", "opus", "haiku"],
   gemini: ["auto", "pro", "flash"],
+  antigravity: ["auto", "gemini-3.1-pro", "gemini-3-flash"],
 };
 
 function ModelSettings({

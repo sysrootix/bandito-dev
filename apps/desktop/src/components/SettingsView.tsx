@@ -49,7 +49,7 @@ export function rememberedSettingsTab(): SettingsTab {
 }
 
 interface Assistant {
-  id: "codex" | "claude" | "gemini" | "local";
+  id: "codex" | "claude" | "gemini" | "antigravity" | "local";
   name: string;
   connected: boolean;
   available: boolean;

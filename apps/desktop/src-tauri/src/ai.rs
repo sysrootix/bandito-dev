@@ -36,6 +36,7 @@ enum Provider {
     Codex,
     Claude,
     Gemini,
+    Antigravity,
     Local,
     Other,
 }
@@ -46,6 +47,7 @@ impl Provider {
             "chatgpt" | "codex" | "codex cli" | "codex (chatgpt)" => Self::Codex,
             "claude" | "claude-code" | "claude code" => Self::Claude,
             "gemini" | "gemini cli" => Self::Gemini,
+            "antigravity" | "agy" | "antigravity (agy)" => Self::Antigravity,
             "local" | "локально" | "локально на mac" => Self::Local,
             _ => Self::Other,
         }
@@ -63,6 +65,7 @@ impl Provider {
             Self::Codex => "Codex (ChatGPT)",
             Self::Claude => "Claude",
             Self::Gemini => "Gemini",
+            Self::Antigravity => "Antigravity (agy)",
             Self::Local | Self::Other => LOCAL_LABEL,
         }
     }
@@ -72,6 +75,7 @@ impl Provider {
             Self::Codex => executable("codex"),
             Self::Claude => executable("claude"),
             Self::Gemini => bandito_discover::DiscoveryEnv::system().gemini_executable(),
+            Self::Antigravity => executable("agy"),
             Self::Local | Self::Other => None,
         }
     }
@@ -462,8 +466,16 @@ fn configure_gemini(
 }
 
 pub(super) fn harvest_answer(name: &str, prompt: &str, options: &ModelOptions) -> Option<String> {
-    let provider = Provider::parse(name);
-    let binary = provider.executable()?;
+    let parsed = Provider::parse(name);
+    let (provider, binary) = if parsed == Provider::Gemini {
+        if let Some(agy) = executable("agy") {
+            (Provider::Antigravity, agy)
+        } else {
+            (parsed, parsed.executable()?)
+        }
+    } else {
+        (parsed, parsed.executable()?)
+    };
     cli_answer(
         provider,
         &binary,
@@ -644,6 +656,50 @@ fn cli_answer(
             }
             cmd.stdout(File::create(&output)?);
         }
+        Provider::Antigravity => {
+            let full_prompt = format!("{}\n\n{}", instructions.unwrap_or(INSTRUCTIONS), prompt);
+            let timeout_arg = format!("{}s", timeout.as_secs().max(15));
+            cmd.stdin(Stdio::null());
+            #[cfg(target_os = "macos")]
+            {
+                let mut paths: Vec<_> =
+                    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+                if let Some(bin_dir) = binary.parent() {
+                    paths.push(bin_dir.to_owned());
+                }
+                if let Some(home) = dirs::home_dir() {
+                    paths.push(home.join(".local/bin"));
+                }
+                paths.extend([
+                    "/opt/homebrew/bin".into(),
+                    "/usr/local/bin".into(),
+                    "/usr/bin".into(),
+                    "/bin".into(),
+                ]);
+                if let Ok(joined) = std::env::join_paths(paths) {
+                    cmd.env("PATH", joined);
+                }
+            }
+            cmd.args([
+                "--disable-slash-commands",
+                "--output-format",
+                "text",
+                "--print-timeout",
+                &timeout_arg,
+            ]);
+            if let Some(model) = options
+                .model
+                .as_deref()
+                .filter(|m| !m.eq_ignore_ascii_case("auto"))
+            {
+                cmd.args(["--model", model]);
+            }
+            if let Some(effort) = options.effort {
+                cmd.args(["--effort", effort.as_str()]);
+            }
+            cmd.arg("--print").arg(full_prompt);
+            cmd.stdout(File::create(&output)?);
+        }
         Provider::Claude => {
             cmd.stdin(prompt_file(prompt)?);
             cmd.args([
@@ -729,6 +785,26 @@ fn reply(
         (_, None) => format!("{} не найден на этом компьютере. Показываю результат локального поиска.\n\n", provider.label()),
         (_, Some(binary)) => match cli_answer(provider, binary, &context.prompt, Duration::from_secs(120), None, options) {
             Ok(answer) => return AiChatReply { answer, sources: context.sources, provider_label: provider.label().into(), used_ai: true },
+            Err(CliError::GeminiPersonal) if provider == Provider::Gemini => {
+                if let Some(agy_bin) = executable("agy") {
+                    if let Ok(answer) = cli_answer(
+                        Provider::Antigravity,
+                        &agy_bin,
+                        &context.prompt,
+                        Duration::from_secs(120),
+                        None,
+                        options,
+                    ) {
+                        return AiChatReply {
+                            answer,
+                            sources: context.sources,
+                            provider_label: "Antigravity (agy)".into(),
+                            used_ai: true,
+                        };
+                    }
+                }
+                format!("{}: {} Показываю результат локального поиска.\n\n", provider.label(), CliError::GeminiPersonal.message())
+            }
             Err(error) => format!("{}: {} Показываю результат локального поиска.\n\n", provider.label(), error.message()),
         }
     };
@@ -799,8 +875,16 @@ pub(super) async fn ask_ai_memory(
     })
     .await?;
     tauri::async_runtime::spawn_blocking(move || {
-        let binary = provider.executable();
-        reply(provider, context, binary.as_deref(), &options)
+        let (effective_provider, binary) = if provider == Provider::Gemini {
+            if let Some(agy) = executable("agy") {
+                (Provider::Antigravity, Some(agy))
+            } else {
+                (provider, provider.executable())
+            }
+        } else {
+            (provider, provider.executable())
+        };
+        reply(effective_provider, context, binary.as_deref(), &options)
     })
     .await
     .map_err(|_| "Не удалось подготовить ответ.".into())

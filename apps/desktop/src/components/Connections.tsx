@@ -64,10 +64,17 @@ const providers: Provider[] = [
   {
     id: "claude-code",
     settingsId: "claude",
-    name: "Claude",
-    descriptionRu: "Помощник Anthropic",
-    descriptionEn: "Anthropic assistant",
+    name: "Claude Code",
+    descriptionRu: "Консольный помощник Anthropic",
+    descriptionEn: "Anthropic CLI assistant",
     assistant: "claude",
+  },
+  {
+    id: "claude-desktop",
+    settingsId: "claude-desktop",
+    name: "Claude Desktop",
+    descriptionRu: "Десктопное приложение Claude",
+    descriptionEn: "Claude Desktop app",
   },
   {
     id: "gemini",
@@ -94,6 +101,7 @@ const providers: Provider[] = [
   {
     id: "antigravity",
     settingsId: "antigravity",
+    assistant: "antigravity",
     name: "Antigravity (agy)",
     descriptionRu: "Агентная среда Google Antigravity",
     descriptionEn: "Google Antigravity agent workspace",
@@ -102,8 +110,8 @@ const providers: Provider[] = [
     id: "ollama",
     settingsId: "local",
     name: "Ollama",
-    descriptionRu: "Локальные модели на вашем Mac",
-    descriptionEn: "Local models on your Mac",
+    descriptionRu: "Локальные модели на компьютере",
+    descriptionEn: "Local models on your computer",
   },
 ];
 

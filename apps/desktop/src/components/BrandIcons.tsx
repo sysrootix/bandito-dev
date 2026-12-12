@@ -217,6 +217,7 @@ const icons = {
   codex: marks.openai,
   anthropic: marks.claude,
   "claude-code": marks.claude,
+  "claude-desktop": marks.claude,
   notes: marks["apple-notes"],
 };
 

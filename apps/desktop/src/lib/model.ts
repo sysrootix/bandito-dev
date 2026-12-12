@@ -263,7 +263,7 @@ export interface CloudSyncResult {
 
 export const reservedTopicIds = ["today", "calls", "product", "tokyo", "home"];
 
-export type ChatProvider = "codex" | "claude" | "gemini" | "local";
+export type ChatProvider = "codex" | "claude" | "gemini" | "antigravity" | "local";
 
 export interface MemoryAnswer {
   answer: string;
