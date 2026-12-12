@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { GitHubReleaseResponse } from "./updater";
 import type { GoogleAccount, MailAttachment, MailPage, MailThread, OutgoingMail } from "./mail";
 import { listen } from "@tauri-apps/api/event";
@@ -438,6 +439,8 @@ export const backend = {
     call<void>("mark_topic_read", { topicId }, () => {
       topic(topicId).unread = 0;
     }),
+  searchNotesFts: (query: string, topicId?: string, limit = 30) =>
+    invoke<NoteHit[]>("search_notes_fts", { query, topicId, limit }),
   search: (query: string) =>
     call<SearchHit[]>("search_memory", { query }, () =>
       demo!.topics.flatMap((t) =>
@@ -524,3 +527,68 @@ export const backend = {
       id: crypto.randomUUID(),
     })),
 };
+
+type NoteHit = SearchHit & { updated_at: string };
+
+function localNotes(topics: Topic[], query: string, topicId: string | undefined, limit: number) {
+  const hits: NoteHit[] = [];
+  const needle = query.toLowerCase();
+  for (const topic of topics) {
+    if (topicId && topic.id !== topicId) continue;
+    for (const note of topic.notes) {
+      if (![topic.title, note.title, note.body, note.source].some((text) =>
+        text.toLowerCase().includes(needle),
+      )) continue;
+      hits.push({
+        topic_id: topic.id, topic_title: topic.title, note_id: note.id,
+        title: note.title, snippet: note.body.slice(0, 160), updated_at: note.updated_at,
+      });
+      if (hits.length >= limit) return hits;
+    }
+  }
+  return hits;
+}
+
+const noHits: NoteHit[] = [];
+
+export function useNoteSearch(topics: Topic[], text: string, limit: number, topicId?: string) {
+  const query = text.trim();
+  const request = useMemo(
+    () => ({ topics, query, topicId, limit }),
+    [topics, query, topicId, limit],
+  );
+  const sequence = useRef(0);
+  const [result, setResult] = useState<{
+    request: typeof request;
+    hits: NoteHit[];
+    error?: unknown;
+  }>();
+  useEffect(() => {
+    if (!isDesktop || !query || !limit) return;
+    const id = ++sequence.current;
+    const timer = setTimeout(() => {
+      backend.searchNotesFts(query, topicId, limit).then(
+        (hits) => {
+          if (sequence.current === id) setResult({ request, hits });
+        },
+        (error) => {
+          if (sequence.current === id) setResult({ request, hits: noHits, error });
+        },
+      );
+    }, 120);
+    return () => {
+      sequence.current++;
+      clearTimeout(timer);
+    };
+  }, [request, query, topicId, limit]);
+  const fallback = useMemo(
+    () => !isDesktop && query && limit ? localNotes(topics, query, topicId, limit) : noHits,
+    [topics, query, topicId, limit],
+  );
+  const current = result?.request === request ? result : undefined;
+  return {
+    hits: current?.hits ?? fallback,
+    pending: isDesktop && !!query && !!limit && !current,
+    error: current?.error,
+  };
+}

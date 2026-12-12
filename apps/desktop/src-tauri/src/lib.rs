@@ -346,6 +346,21 @@ async fn mark_topic_read(state: State<'_, Shared>, topic_id: String) -> Result<(
 }
 
 #[tauri::command]
+async fn search_notes_fts(
+    state: State<'_, Shared>,
+    query: String,
+    topic_id: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<SearchHit>> {
+    with_services(state, move |s| {
+        s.vault
+            .search_notes_fts(&query, topic_id.as_deref(), limit.unwrap_or(30))
+            .map_err(|_| "Не удалось найти записи".into())
+    })
+    .await
+}
+
+#[tauri::command]
 async fn search_memory(state: State<'_, Shared>, query: String) -> Result<Vec<SearchHit>> {
     with_services(state, move |s| {
         s.vault
@@ -797,6 +812,7 @@ pub fn run() {
             delete_task,
             mark_topic_read,
             search_memory,
+            search_notes_fts,
             ai::ask_ai_memory,
             harvest::scan_device_memories,
             harvest::count_matching_sessions,

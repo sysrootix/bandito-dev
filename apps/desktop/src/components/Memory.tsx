@@ -18,7 +18,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { backend, isDesktop } from "../lib/backend";
+import { backend, isDesktop, useNoteSearch } from "../lib/backend";
 import { APP_NAME } from "../config/brand";
 import { useI18n } from "../lib/i18n";
 import { usePlatform } from "../lib/platform";
@@ -473,19 +473,23 @@ export function Memory({
     if (mounted.current) changeVoice("idle");
   }
   const needle = draft.trim().toLocaleLowerCase(locale);
+  const liveQuery = tab === "overview" && mode === "ask" && !dismissed && needle.length >= 2
+    ? needle : "";
+  const { hits, pending: searching, error: searchError } = useNoteSearch(
+    topics, liveQuery, visibleTopicIds.size ? entries.length : 0,
+    visibleTopicIds.size === 1 ? [...visibleTopicIds][0] : undefined,
+  );
   const liveResults = useMemo(() => {
-    if (tab !== "overview" || mode !== "ask" || dismissed || needle.length < 2)
-      return [];
-    return entries
-      .filter(
-        ({ topic, note }) =>
-          visibleTopicIds.has(topic.id) &&
-          [note.title, note.body, topic.title].some((text) =>
-            text.toLocaleLowerCase(locale).includes(needle),
-          ),
-      )
-      .slice(0, 5);
-  }, [entries, needle, tab, mode, dismissed, visibleTopicIds, locale]);
+    if (!hits.length) return [];
+    const matched = new Set(hits.map((h) => h.topic_id + "/" + h.note_id));
+    const results = [];
+    for (const entry of entries) {
+      if (visibleTopicIds.has(entry.topic.id) && matched.has(entry.topic.id + "/" + entry.note.id))
+        results.push(entry);
+      if (results.length === 5) break;
+    }
+    return results;
+  }, [entries, hits, visibleTopicIds]);
   function write() {
     setMode("save");
     setDismissed(true);
@@ -732,8 +736,8 @@ export function Memory({
                 }}
               />
             ))}
-            {!liveResults.length && (
-              <p className="mh-status">{t("memory.liveSearchEmpty")}</p>
+            {!searching && !liveResults.length && (
+              <p className="mh-status">{searchError ? errorMessage(searchError) : t("memory.liveSearchEmpty")}</p>
             )}
           </section>
         )}

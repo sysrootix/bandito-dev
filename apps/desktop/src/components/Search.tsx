@@ -1,6 +1,6 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Search as Glass, FileText, ArrowUpRight } from "lucide-react";
-import { backend } from "../lib/backend";
+import { useNoteSearch } from "../lib/backend";
 import { useI18n } from "../lib/i18n";
 import type { SearchHit, Topic } from "../lib/model";
 import { errorMessage, Modal, TopicIcon } from "./shared";
@@ -18,52 +18,46 @@ export function Search({
   const { tr } = useI18n();
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<SearchHit[]>([]);
   const [limit, setLimit] = useState(30);
-  const [error, setError] = useState("");
-  const [pending, setPending] = useState(false);
-  useEffect(() => {
-    let live = true;
-    const timer = setTimeout(async () => {
-      if (!query.trim()) return;
-      try {
-        const found = await backend.search(query.trim());
-        if (live) setHits(found);
-      } catch (e) {
-        if (live) setError(errorMessage(e));
-      } finally {
-        if (live) setPending(false);
-      }
-    }, 140);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [query]);
-  const filtered = topics.filter((t) =>
-    t.title.toLowerCase().includes(query.trim().toLowerCase()),
-  );
-  const allHits = query.trim()
-    ? hits
-    : topics.flatMap((t) =>
-        t.notes.map((n) => ({
+  const [active, setActive] = useState(0);
+  const selected = useRef<HTMLButtonElement>(null);
+  const needle = query.trim().toLowerCase();
+  const { hits, pending, error } = useNoteSearch(topics, query, limit + 1);
+  const filtered = useMemo(() => topics.filter((t) =>
+    t.title.toLowerCase().includes(needle),
+  ), [topics, needle]);
+  const displayedHits = useMemo(() => {
+    if (needle) return hits.slice(0, limit);
+    const notes: SearchHit[] = [];
+    for (const t of topics) {
+      for (const n of t.notes) {
+        notes.push({
           topic_id: t.id,
           topic_title: t.title,
           note_id: n.id,
           title: n.title,
-          snippet: n.body,
-        })),
-      );
-  const displayedHits = allHits.slice(0, limit);
-  const remainingHits = allHits.length - displayedHits.length;
+          snippet: n.body.slice(0, 160),
+        });
+        if (notes.length === limit) return notes;
+      }
+    }
+    return notes;
+  }, [topics, needle, hits, limit]);
+  const hasMore = needle ? hits.length > limit :
+    topics.reduce((total, t) => total + t.notes.length, 0) > limit;
+  const count = filtered.length + displayedHits.length;
+  const index = Math.min(active, count - 1);
+  useEffect(() => {
+    selected.current?.scrollIntoView?.({ block: "nearest" });
+  }, [index]);
+  const highlight = (i: number) => i === index ? {
+    ref: selected,
+    "aria-current": true,
+    style: { background: "var(--active)", outline: "1px solid var(--accent)" },
+  } : {};
   const pick = (id: string, note?: string) => {
     close();
     open(id, note);
-  };
-  const chooseFirst = () => {
-    if (filtered[0]) pick(filtered[0].id);
-    else if (displayedHits[0])
-      pick(displayedHits[0].topic_id, displayedHits[0].note_id);
   };
   return (
     <Modal
@@ -81,18 +75,26 @@ export function Search({
           onChange={(e) => {
             setQuery(e.target.value);
             setLimit(30);
-            setPending(!!e.target.value.trim());
-            setHits([]);
-            setError("");
+            setActive(0);
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter") chooseFirst();
+            if (e.nativeEvent.isComposing || !count) return;
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              setActive((index + (e.key === "ArrowDown" ? 1 : -1) + count) % count);
+            } else if (e.key === "Enter") {
+              e.preventDefault();
+              const topic = filtered[index];
+              const hit = displayedHits[index - filtered.length];
+              if (topic) pick(topic.id);
+              else if (hit) pick(hit.topic_id, hit.note_id);
+            }
           }}
         />
       </label>
       <div className="search-results">
-        {filtered.map((t) => (
-          <button key={t.id} className="result" onClick={() => pick(t.id)}>
+        {filtered.map((t, i) => (
+          <button {...highlight(i)} key={t.id} className="result" onClick={() => pick(t.id)}>
             <TopicIcon topic={t} />
             <span>
               {t.title}
@@ -101,9 +103,10 @@ export function Search({
             <ArrowUpRight size={15} />
           </button>
         ))}
-        {displayedHits.map((h) => (
+        {displayedHits.map((h, i) => (
           <button
-            key={h.topic_id + h.note_id}
+            {...highlight(filtered.length + i)}
+            key={h.topic_id + "/" + h.note_id}
             className="result"
             onClick={() => pick(h.topic_id, h.note_id)}
           >
@@ -117,20 +120,17 @@ export function Search({
             <ArrowUpRight size={15} />
           </button>
         ))}
-        {remainingHits > 0 && (
+        {hasMore && (
           <button
             type="button"
             className="subtle"
             style={{ width: "100%", justifyContent: "center", marginTop: 8 }}
             onClick={() => setLimit((n) => n + 30)}
           >
-            {tr(
-              `Показать ещё (${remainingHits})`,
-              `Show more (${remainingHits})`,
-            )}
+            {tr("Показать ещё", "Show more")}
           </button>
         )}
-        {error && <p role="alert">{error}</p>}
+        {!!error && <p role="alert">{errorMessage(error)}</p>}
         {!error && !filtered.length && !displayedHits.length && (
           <p className="muted">
             {pending

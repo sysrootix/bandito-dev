@@ -555,6 +555,7 @@ async fn resolve_latest_release(app: &App) -> LatestRelease {
 }
 
 async fn download_latest(
+    method: Method,
     State(app): State<App>,
     Query(query): Query<DownloadQuery>,
     headers: HeaderMap,
@@ -566,11 +567,28 @@ async fn download_latest(
     let platform = resolve_download_os(query.os.as_deref(), ua_raw);
     let target_url = resolve_download_url(&release, platform, query.format.as_deref());
     let version = release.tag.clone().or_else(|| release.version.clone());
+    record_download(&app.db, method, &headers, platform, version).await;
+    (StatusCode::FOUND, [(header::LOCATION, target_url)])
+}
+
+async fn record_download(
+    db: &db::Db,
+    method: Method,
+    headers: &HeaderMap,
+    platform: &'static str,
+    version: Option<String>,
+) {
+    let ua_raw = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok());
+    if method != Method::GET
+        || ua_raw.is_none_or(|ua| ua.trim().is_empty())
+        || admin::detect_bot(ua_raw).is_some()
+    {
+        return;
+    }
     let referer = admin::normalize_referer(headers.get(header::REFERER).and_then(|v| v.to_str().ok()));
     let user_agent = admin::truncate_user_agent(ua_raw);
     let created_at = now();
-    if let Err(err) = app
-        .db
+    if let Err(err) = db
         .write(move |conn| {
             conn.execute(
                 "INSERT INTO downloads(version, referer, user_agent, platform, created_at) VALUES(?1, ?2, ?3, ?4, ?5)",
@@ -582,7 +600,6 @@ async fn download_latest(
     {
         tracing::warn!(error = %err, "failed to record download event");
     }
-    (StatusCode::FOUND, [(header::LOCATION, target_url)])
 }
 
 async fn latest_release(State(app): State<App>) -> Json<LatestRelease> {
@@ -701,6 +718,32 @@ mod release_tests {
         );
     }
 
+    #[tokio::test]
+    async fn counts_browser_downloads_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = db::Db::new(dir.path()).unwrap();
+        let mut headers = HeaderMap::new();
+        record_download(&db, Method::GET, &headers, "macos", None).await;
+        for agent in [
+            " ", "curl/8", "Wget/1", "RiverBot", "HeadlessChrome", "CustomCrawler",
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 13_2_3 like Mac OS X)",
+            "kube-probe/1", "ELB-HealthChecker/2",
+        ] {
+            headers.insert(header::USER_AGENT, HeaderValue::from_static(agent));
+            record_download(&db, Method::GET, &headers, "macos", None).await;
+        }
+        let browser = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15";
+        headers.insert(header::USER_AGENT, HeaderValue::from_static(browser));
+        record_download(&db, Method::HEAD, &headers, "macos", None).await;
+        record_download(&db, Method::GET, &headers, "macos", None).await;
+        let rows = db.run(|conn| {
+            Ok(conn.query_row("SELECT COUNT(*), MIN(user_agent) FROM downloads", [], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?)
+        }).await.unwrap();
+        assert_eq!(rows, (1, browser.to_owned()));
+    }
+
     #[test]
     fn resolves_os_from_query_or_user_agent() {
         assert_eq!(resolve_download_os(Some("windows"), None), "windows");
@@ -786,6 +829,7 @@ mod release_tests {
         let app_task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
         let no_redirect = reqwest::Client::builder()
+            .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36")
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap();
@@ -944,6 +988,7 @@ mod release_tests {
         let app_task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
         let no_redirect = reqwest::Client::builder()
+            .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36")
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap();
@@ -991,6 +1036,7 @@ mod release_tests {
         let app_task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
         let no_redirect = reqwest::Client::builder()
+            .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36")
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap();

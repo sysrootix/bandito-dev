@@ -386,6 +386,10 @@ pub(crate) fn detect_bot(user_agent: Option<&str>) -> Option<String> {
         || lower.contains("crawler")
         || lower.contains("spider")
         || lower.contains("slurp")
+        || ["curl", "wget", "headless", "health", "probe", "uptime", "monitoring",
+            "pingdom", "python-requests", "go-http-client", "httpclient", "httpie"]
+            .iter().any(|marker| lower.contains(marker))
+        || (lower.contains("iphone") && lower.contains("13_2_3"))
     {
         return Some("Other Bot".to_owned());
     }

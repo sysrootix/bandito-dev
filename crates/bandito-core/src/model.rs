@@ -40,6 +40,8 @@ pub struct Topic {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SearchHit {
+    #[serde(default)]
+    pub updated_at: String,
     pub topic_id: String,
     pub topic_title: String,
     pub note_id: String,

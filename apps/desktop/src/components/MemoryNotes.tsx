@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
   FileText,
@@ -9,16 +9,16 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { backend } from "../lib/backend";
+import { backend, useNoteSearch } from "../lib/backend";
 import { formatLocaleTag, useI18n, type Locale } from "../lib/i18n";
 import { type Note, type Topic } from "../lib/model";
 import { EditableNoteBody } from "./EditableNoteBody";
 import { NoteEditor } from "./NoteEditor";
 import { MarkdownView, plainSnippet } from "./MarkdownView";
-import { IconButton, TopicIcon } from "./shared";
+import { errorMessage, IconButton, TopicIcon } from "./shared";
 import { SelectDropdown } from "./SelectDropdown";
 
-export const VISIBLE_STEP = 40;
+export const VISIBLE_STEP = 60;
 export type MemoryEntry = { topic: Topic; note: Note };
 export type MemoryMutation = (
   action: () => Promise<unknown>,
@@ -136,6 +136,14 @@ export function NoteRow({
     </button>
   );
 }
+
+const CatalogRow = memo(function CatalogRow({ entry, selected, select }: {
+  entry: MemoryEntry;
+  selected: boolean;
+  select: (topicId: string, noteId: string) => void;
+}) {
+  return <NoteRow entry={entry} selected={selected} choose={() => select(entry.topic.id, entry.note.id)} />;
+});
 
 export function MemoryReader({
   topic,
@@ -323,21 +331,33 @@ export function MemoryNotes({
   const [sort, setSort] = useState("recent");
   const [limit, setLimit] = useState(VISIBLE_STEP);
   const [cards, setCards] = useState(false);
+  const more = useRef<HTMLButtonElement>(null);
+  const { hits, pending, error } = useNoteSearch(topics, query, entries.length, topicFilter || undefined);
+  const searching = !!query.trim();
   const visible = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase(locale);
+    if (searching && !hits.length) return [];
+    const matched = searching ? new Set(hits.map((h) => h.topic_id + "/" + h.note_id)) : null;
     const list = entries.filter(
       ({ topic, note }) =>
         (!topicFilter || topicFilter === topic.id) &&
         matchesSource(note, filter) &&
-        (!needle ||
-          [note.title, note.body, topic.title, note.source].some((text) =>
-            text.toLocaleLowerCase(locale).includes(needle),
-          )),
+        (!matched || matched.has(topic.id + "/" + note.id)),
     );
     if (sort === "name")
       list.sort((a, b) => a.note.title.localeCompare(b.note.title, locale));
     return list;
-  }, [entries, query, filter, topicFilter, sort, locale]);
+  }, [entries, hits, searching, filter, topicFilter, sort, locale]);
+  useEffect(() => {
+    const button = more.current;
+    if (!button || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      setLimit(limit + VISIBLE_STEP);
+    }, { rootMargin: "400px" });
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, [limit, visible]);
   const selected = entries.find(
     ({ topic, note }) => topic.id === selectedTopicId && note.id === focusNote,
   );
@@ -426,16 +446,17 @@ export function MemoryNotes({
           aria-label={tr("Заметки", "Notes")}
         >
           {visible.slice(0, limit).map((entry) => (
-            <NoteRow
+            <CatalogRow
               key={entry.topic.id + "/" + entry.note.id}
               entry={entry}
               selected={entry === selected}
-              choose={() => select(entry.topic.id, entry.note.id)}
+              select={select}
             />
           ))}
           {visible.length > limit && (
             <button
               type="button"
+              ref={more}
               className="mh-action mh-more"
               onClick={() => setLimit((value) => value + VISIBLE_STEP)}
             >
@@ -445,7 +466,9 @@ export function MemoryNotes({
               )}
             </button>
           )}
-          {!visible.length && (
+          {pending && <p role="status">{tr("Ищем…", "Searching…")}</p>}
+          {!!error && <p role="alert">{errorMessage(error)}</p>}
+          {!pending && !error && !visible.length && (
             <div className="mh-empty">
               <FileText size={23} />
               <p>
