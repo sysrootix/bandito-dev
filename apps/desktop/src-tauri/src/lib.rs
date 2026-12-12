@@ -23,7 +23,7 @@ use bandito_secrets::{SecretMeta, SecretVault};
 use bandito_sync::{github_slug, BackupTarget, SyncEngine};
 use serde::{Deserialize, Serialize};
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -36,10 +36,27 @@ const GITHUB_RELEASES_URL: &str =
 
 type Result<T> = std::result::Result<T, String>;
 struct Services {
+    default_root: PathBuf,
     vault: Vault,
     sync: SyncEngine,
 }
 impl Services {
+    fn open(default_root: PathBuf, active_root: &Path) -> anyhow::Result<Self> {
+        Ok(Self {
+            default_root,
+            vault: Vault::open(active_root)?,
+            sync: SyncEngine::new(active_root).with_github_cli(discovery::executable("gh")),
+        })
+    }
+
+    fn switch_vault(&mut self, next_root: &Path) -> Result<()> {
+        let vault = Vault::open(next_root)
+            .map_err(|_| "Не удалось открыть локальное хранилище аккаунта.".to_owned())?;
+        self.sync = SyncEngine::new(next_root).with_github_cli(discovery::executable("gh"));
+        self.vault = vault;
+        Ok(())
+    }
+
     fn secrets(&self) -> Result<SecretVault> {
         let root = self.vault.root();
         bandito_core::prepare_metadata(root)
@@ -677,18 +694,22 @@ async fn submit_feedback(
 }
 
 pub fn run() {
-    let selected = bandito_core::vault_path_from_env()
+    let env_vault = bandito_core::vault_path_from_env();
+    let selected = env_vault
+        .clone()
         .unwrap_or_else(|| Path::new("~").join(DEFAULT_VAULT_DIR));
-    let root = match selected.strip_prefix("~") {
+    let default_root = match selected.strip_prefix("~") {
         Ok(relative) => dirs::home_dir()
             .expect("Домашняя папка недоступна")
             .join(relative),
         Err(_) => selected,
     };
-    let services = Services {
-        vault: Vault::open(&root).expect("Не удалось открыть память"),
-        sync: SyncEngine::new(&root).with_github_cli(discovery::executable("gh")),
+    let active_root = if env_vault.is_some() {
+        default_root.clone()
+    } else {
+        cloud::resolve_startup_vault(&default_root)
     };
+    let services = Services::open(default_root, &active_root).expect("Не удалось открыть память");
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(Arc::new(Mutex::new(services)))

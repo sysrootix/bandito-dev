@@ -8,6 +8,7 @@ fn created_repository_is_attached_and_retried_without_selecting_it_again() {
     if let Some(dir) = std::env::var_os(FIXTURE) {
         let dir = PathBuf::from(dir);
         let services = crate::Services {
+            default_root: dir.join("vault"),
             vault: bandito_core::Vault::open(dir.join("vault")).unwrap(),
             sync: bandito_sync::SyncEngine::new(dir.join("vault"))
                 .with_github_cli(executable("gh")),

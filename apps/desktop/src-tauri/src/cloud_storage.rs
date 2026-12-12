@@ -3,6 +3,7 @@
 //! can roll back an interrupted import before opening the vault.
 use anyhow::{bail, ensure, Context, Result};
 use bandito_core::{model::VaultSnapshot, Vault, VaultFileGuard};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -12,6 +13,19 @@ use std::{
 };
 
 const SETTINGS: &str = ".bandito/settings.json";
+const SECRETS_MASTER_KEY: &str = ".bandito/secrets/master.key";
+const SECRETS_DB: &str = ".bandito/secrets/secrets.enc.json";
+const CREDENTIALS_DB: &str = ".bandito/secrets/credentials.enc.json";
+
+pub(super) const SYNCED_WORKSPACE_FILES: &[&str] = &[
+    ".bandito/google-accounts.json",
+    ".bandito/calendars.json",
+    ".bandito/linked-repos.json",
+    SECRETS_MASTER_KEY,
+    SECRETS_DB,
+    CREDENTIALS_DB,
+];
+
 type Documents = BTreeMap<PathBuf, String>;
 
 pub(crate) fn safe_path(root: &Path, relative: &Path) -> Result<PathBuf> {
@@ -261,6 +275,106 @@ pub(super) fn apply(root: &Path, expected: &VaultSnapshot, incoming: VaultSnapsh
         }
     }
     guard.apply_documents(changes, deleted_topics)
+}
+
+pub(super) fn read_workspace_files(root: &Path) -> Result<BTreeMap<String, String>> {
+    let mut raw = BTreeMap::new();
+    for &rel in SYNCED_WORKSPACE_FILES {
+        let path = safe_path(root, Path::new(rel))?;
+        match fs::read(&path) {
+            Ok(bytes) => {
+                raw.insert(rel.to_owned(), bytes);
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => (),
+            Err(err) => return Err(err.into()),
+        }
+    }
+    // Opening an empty Passwords tab creates a random master.key before any secrets
+    // or credentials exist. Omit a lone master.key so a fresh device stays pristine.
+    if !raw.contains_key(SECRETS_DB) && !raw.contains_key(CREDENTIALS_DB) {
+        raw.remove(SECRETS_MASTER_KEY);
+    }
+    Ok(raw
+        .into_iter()
+        .map(|(rel, bytes)| (rel, STANDARD.encode(bytes)))
+        .collect())
+}
+
+pub(super) fn validate_workspace_files(
+    files: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, Vec<u8>>> {
+    let mut decoded = BTreeMap::new();
+    for (rel, encoded) in files {
+        ensure!(
+            SYNCED_WORKSPACE_FILES.contains(&rel.as_str()),
+            "unexpected workspace file: {rel}"
+        );
+        let bytes = STANDARD
+            .decode(encoded.as_bytes())
+            .with_context(|| format!("invalid base64 for {rel}"))?;
+        if rel == SECRETS_MASTER_KEY {
+            ensure!(bytes.len() == 32, "invalid master.key size");
+        }
+        decoded.insert(rel.clone(), bytes);
+    }
+    Ok(decoded)
+}
+
+pub(super) fn apply_workspace_files(
+    root: &Path,
+    files: &BTreeMap<String, String>,
+) -> Result<()> {
+    let decoded = validate_workspace_files(files)?;
+    bandito_core::prepare_metadata(root)?;
+    let _guard = VaultFileGuard::acquire(root)?;
+
+    let needs_secrets_dir = decoded
+        .keys()
+        .any(|rel| rel.starts_with(".bandito/secrets/"));
+    if needs_secrets_dir {
+        let secrets_dir = safe_path(root, Path::new(".bandito/secrets"))?;
+        if !secrets_dir.try_exists()? {
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.create(&secrets_dir)?;
+            sync_dir(&safe_path(root, Path::new(".bandito"))?)?;
+        }
+    }
+
+    for &rel in SYNCED_WORKSPACE_FILES {
+        if let Some(bytes) = decoded.get(rel) {
+            replace(root, Path::new(rel), bytes)?;
+        } else {
+            let path = safe_path(root, Path::new(rel))?;
+            match fs::remove_file(&path) {
+                Ok(()) => {
+                    if let Some(parent) = path.parent() {
+                        let _ = sync_dir(parent);
+                    }
+                }
+                Err(err) if err.kind() == ErrorKind::NotFound => (),
+                Err(err) => return Err(err.into()),
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn apply_payload(
+    root: &Path,
+    expected: &VaultSnapshot,
+    incoming: VaultSnapshot,
+    workspace_files: BTreeMap<String, String>,
+) -> Result<()> {
+    // Validate workspace files before mutating any vault documents.
+    validate_workspace_files(&workspace_files)?;
+    apply(root, expected, incoming)?;
+    apply_workspace_files(root, &workspace_files)
 }
 
 #[cfg(test)]

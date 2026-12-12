@@ -6,14 +6,16 @@ use bandito_cloud::{
     client::{CloudClient, Error, PushResult},
     model::{Device, Login, Me, Push, Register, SignedIn},
 };
-use bandito_core::{model::VaultSnapshot, VaultFileGuard};
+use bandito_core::{model::VaultSnapshot, Vault, VaultFileGuard};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::ErrorKind,
     path::{Path, PathBuf},
     process::Command,
+    sync::Arc,
 };
 use tauri::State;
 
@@ -21,6 +23,8 @@ const DEFAULT_SERVER: &str = "https://api.bandito.dev";
 pub(super) const CALENDARS: &str = ".bandito/calendars.json";
 pub(super) const GOOGLE_ACCOUNTS: &str = ".bandito/google-accounts.json";
 const SESSION: &str = ".bandito/cloud-session.json";
+const OWNER_EMAIL: &str = ".bandito/owner-email.txt";
+const ACCOUNTS_DIR: &str = "BanditoVault-accounts";
 const SESSION_ERROR: &str = "Не удалось открыть данные входа в облако.";
 const CONFLICT: &str = "Копии памяти различаются. Изменения на этом устройстве и в облаке сохранены. Проверьте обе копии перед синхронизацией.";
 const GIT_ERROR: &str = "Не удалось исключить локальные данные доступа из резервной копии Git.";
@@ -212,6 +216,7 @@ fn check_git(root: &Path, preparing: bool) -> Result<()> {
         "--exclude-standard",
         "--",
         SESSION,
+        OWNER_EMAIL,
         CALENDARS,
         GOOGLE_ACCOUNTS,
         ".bandito/linked",
@@ -227,6 +232,7 @@ fn check_git(root: &Path, preparing: bool) -> Result<()> {
     }
     for (path, owner) in [
         (SESSION, SESSION),
+        (OWNER_EMAIL, OWNER_EMAIL),
         (CALENDARS, CALENDARS),
         (GOOGLE_ACCOUNTS, GOOGLE_ACCOUNTS),
         (".bandito/linked/probe", ".bandito/linked"),
@@ -281,6 +287,162 @@ fn device_name() -> String {
     .into()
 }
 
+fn normalize_email(email: &str) -> String {
+    email.trim().to_ascii_lowercase()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct ActiveAccount {
+    email: String,
+    vault_path: PathBuf,
+}
+
+fn active_account_pointer_path() -> Option<PathBuf> {
+    dirs::config_dir()
+        .map(|dir| dir.join("Bandito").join("active-account.json"))
+        .or_else(|| dirs::home_dir().map(|dir| dir.join(".bandito-active-account.json")))
+}
+
+fn load_active_account_at(pointer_path: &Path) -> Option<ActiveAccount> {
+    let bytes = fs::read(pointer_path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn save_active_account_at(pointer_path: &Path, account: &ActiveAccount) -> Result<()> {
+    if let Some(parent) = pointer_path.parent() {
+        fs::create_dir_all(parent).map_err(|_| SESSION_ERROR)?;
+    }
+    let bytes = serde_json::to_vec_pretty(account).map_err(|_| SESSION_ERROR)?;
+    let parent = pointer_path.parent().ok_or(SESSION_ERROR)?;
+    let mut tmp = tempfile::Builder::new()
+        .prefix("active-account-")
+        .tempfile_in(parent)
+        .map_err(|_| SESSION_ERROR)?;
+    std::io::Write::write_all(&mut tmp, &bytes).map_err(|_| SESSION_ERROR)?;
+    tmp.as_file().sync_all().map_err(|_| SESSION_ERROR)?;
+    tmp.persist(pointer_path).map_err(|_| SESSION_ERROR)?;
+    let _ = storage::sync_dir(parent);
+    Ok(())
+}
+
+fn clear_active_account_at(pointer_path: &Path) -> Result<()> {
+    match fs::remove_file(pointer_path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(SESSION_ERROR.into()),
+    }
+}
+
+fn account_vault_dir(default_root: &Path, email: &str) -> PathBuf {
+    let normalized = normalize_email(email);
+    let digest = format!("{:x}", Sha256::digest(normalized.as_bytes()));
+    let hash16 = &digest[..16];
+    default_root
+        .parent()
+        .unwrap_or(default_root)
+        .join(ACCOUNTS_DIR)
+        .join(hash16)
+}
+
+fn read_owner_email(root: &Path) -> Option<String> {
+    if let Ok(path) = storage::safe_path(root, Path::new(OWNER_EMAIL)) {
+        if let Ok(text) = fs::read_to_string(path) {
+            let normalized = normalize_email(&text);
+            if !normalized.is_empty() {
+                return Some(normalized);
+            }
+        }
+    }
+    if let Ok(path) = storage::safe_path(root, Path::new(SESSION)) {
+        if let Ok(bytes) = fs::read(path) {
+            if let Ok(session) = serde_json::from_slice::<Session>(&bytes) {
+                let normalized = normalize_email(&session.email);
+                if !normalized.is_empty() {
+                    return Some(normalized);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn write_owner_email(root: &Path, email: &str) -> Result<()> {
+    let normalized = normalize_email(email);
+    if normalized.is_empty() {
+        return Ok(());
+    }
+    let _guard = VaultFileGuard::acquire(root).map_err(|_| SESSION_ERROR)?;
+    prepare_ignore(root)?;
+    storage::replace(root, Path::new(OWNER_EMAIL), normalized.as_bytes())
+        .map_err(|_| SESSION_ERROR.into())
+}
+
+fn is_vault_pristine(root: &Path) -> bool {
+    if !root.exists() {
+        return true;
+    }
+    let Ok(vault) = Vault::open(root) else {
+        return false;
+    };
+    let Ok(snapshot) = vault.snapshot() else {
+        return false;
+    };
+    let Ok(workspace_files) = storage::read_workspace_files(root) else {
+        return false;
+    };
+    workspace_files.is_empty() && storage::pristine(&snapshot).unwrap_or(false)
+}
+
+fn resolve_vault_for_account(default_root: &Path, email: &str) -> PathBuf {
+    let normalized = normalize_email(email);
+    match read_owner_email(default_root) {
+        Some(owner) if owner == normalized => default_root.to_path_buf(),
+        None if is_vault_pristine(default_root) => default_root.to_path_buf(),
+        _ => account_vault_dir(default_root, &normalized),
+    }
+}
+
+fn stamp_owner_if_missing(root: &Path, email: &str) {
+    let owner_path = storage::safe_path(root, Path::new(OWNER_EMAIL));
+    if owner_path.is_ok_and(|p| !p.exists()) {
+        let _ = write_owner_email(root, email);
+    }
+}
+
+pub(super) fn resolve_startup_vault_at(
+    default_root: &Path,
+    pointer_path: Option<&Path>,
+) -> PathBuf {
+    if let Some(ptr) = pointer_path {
+        if let Some(active) = load_active_account_at(ptr) {
+            if active.vault_path.is_dir() {
+                if let Ok(path) = storage::safe_path(&active.vault_path, Path::new(SESSION)) {
+                    if let Ok(bytes) = fs::read(path) {
+                        if let Ok(session) = serde_json::from_slice::<Session>(&bytes) {
+                            if normalize_email(&session.email) == normalize_email(&active.email) {
+                                stamp_owner_if_missing(&active.vault_path, &session.email);
+                                return active.vault_path;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(path) = storage::safe_path(default_root, Path::new(SESSION)) {
+        if let Ok(bytes) = fs::read(path) {
+            if let Ok(session) = serde_json::from_slice::<Session>(&bytes) {
+                stamp_owner_if_missing(default_root, &session.email);
+            }
+        }
+    }
+    default_root.to_path_buf()
+}
+
+pub(super) fn resolve_startup_vault(default_root: &Path) -> PathBuf {
+    resolve_startup_vault_at(default_root, active_account_pointer_path().as_deref())
+}
+
 async fn status(access: &Access) -> Result<CloudSessionStatus> {
     let Some(session) = access.load()? else {
         return Ok(CloudSessionStatus::signed_out());
@@ -290,6 +452,9 @@ async fn status(access: &Access) -> Result<CloudSessionStatus> {
         Ok(me) => Ok(session.online(me)),
         Err(e) if expired(&e) => {
             access.clear()?;
+            if let Some(ptr) = active_account_pointer_path() {
+                let _ = clear_active_account_at(&ptr);
+            }
             Ok(CloudSessionStatus::signed_out())
         }
         Err(Error::Transport(_)) => Ok(session.cached()),
@@ -307,6 +472,7 @@ enum Auth {
     Register(Register),
 }
 
+#[cfg(test)]
 async fn sign_in(access: &Access, server_url: String, auth: Auth) -> Result<CloudSessionStatus> {
     if access.load()?.is_some() {
         return Err("Сначала выйдите из текущего аккаунта.".into());
@@ -350,6 +516,136 @@ async fn sign_in(access: &Access, server_url: String, auth: Auth) -> Result<Clou
     }
 }
 
+async fn sign_in_isolated(
+    services: Arc<std::sync::Mutex<crate::Services>>,
+    pointer_path: Option<PathBuf>,
+    server_url: String,
+    auth: Auth,
+) -> Result<CloudSessionStatus> {
+    let (current_root, default_root) = {
+        let s = Arc::clone(&services);
+        tauri::async_runtime::spawn_blocking(move || {
+            let guard = s.lock().map_err(|_| "Хранилище занято".to_owned())?;
+            Ok::<_, String>((guard.vault.root().to_owned(), guard.default_root.clone()))
+        })
+        .await
+        .map_err(|_| SESSION_ERROR.to_owned())??
+    };
+    let already_signed_in = {
+        let root = current_root.clone();
+        tauri::async_runtime::spawn_blocking(move || Access::open(root)?.load().map(|s| s.is_some()))
+            .await
+            .map_err(|_| SESSION_ERROR.to_owned())??
+    };
+    if already_signed_in {
+        return Err("Сначала выйдите из текущего аккаунта.".into());
+    }
+
+    let server_url = server_url.trim().to_owned();
+    let client = CloudClient::new(&server_url).map_err(api_error)?;
+    let SignedIn {
+        token,
+        user,
+        devices,
+    } = match auth {
+        Auth::Login(request) => client.login(&request).await,
+        Auth::Register(request) => client.register(&request).await,
+    }
+    .map_err(api_error)?;
+
+    let email = user.email.clone();
+    let session = Session {
+        server_url,
+        token,
+        email: user.email,
+        display_name: user.display_name,
+        last_version: 0,
+        last_digest: None,
+        updated_at: None,
+        devices,
+    };
+
+    let target_root = {
+        let default = default_root.clone();
+        let email_for_resolve = email.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let target = resolve_vault_for_account(&default, &email_for_resolve);
+            Vault::open(&target).map_err(|_| SESSION_ERROR.to_owned())?;
+            Ok::<_, String>(target)
+        })
+        .await
+        .map_err(|_| SESSION_ERROR.to_owned())??
+    };
+
+    let save_result = {
+        let target = target_root.clone();
+        let email_for_owner = email.clone();
+        let session_bytes = serde_json::to_vec(&session).map_err(|_| SESSION_ERROR)?;
+        tauri::async_runtime::spawn_blocking(move || {
+            let target_access = Access::open(target.clone())?;
+            write_owner_email(&target, &email_for_owner)?;
+            let parsed: Session =
+                serde_json::from_slice(&session_bytes).map_err(|_| SESSION_ERROR)?;
+            target_access.save(&parsed)?;
+            Ok::<_, String>(())
+        })
+        .await
+        .map_err(|_| SESSION_ERROR.to_owned())?
+    };
+
+    if let Err(error) = save_result {
+        let _ = client.logout(&session.token).await;
+        return Err(error);
+    }
+
+    let switch_result = {
+        let s = Arc::clone(&services);
+        let target = target_root.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let mut guard = s.lock().map_err(|_| "Хранилище занято".to_owned())?;
+            guard.switch_vault(&target)
+        })
+        .await
+        .map_err(|_| SESSION_ERROR.to_owned())?
+    };
+
+    if let Err(error) = switch_result {
+        let target = target_root.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            if let Ok(a) = Access::open(target) {
+                let _ = a.clear();
+            }
+        })
+        .await;
+        let _ = client.logout(&session.token).await;
+        return Err(error);
+    }
+
+    if let Some(ptr) = pointer_path {
+        let active = ActiveAccount {
+            email: normalize_email(&email),
+            vault_path: target_root.clone(),
+        };
+        let _ = tauri::async_runtime::spawn_blocking(move || save_active_account_at(&ptr, &active))
+            .await;
+    }
+
+    match client.me(&session.token).await {
+        Ok(me) => Ok(session.online(me)),
+        Err(e) if expired(&e) => {
+            let target = target_root.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                if let Ok(a) = Access::open(target) {
+                    let _ = a.clear();
+                }
+            })
+            .await;
+            Err(api_error(e))
+        }
+        Err(_) => Ok(session.cached()),
+    }
+}
+
 #[tauri::command]
 pub(super) async fn cloud_register(
     state: State<'_, Shared>,
@@ -365,7 +661,13 @@ pub(super) async fn cloud_register(
         device_name: Some(device_name()),
         platform: Some(std::env::consts::OS.into()),
     };
-    sign_in(&access(&state).await?, server_url, Auth::Register(request)).await
+    sign_in_isolated(
+        Arc::clone(&state),
+        active_account_pointer_path(),
+        server_url,
+        Auth::Register(request),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -381,26 +683,60 @@ pub(super) async fn cloud_login(
         device_name: Some(device_name()),
         platform: Some(std::env::consts::OS.into()),
     };
-    sign_in(&access(&state).await?, server_url, Auth::Login(request)).await
+    sign_in_isolated(
+        Arc::clone(&state),
+        active_account_pointer_path(),
+        server_url,
+        Auth::Login(request),
+    )
+    .await
 }
 
-async fn logout(access: &Access) -> Result<CloudSessionStatus> {
+async fn logout_with_pointer(
+    access: &Access,
+    pointer_path: Option<&Path>,
+) -> Result<CloudSessionStatus> {
     if let Ok(Some(session)) = access.load() {
+        stamp_owner_if_missing(&access.root, &session.email);
         if let Ok(client) = CloudClient::new(&session.server_url) {
             let _ = client.logout(&session.token).await;
         }
     }
     access.clear()?;
+    if let Some(ptr) = pointer_path {
+        let _ = clear_active_account_at(ptr);
+    }
     Ok(CloudSessionStatus::signed_out())
+}
+
+#[cfg(test)]
+async fn logout(access: &Access) -> Result<CloudSessionStatus> {
+    logout_with_pointer(access, None).await
 }
 
 #[tauri::command]
 pub(super) async fn cloud_logout(state: State<'_, Shared>) -> Result<CloudSessionStatus> {
-    logout(&access(&state).await?).await
+    let ptr = active_account_pointer_path();
+    logout_with_pointer(&access(&state).await?, ptr.as_deref()).await
 }
 
-fn contents(snapshot: VaultSnapshot) -> Result<(String, String)> {
-    let payload = serde_json::to_string(&storage::portable(snapshot)).map_err(|_| READ_ERROR)?;
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct CloudPayload {
+    #[serde(flatten)]
+    snapshot: VaultSnapshot,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    workspace_files: BTreeMap<String, String>,
+}
+
+fn contents(
+    snapshot: VaultSnapshot,
+    workspace_files: BTreeMap<String, String>,
+) -> Result<(String, String)> {
+    let payload_doc = CloudPayload {
+        snapshot: storage::portable(snapshot),
+        workspace_files,
+    };
+    let payload = serde_json::to_string(&payload_doc).map_err(|_| READ_ERROR)?;
     let digest = format!("{:x}", Sha256::digest(payload.as_bytes()));
     Ok((payload, digest))
 }
@@ -411,13 +747,22 @@ async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncR
         .ok_or("Войдите в облако, чтобы синхронизировать память.")?;
     let client = CloudClient::new(&session.server_url).map_err(api_error)?;
     let remote = client.pull(&session.token).await.map_err(api_error)?;
-    let (payload, local_digest) = contents(local.clone())?;
-    let (remote_snapshot, remote_digest) = match (remote.version, remote.payload_json) {
+    let local_workspace_files = {
+        let root = access.root.clone();
+        tauri::async_runtime::spawn_blocking(move || storage::read_workspace_files(&root))
+            .await
+            .map_err(|_| READ_ERROR)?
+            .map_err(|_| READ_ERROR)?
+    };
+    let (payload, local_digest) = contents(local.clone(), local_workspace_files.clone())?;
+    let (remote_payload, remote_digest) = match (remote.version, remote.payload_json) {
         (0, None) => (None, None),
         (1.., Some(json)) if json.len() <= bandito_cloud::MAX_PAYLOAD_BYTES => {
-            let snapshot: VaultSnapshot = serde_json::from_str(&json).map_err(|_| INVALID_COPY)?;
-            let (_, digest) = contents(snapshot.clone())?;
-            (Some(snapshot), Some(digest))
+            let parsed: CloudPayload = serde_json::from_str(&json).map_err(|_| INVALID_COPY)?;
+            storage::validate_workspace_files(&parsed.workspace_files)
+                .map_err(|_| INVALID_COPY)?;
+            let (_, digest) = contents(parsed.snapshot.clone(), parsed.workspace_files.clone())?;
+            (Some(parsed), Some(digest))
         }
         _ => return Err(INVALID_COPY.into()),
     };
@@ -433,17 +778,22 @@ async fn synchronize(access: &Access, local: VaultSnapshot) -> Result<CloudSyncR
     } else if remote.version > session.last_version {
         let unchanged = match session.last_digest.as_ref() {
             Some(base) => *base == local_digest,
-            None => storage::pristine(&local).map_err(|_| READ_ERROR)?,
+            None => {
+                local_workspace_files.is_empty()
+                    && storage::pristine(&local).map_err(|_| READ_ERROR)?
+            }
         };
         if !unchanged {
             return Err(CONFLICT.into());
         }
-        let next = remote_snapshot.ok_or(INVALID_COPY)?;
+        let next = remote_payload.ok_or(INVALID_COPY)?;
         let root = access.root.clone();
-        tauri::async_runtime::spawn_blocking(move || storage::apply(&root, &local, next))
-            .await
-            .map_err(|_| CONFLICT)?
-            .map_err(|_| CONFLICT)?;
+        tauri::async_runtime::spawn_blocking(move || {
+            storage::apply_payload(&root, &local, next.snapshot, next.workspace_files)
+        })
+        .await
+        .map_err(|_| CONFLICT)?
+        .map_err(|_| CONFLICT)?;
         CloudSyncResult {
             action: Action::Pulled,
             version: remote.version,
@@ -507,7 +857,14 @@ pub(super) async fn cloud_sync_resolve(
         .ok_or("Войдите в облако, чтобы синхронизировать память.")?;
     let client = CloudClient::new(&session.server_url).map_err(api_error)?;
     let remote = client.pull(&session.token).await.map_err(api_error)?;
-    let (payload, local_digest) = contents(local.clone())?;
+    let local_workspace_files = {
+        let root = access.root.clone();
+        tauri::async_runtime::spawn_blocking(move || storage::read_workspace_files(&root))
+            .await
+            .map_err(|_| READ_ERROR)?
+            .map_err(|_| READ_ERROR)?
+    };
+    let (payload, local_digest) = contents(local.clone(), local_workspace_files)?;
     let result = match direction.as_str() {
         "push" => {
             if payload.len() > bandito_cloud::MAX_PAYLOAD_BYTES {
@@ -536,16 +893,22 @@ pub(super) async fn cloud_sync_resolve(
             }
         }
         "pull" => {
-            let Some(json) = remote.payload_json.filter(|j| j.len() <= bandito_cloud::MAX_PAYLOAD_BYTES) else {
+            let Some(json) = remote
+                .payload_json
+                .filter(|j| j.len() <= bandito_cloud::MAX_PAYLOAD_BYTES)
+            else {
                 return Err(INVALID_COPY.into());
             };
-            let next: VaultSnapshot = serde_json::from_str(&json).map_err(|_| INVALID_COPY)?;
-            let (_, remote_digest) = contents(next.clone())?;
+            let next: CloudPayload = serde_json::from_str(&json).map_err(|_| INVALID_COPY)?;
+            storage::validate_workspace_files(&next.workspace_files).map_err(|_| INVALID_COPY)?;
+            let (_, remote_digest) = contents(next.snapshot.clone(), next.workspace_files.clone())?;
             let root = access.root.clone();
-            tauri::async_runtime::spawn_blocking(move || storage::apply(&root, &local, next))
-                .await
-                .map_err(|_| CONFLICT)?
-                .map_err(|_| CONFLICT)?;
+            tauri::async_runtime::spawn_blocking(move || {
+                storage::apply_payload(&root, &local, next.snapshot, next.workspace_files)
+            })
+            .await
+            .map_err(|_| CONFLICT)?
+            .map_err(|_| CONFLICT)?;
             session.last_digest = Some(remote_digest);
             session.last_version = remote.version;
             session.updated_at.clone_from(&remote.updated_at);
@@ -608,6 +971,7 @@ mod tests {
             Some("https://example.org/fixture.ics")
         );
         let services = crate::Services {
+            default_root: root.to_owned(),
             vault: Vault::open(root).unwrap(),
             sync: bandito_sync::SyncEngine::new(root),
         };
@@ -896,5 +1260,321 @@ mod tests {
     #[test]
     fn cloud_payload_limit_is_256_mib() {
         assert_eq!(bandito_cloud::MAX_PAYLOAD_BYTES, 256 * 1024 * 1024);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn per_account_vault_isolation_and_full_workspace_sync() {
+        let data = tempfile::tempdir().unwrap();
+        let router = bandito_cloud::router(data.path()).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+        // Device 1: simulate a user's home dir with default ~/BanditoVault + active-account pointer.
+        let device1 = tempfile::tempdir().unwrap();
+        let home_dir = fs::canonicalize(device1.path()).unwrap();
+        let default_vault = home_dir.join("BanditoVault");
+        let pointer = home_dir.join("config").join("active-account.json");
+        let services = Arc::new(std::sync::Mutex::new(
+            crate::Services::open(default_vault.clone(), &default_vault).unwrap(),
+        ));
+
+        // Register Account A on Device 1 (claims pristine default ~/BanditoVault).
+        let email_a = "alice@example.org";
+        let pass_a = "alice-password-123";
+        let signed_a = sign_in_isolated(
+            Arc::clone(&services),
+            Some(pointer.clone()),
+            origin.clone(),
+            Auth::Register(Register {
+                email: email_a.into(),
+                password: pass_a.into(),
+                display_name: Some("Alice".into()),
+                device_name: Some("Mac".into()),
+                platform: Some("macos".into()),
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(signed_a.signed_in);
+        let root_a = services.lock().unwrap().vault.root().to_owned();
+        assert_eq!(root_a, default_vault);
+
+        // Account A creates a note + workspace files (google-accounts, calendars, linked-repos, passwords + 2FA).
+        {
+            let guard = services.lock().unwrap();
+            guard
+                .vault
+                .create_note("today", "Alice Secret Plan", "Only for Alice", "test")
+                .unwrap();
+            let secrets = guard.secrets().unwrap();
+            secrets
+                .save_password(bandito_secrets::SavePasswordInput {
+                    id: None,
+                    expected_updated_at: None,
+                    title: "Alice GitHub".into(),
+                    service_url: "https://github.com".into(),
+                    username: "alice".into(),
+                    category: "website".into(),
+                    allow_agents: false,
+                    password: "alice-gh-password".into(),
+                    notes: "work account".into(),
+                    totp_secret: Some("JBSWY3DPEHPK3PXP".into()),
+                })
+                .unwrap();
+            secrets
+                .set("google_oauth:acc-a", r#"{"refresh_token":"tok-a"}"#, "Google OAuth")
+                .unwrap();
+        }
+        let google_a = br##"[{"id":"acc-a","email":"alice@gmail.com","name":"Alice","picture":null,"color":"#E8A174","scopes":[],"connectedAt":"2026-01-01T00:00:00Z"}]"##;
+        let calendars_a = br#"[{"id":"cal-a","kind":"custom_ics","name":"Alice Cal","enabled":true,"url":"https://example.org/alice.ics","eventCount":1}]"#;
+        let repos_a = br#"[{"id":"repo-a","slug":"alice/brain","remoteUrl":"https://github.com/alice/brain.git","localPath":"","rootTopicId":"today","branch":"main","noteCount":1,"topicCount":1,"lastSyncedAt":null,"lastHead":null,"status":"ready","lastError":null}]"#;
+        storage::replace(&root_a, Path::new(GOOGLE_ACCOUNTS), google_a).unwrap();
+        storage::replace(&root_a, Path::new(CALENDARS), calendars_a).unwrap();
+        storage::replace(&root_a, Path::new(".bandito/linked-repos.json"), repos_a).unwrap();
+
+        // Account A pushes to cloud.
+        {
+            let access_a = Access::open(root_a.clone()).unwrap();
+            let snap_a = services.lock().unwrap().vault.snapshot().unwrap();
+            let pushed = synchronize(&access_a, snap_a).await.unwrap();
+            assert!(matches!(pushed.action, Action::Pushed));
+            assert_eq!(pushed.version, 1);
+        }
+
+        // Seed Account B on another machine (Device 2) and push Account B's own notes + workspace files.
+        let (_d2, vault_b_src, access_b_src) = vault();
+        let email_b = "bob@example.org";
+        let pass_b = "bob-password-456";
+        sign_in(
+            &access_b_src,
+            origin.clone(),
+            Auth::Register(Register {
+                email: email_b.into(),
+                password: pass_b.into(),
+                display_name: Some("Bob".into()),
+                device_name: Some("Linux".into()),
+                platform: Some("linux".into()),
+            }),
+        )
+        .await
+        .unwrap();
+        vault_b_src
+            .create_note("today", "Bob Roadmap", "Strictly Bob data", "test")
+            .unwrap();
+        let secrets_b_src = bandito_secrets::SecretVault::for_vault(vault_b_src.root()).unwrap();
+        secrets_b_src
+            .save_password(bandito_secrets::SavePasswordInput {
+                id: None,
+                expected_updated_at: None,
+                title: "Bob AWS".into(),
+                service_url: "https://aws.amazon.com".into(),
+                username: "bob".into(),
+                category: "website".into(),
+                allow_agents: false,
+                password: "bob-aws-secret".into(),
+                notes: "prod".into(),
+                totp_secret: Some("JBSWY3DPEHPK3PXP".into()),
+            })
+            .unwrap();
+        let google_b = br##"[{"id":"acc-b","email":"bob@gmail.com","name":"Bob","picture":null,"color":"#86B5AD","scopes":[],"connectedAt":"2026-01-02T00:00:00Z"}]"##;
+        let calendars_b = br#"[{"id":"cal-b","kind":"custom_ics","name":"Bob Cal","enabled":true,"url":"https://example.org/bob.ics","eventCount":3}]"#;
+        storage::replace(vault_b_src.root(), Path::new(GOOGLE_ACCOUNTS), google_b).unwrap();
+        storage::replace(vault_b_src.root(), Path::new(CALENDARS), calendars_b).unwrap();
+        let pushed_b = synchronize(&access_b_src, vault_b_src.snapshot().unwrap())
+            .await
+            .unwrap();
+        assert!(matches!(pushed_b.action, Action::Pushed));
+
+        // Account A logs out on Device 1.
+        {
+            let access_a = Access::open(root_a.clone()).unwrap();
+            let out = logout_with_pointer(&access_a, Some(&pointer)).await.unwrap();
+            assert!(!out.signed_in);
+            assert!(!pointer.exists());
+        }
+
+        // Account B logs in on Device 1 -> MUST get an isolated vault outside ~/BanditoVault!
+        let signed_b = sign_in_isolated(
+            Arc::clone(&services),
+            Some(pointer.clone()),
+            origin.clone(),
+            Auth::Login(Login {
+                email: email_b.into(),
+                password: pass_b.into(),
+                device_name: Some("Mac".into()),
+                platform: Some("macos".into()),
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(signed_b.signed_in);
+        let root_b = services.lock().unwrap().vault.root().to_owned();
+        assert_ne!(root_b, root_a);
+        assert!(root_b.starts_with(home_dir.join(ACCOUNTS_DIR)));
+
+        // Account B cannot see any of Account A's notes or passwords.
+        {
+            let guard = services.lock().unwrap();
+            assert!(guard.vault.search("Alice", None).unwrap().is_empty());
+            assert!(guard.secrets().unwrap().list_passwords().unwrap().is_empty());
+        }
+
+        // Opening the empty Passwords tab before sync creates master.key; pull must still succeed!
+        {
+            let access_b = Access::open(root_b.clone()).unwrap();
+            let snap_b = services.lock().unwrap().vault.snapshot().unwrap();
+            let pulled_b = synchronize(&access_b, snap_b).await.unwrap();
+            assert!(matches!(pulled_b.action, Action::Pulled));
+            assert_eq!(pulled_b.version, 1);
+
+            // Second sync immediately reports UpToDate.
+            let snap_b2 = services.lock().unwrap().vault.snapshot().unwrap();
+            let up_to_date = synchronize(&access_b, snap_b2).await.unwrap();
+            assert!(matches!(up_to_date.action, Action::UpToDate));
+        }
+
+        // Verify Account B received all notes, Google accounts, calendars, and encrypted passwords + 2FA!
+        {
+            let guard = services.lock().unwrap();
+            assert_eq!(guard.vault.search("Bob Roadmap", None).unwrap().len(), 1);
+            assert!(guard.vault.search("Alice", None).unwrap().is_empty());
+            let pwds = guard.secrets().unwrap().list_passwords().unwrap();
+            assert_eq!(pwds.len(), 1);
+            assert_eq!(pwds[0].title, "Bob AWS");
+            assert_eq!(pwds[0].has_totp, Some(true));
+            let details = guard.secrets().unwrap().reveal_password(&pwds[0].id).unwrap();
+            assert_eq!(details.password, "bob-aws-secret");
+            assert_eq!(fs::read(root_b.join(GOOGLE_ACCOUNTS)).unwrap(), google_b);
+            assert_eq!(fs::read(root_b.join(CALENDARS)).unwrap(), calendars_b);
+        }
+
+        // Verify startup resolution opens Account B's isolated vault automatically!
+        assert_eq!(
+            resolve_startup_vault_at(&default_vault, Some(&pointer)),
+            root_b
+        );
+
+        // Log out Account B and log back into Account A -> restores Account A's original ~/BanditoVault intact!
+        {
+            let access_b = Access::open(root_b.clone()).unwrap();
+            logout_with_pointer(&access_b, Some(&pointer)).await.unwrap();
+        }
+        sign_in_isolated(
+            Arc::clone(&services),
+            Some(pointer.clone()),
+            origin.clone(),
+            Auth::Login(Login {
+                email: email_a.into(),
+                password: pass_a.into(),
+                device_name: Some("Mac".into()),
+                platform: Some("macos".into()),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(services.lock().unwrap().vault.root(), root_a.as_path());
+        {
+            let guard = services.lock().unwrap();
+            assert_eq!(
+                guard.vault.search("Alice Secret Plan", None).unwrap().len(),
+                1
+            );
+            assert!(guard.vault.search("Bob Roadmap", None).unwrap().is_empty());
+            let pwds = guard.secrets().unwrap().list_passwords().unwrap();
+            assert_eq!(pwds.len(), 1);
+            assert_eq!(pwds[0].title, "Alice GitHub");
+            let details = guard.secrets().unwrap().reveal_password(&pwds[0].id).unwrap();
+            assert_eq!(details.password, "alice-gh-password");
+            assert_eq!(fs::read(root_a.join(GOOGLE_ACCOUNTS)).unwrap(), google_a);
+            assert_eq!(fs::read(root_a.join(CALENDARS)).unwrap(), calendars_a);
+        }
+
+        server.abort();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn pulls_legacy_plain_vault_snapshot_payload_without_workspace_files() {
+        let data = tempfile::tempdir().unwrap();
+        let router = bandito_cloud::router(data.path()).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+        let (_da, a, first) = vault();
+        let (_db, b, second) = vault();
+        let email = "legacy@example.org";
+        let password = "legacy-password-123";
+
+        sign_in(
+            &first,
+            origin.clone(),
+            Auth::Register(Register {
+                email: email.into(),
+                password: password.into(),
+                display_name: Some("Legacy".into()),
+                device_name: Some("Old Mac".into()),
+                platform: Some("macos".into()),
+            }),
+        )
+        .await
+        .unwrap();
+        a.create_note("today", "Legacy Note", "From v1.2.5", "test")
+            .unwrap();
+
+        // Push a raw plain VaultSnapshot JSON (no `workspace_files` key at all), matching v1.2.5 format.
+        let session_a = first.load().unwrap().unwrap();
+        let legacy_json = serde_json::to_string(&storage::portable(a.snapshot().unwrap())).unwrap();
+        assert!(!legacy_json.contains("workspace_files"));
+        let client = CloudClient::new(&origin).unwrap();
+        let PushResult::Saved(_) = client
+            .push(
+                &session_a.token,
+                &Push {
+                    base_version: 0,
+                    device_name: "Old Mac".into(),
+                    payload_json: legacy_json,
+                    force: false,
+                },
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("expected push to succeed");
+        };
+
+        // New v1.2.6 device logs in and pulls the legacy payload cleanly.
+        sign_in(
+            &second,
+            origin.clone(),
+            Auth::Login(Login {
+                email: email.into(),
+                password: password.into(),
+                device_name: Some("New Windows".into()),
+                platform: Some("windows".into()),
+            }),
+        )
+        .await
+        .unwrap();
+        let pulled = synchronize(&second, b.snapshot().unwrap()).await.unwrap();
+        assert!(matches!(pulled.action, Action::Pulled));
+        assert_eq!(b.search("Legacy Note", None).unwrap().len(), 1);
+
+        server.abort();
+    }
+
+    #[test]
+    fn rejects_unsafe_or_disallowed_workspace_files_in_cloud_payload() {
+        let mut bad_traversal = BTreeMap::new();
+        bad_traversal.insert("../outside.txt".into(), "aGVsbG8=".into());
+        assert!(storage::validate_workspace_files(&bad_traversal).is_err());
+
+        let mut bad_session = BTreeMap::new();
+        bad_session.insert(SESSION.into(), "e30=".into());
+        assert!(storage::validate_workspace_files(&bad_session).is_err());
+
+        let mut bad_owner = BTreeMap::new();
+        bad_owner.insert(OWNER_EMAIL.into(), "YWJj".into());
+        assert!(storage::validate_workspace_files(&bad_owner).is_err());
     }
 }

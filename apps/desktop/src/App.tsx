@@ -72,6 +72,7 @@ import { Protection } from "./components/Protection";
 import { Search } from "./components/Search";
 import { AssistantPicker } from "./components/AssistantPicker";
 import { canReadTopic } from "./lib/model";
+import { setCacheScope } from "./lib/calendarCache";
 import { useVaultBackup } from "./lib/useVaultBackup";
 import { UsageDock, useDockSnapshot } from "./components/UsageDock";
 import { UsageView } from "./components/UsageView";
@@ -85,12 +86,17 @@ export default function App() {
   useEffect(listenForInterfaceSounds, []);
   useEffect(listenForTypingSounds, []);
   const [newAccount, setNewAccount] = useState(false);
+  const [justLoggedIn, setJustLoggedIn] = useState(false);
   const [session, setSession] = useState<CloudSessionStatus | null>(null);
   const [statusError, setStatusError] = useState("");
   const sessionGeneration = useRef(0);
   const updateSession = useCallback((next: CloudSessionStatus) => {
     ++sessionGeneration.current;
-    if (!next.signed_in) setNewAccount(false);
+    if (!next.signed_in) {
+      setNewAccount(false);
+      setJustLoggedIn(false);
+      setCacheScope(null);
+    }
     setSession(next);
     setStatusError("");
   }, []);
@@ -160,6 +166,7 @@ export default function App() {
         serverUrl={session.server_url}
         onAuthenticated={(result, registered) => {
           setNewAccount(registered);
+          setJustLoggedIn(!registered);
           updateSession(result);
         }}
       />
@@ -170,6 +177,8 @@ export default function App() {
       key={JSON.stringify([session.server_url, session.email])}
       session={session}
       newAccount={newAccount}
+      justLoggedIn={justLoggedIn}
+      onAutoSyncDone={() => setJustLoggedIn(false)}
       updateSession={updateSession}
       refreshSession={refreshSession}
     />
@@ -179,11 +188,15 @@ export default function App() {
 function Workspace({
   session,
   newAccount,
+  justLoggedIn,
+  onAutoSyncDone,
   updateSession,
   refreshSession,
 }: {
   session: CloudSessionStatus;
   newAccount: boolean;
+  justLoggedIn: boolean;
+  onAutoSyncDone: () => void;
   updateSession: (next: CloudSessionStatus) => void;
   refreshSession: () => Promise<void>;
 }) {
@@ -283,6 +296,7 @@ function Workspace({
     const revision = ++generation.current;
     const latest = await backend.snapshot();
     if (revision === generation.current) {
+      setCacheScope(latest.vault_path);
       setSnapshot(latest);
       dispatch({ type: "refresh", topics: latest.topics });
       setLoadError("");
@@ -300,6 +314,33 @@ function Workspace({
       if (toastTimer.current) clearTimeout(toastTimer.current);
     };
   }, [reload]);
+  const loginSynced = useRef(false);
+  useEffect(() => {
+    if (!justLoggedIn || loginSynced.current) return;
+    loginSynced.current = true;
+    let cancelled = false;
+    void (async () => {
+      try {
+        await backend.cloudSyncNow();
+      } catch {
+        // Keep local vault usable if offline or if manual conflict resolution is needed.
+      }
+      if (cancelled) return;
+      try {
+        await reload();
+      } catch (e) {
+        if (!cancelled) setLoadError(errorMessage(e));
+      }
+      if (cancelled) return;
+      await linked.refresh().catch(() => {});
+      setCalendarRevision((n) => n + 1);
+      await refreshSession();
+      onAutoSyncDone();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [justLoggedIn, reload, linked, refreshSession, onAutoSyncDone]);
   const act = async (job: () => Promise<unknown>) => {
     if (saving.current) return false;
     saving.current = true;
@@ -646,6 +687,8 @@ function Workspace({
     try {
       const result = await backend.cloudSyncNow();
       await reload();
+      await linked.refresh().catch(() => {});
+      setCalendarRevision((n) => n + 1);
       if (notify) {
         const label = isDesktop
           ? tr("Память синхронизирована", "Memory synced")
